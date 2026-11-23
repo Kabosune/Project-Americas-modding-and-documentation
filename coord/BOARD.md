@@ -7,6 +7,8 @@ Workers: edit only your own row. Keep tasks to one doc and/or one tool each.
 
 | ID | Task | Files owned | Owner | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| T001 | Smoke tests: `--help` runs for every tool without the game; add `tests/test_help.py` (stdlib `unittest`) | `tests/` | | open | |
+| T001 | Smoke tests: `--help` runs for every tool without the game; add `tests/test_help.py` (stdlib `unittest`) | `tests/` | agy-lead | done | All 31 tools pass with nonexistent `GTA6_DIR` |
 | T002 | Make every tool accept `--game-dir` / env `GTA6_DIR` and `--out` per AGENTS.md; list each tool's current hard-coded paths | `tools/*.py` except `hash_resolver.py` | | open | Large; integrator may split by tool |
-| T003 | Doc audit: check every doc's Verification section has re-runnable commands; list missing ones in the handoff (no edits) | none (report only) | | open | Produces follow-up tasks |
+| T003 | Doc audit: check every doc's Verification section has re-runnable commands; list missing ones in the handoff (no edits) | none (report only) | agy-lead | done | Report in `coord/handoffs/T003.md`; 3 docs missing commands -> T004 |
+| T004 | Add `## Verification` sections with re-runnable CLI commands to `docs/executable_scarlett.md`, `docs/rpf9.md`, `docs/world_and_mounts.md` | `docs/executable_scarlett.md`, `docs/rpf9.md`, `docs/world_and_mounts.md` | | open | Follow-up from T003 |
+| T005 | Camera deep-dive: identify `data.rpf` `0x00891000` (`0x70A72D3C`) & `0x0094A000` banks (`cam_data_manager` / `cam_referenced_conditions`) and expand `FirstPerson`/`FollowPed`/`FollowVehicle` struct resolution | `tools/camera_inspect.py`, `docs/camera_system.md` | | open | Follow-up from camera system study |

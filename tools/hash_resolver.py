@@ -1232,7 +1232,7 @@ def main() -> int:
 
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_harv = sub.add_parser("harvest", help="Dynamically harvest plaintext identifiers from GTA VI archives into %TEMP% cache")
+    p_harv = sub.add_parser("harvest", help="Dynamically harvest plaintext identifiers from GTA VI archives into %%TEMP%% cache")
     p_harv.add_argument("--no-save", action="store_true", help="Do not write cache file to disk")
 
     p_pso = sub.add_parser("resolve-pso", help="Resolve LSCH/LENM/string hashes in RAGE 9 PSIN or 0DRP PSOs")

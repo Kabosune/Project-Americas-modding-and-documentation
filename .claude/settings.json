@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(//d/Games/GTA6/**)",
+      "Write(//d/Games/GTA6/**)"
+    ]
+  }
+}

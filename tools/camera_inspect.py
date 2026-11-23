@@ -39,7 +39,9 @@ DEFAULT_GAME_DIR = os.environ.get("GTA6_DIR", r"D:\Games\GTA6")
 DEFAULT_OUT_DIR = r"D:\GTA6-work\camera"
 
 CAMERA_PSO_ROOT = 0x71D3ED59
+CAMERA_LOC_PSO_ROOT = 0x70A72D3C
 CAMERA_RPF_RANGE = (0x00632000, 0x00891000)
+CAMERA_LOC_RPF_RANGE = (0x00891000, 0x0094A000)
 
 # Verified RAGE 9 camera metadata vocabulary (pure algorithmic JOAAT-literal / lowercase lookup)
 CAMERA_STRUCT_NAMES: Tuple[str, ...] = (
@@ -53,6 +55,7 @@ CAMERA_STRUCT_NAMES: Tuple[str, ...] = (
     "camCinematicPositionCameraMetadata",
     "camCinematicStuntCameraMetadata",
     "camDebugDirectorMetadata",
+    "camDepthOfFieldSettingsMetadata",
     "camEnvelopeMetadata",
     "camFreeCameraMetadata",
     "camGameplayDirectorMetadata",
@@ -77,6 +80,7 @@ CAMERA_MEMBER_NAMES: Tuple[str, ...] = (
     "BlendInDuration",
     "BlendOutDuration",
     "BoneId",
+    "BoundingBox",
     "Cameras",
     "CapsuleRadius",
     "CollisionRadius",
@@ -94,22 +98,29 @@ CAMERA_MEMBER_NAMES: Tuple[str, ...] = (
     "Enabled",
     "EnvelopeRef",
     "Flags",
+    "ForwardAcceleration",
     "ForwardOffset",
     "Fov",
+    "FovAcceleration",
     "FreeCameraRef",
     "Frequency",
     "Heading",
+    "HeadingAcceleration",
     "HeadingLimits",
     "HeadingOffset",
     "HeightOffset",
     "InterpolationType",
     "IsEnabled",
+    "Location",
     "LookAtOffset",
     "MaxDistance",
     "MaxFov",
+    "MaxFovSpeed",
     "MaxOrbitDistance",
     "MaxPitch",
+    "MaxRotationSpeed",
     "MaxSpeed",
+    "MaxTranslationSpeed",
     "MetadataList",
     "MinDistance",
     "MinFov",
@@ -126,18 +137,23 @@ CAMERA_MEMBER_NAMES: Tuple[str, ...] = (
     "Orientation",
     "PanSpeed",
     "Pitch",
+    "PitchAcceleration",
     "PitchLimits",
     "PivotOffset",
+    "PrimaryEntityOverride",
     "Priority",
     "PullAroundSettings",
     "Radius",
     "RelativeAttachOffset",
+    "RollAcceleration",
     "Settings",
     "ShakeRef",
     "SideOffset",
     "SpringConstant",
+    "StrafeAcceleration",
     "TargetOffset",
     "TestRadius",
+    "VerticalAcceleration",
     "VerticalOffset",
     "ZoomSpeed",
 )
@@ -148,6 +164,7 @@ CAMERA_ENUM_VALUES: Tuple[str, ...] = (
     "Cover",
     "Debug",
     "Default",
+    "Editor",
     "FirstPerson",
     "FollowPed",
     "FollowVehicle",
@@ -155,6 +172,7 @@ CAMERA_ENUM_VALUES: Tuple[str, ...] = (
     "Invalid",
     "Marketing",
     "Medium",
+    "Num",
     "PhotoMode",
     "Pitch",
     "Position",
@@ -346,6 +364,38 @@ def cmd_scan_psos(args: argparse.Namespace) -> int:
     print("\n  Largest camera PSOs:")
     for off, sz, ns, ne in sorted(pso_sizes, key=lambda x: -x[1])[: args.limit]:
         print(f"    0x{off:08X}  {sz:8,d} B  structs={ns:3d}  enums={ne:2d}")
+
+    # Also report the 4th camera nested RPF9 (0x00891000, root 0x70A72D3C: location/trigger PSOs)
+    loc_psos = 0
+    loc_structs: Set[int] = set()
+    loc_enums: Set[int] = set()
+    pos = CAMERA_LOC_RPF_RANGE[0]
+    limit = min(CAMERA_LOC_RPF_RANGE[1], len(data))
+    while pos < limit:
+        idx = data.find(b"\x78\xda", pos, limit)
+        if idx == -1:
+            break
+        pso, next_pos = hash_resolver.reassemble_pso_at(data, idx)
+        if pso is not None:
+            rbid, _ = pso_decode.decode_struct_id(pso.root_id)
+            rh = pso.blocks[rbid].struct_hash if rbid in pso.blocks else 0
+            if rh == CAMERA_LOC_PSO_ROOT:
+                loc_psos += 1
+                for sd in pso.struct_list:
+                    if sd.name_hash > 0x1000:
+                        loc_structs.add(sd.name_hash)
+                for ed in pso.enum_list:
+                    if ed.name_hash > 0x1000:
+                        loc_enums.add(ed.name_hash)
+            pos = next_pos
+        else:
+            pos = idx + 2
+    print(f"\n=== 4th Camera Nested RPF9 @ 0x{CAMERA_LOC_RPF_RANGE[0]:08X} (root=0x{CAMERA_LOC_PSO_ROOT:08X}) ===")
+    print(
+        f"  Location/trigger PSOs: {loc_psos}  "
+        f"(structs={len(loc_structs)}, overlap w/ 0x71D3ED59={len(loc_structs & s_all)}; "
+        f"enums={len(loc_enums)}, overlap={len(loc_enums & e_all)})"
+    )
     return 0
 
 

@@ -55,7 +55,7 @@ Even without decrypting the RPF9 TOC, **many file payloads inside `.rpf` archive
    - `CDataFileMgr__ContentChangeSetDef` (23) & `CDataFileMgr__ContentDef`
    - `CTuningFile` (10), `CDamageDataManager` (5), `CCoverProcessorTuning` (3), `GridAtlasInfo` (4)
 2. **`shaders.rpf` (`SGD5` shader containers):**
-   Contains raw-deflate (`wbits=-15`) compiled `DXBC` shaders preceded by a `0x000DDCE7` marker and length-prefixed ASCII shader names. See [rpf9_shaders.py](../rpf9_shaders.py).
+   Contains raw-deflate (`wbits=-15`) compiled `DXBC` shaders preceded by a `0x000DDCE7` marker and length-prefixed ASCII shader names. See [tools/rpf9_shaders.py](../tools/rpf9_shaders.py).
 3. **Nested RPF9 archives:**
    Archives such as `script.rpf` and `core_licenses_data.rpf` contain nested `9FPR` headers aligned to `0x1000` (4 KB) boundaries.
 4. **BVH & Content Changesets:**

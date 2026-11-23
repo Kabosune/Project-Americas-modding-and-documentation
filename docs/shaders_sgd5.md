@@ -49,11 +49,11 @@ Every verified shader decompresses to a standard DirectX **DXBC** container hold
 
 ```powershell
 # Summarize shaders.rpf
-python rpf9_shaders.py summary
+python tools/rpf9_shaders.py summary
 
 # List BVH or Mesh Shaders
-python rpf9_shaders.py list --filter bvh --limit 30
+python tools/rpf9_shaders.py list --filter bvh --limit 30
 
 # Extract .dxbc files (can be disassembled with Microsoft dxc.exe -dumpbin)
-python rpf9_shaders.py extract --filter bvh --out extracted_shaders
+python tools/rpf9_shaders.py extract --filter bvh --out extracted_shaders
 ```

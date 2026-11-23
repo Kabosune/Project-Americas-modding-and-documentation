@@ -75,7 +75,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [tools/motion_facial_inspect.py](tools/motion_facial_inspect.py) | Inspect RAGE 9 `MotionMatcherStore`, `PoseMatcherStore`, `RigStore` (`RIG0`), `FrameFilterStore`, `JointLimitDictStore`, and `packs.rpf` `FacialTranslation`/`ComputeGraph`/`float16` LUTs (`motion-matcher`, `pose-matcher`, `rig`, `frame-filter`, `joint-limits`, `facial-compute`). |
 | [tools/vfs_map.py](tools/vfs_map.py) | Map VFS mounts, 22-archive RPF9 + pack TTDB tree, `CDataFileMgr` `<fileType>` enums, 37 streaming `*Store`s, and RAGE 9 add-on/replacement modding hooks (`mounts`, `dlc-tree`, `datafile-types`, `stores-crossref`, `mod-check`). |
 | [tools/ui_audio_meta_inspect.py](tools/ui_audio_meta_inspect.py) | Scan `ScaleformStore` GFx v42 movies + `fwui` `RBF0`s + `ui/loose` configs, analyze `script.rpf` 483-tree object graph resolution, and inspect `audio.rpf` Nested #0 `.dat166`/`.dat581` `aud*Sound` metadata (`ui-scan`, `scaleform-scan`, `script-graph`, `audio-meta`). |
-| [rpf9_shaders.py](rpf9_shaders.py) | Scan, list, and extract raw-deflate `DXBC` (SM 6.6 DXIL) shaders from `SGD5` blocks inside `shaders.rpf`. |
+| [tools/rpf9_shaders.py](tools/rpf9_shaders.py) | Scan, list, and extract raw-deflate `DXBC` (SM 6.6 DXIL) shaders from `SGD5` blocks inside `shaders.rpf`. |
 
 ---
 

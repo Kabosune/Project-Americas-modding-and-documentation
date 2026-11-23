@@ -1,0 +1,154 @@
+import argparse
+import os
+import struct
+import zlib
+from collections import Counter
+
+DEFAULT_RPF = r"D:\Games\GTA6\shaders.rpf"
+SHADER_MARKER = b"\xe7\xdc\x0d\x00"
+
+
+def iter_shaders(data: bytes):
+    """Yield (offset, flag, name, comp_size, uncomp_size, comp_offset) for all intact SGD5 shaders."""
+    pos = 0
+    n = len(data)
+    while True:
+        idx = data.find(SHADER_MARKER, pos)
+        if idx == -1:
+            break
+        pos = idx + 4
+        if idx < 8 or idx + 12 > n:
+            continue
+        comp_sz1 = struct.unpack_from("<I", data, idx - 4)[0]
+        comp_sz2, uncomp_sz = struct.unpack_from("<II", data, idx + 4)
+        if comp_sz1 != comp_sz2 or not (16 <= comp_sz1 <= 16 * 1024 * 1024) or uncomp_sz < comp_sz1:
+            continue
+        comp_off = idx + 12
+        if comp_off + comp_sz1 > n:
+            continue
+
+        flag = data[idx - 5]
+        name_end = idx - 6
+        if data[name_end] != 0:
+            continue
+
+        name = None
+        for back in range(1, 255):
+            len_pos = name_end - back - 1
+            if len_pos >= 0 and data[len_pos] == back + 1:
+                cand = data[name_end - back : name_end]
+                if all(32 <= b < 127 for b in cand):
+                    name = cand.decode("ascii")
+                    break
+        if name is None:
+            continue
+
+        yield (idx, flag, name, comp_sz1, uncomp_sz, comp_off)
+
+
+def cmd_summary(rpf_path: str):
+    with open(rpf_path, "rb") as f:
+        data = f.read()
+
+    magic = data[:4]
+    hdr_end, toc_end, hdr_meta = struct.unpack_from("<III", data, 4)
+    print(f"File: {rpf_path} ({len(data):,} bytes / {len(data)/1024/1024:.2f} MB)")
+    print(f"Header: magic={magic!r} (RPF9), toc_end=0x{toc_end:X}, hdr_block_end=0x{hdr_end:X}, meta=0x{hdr_meta:X}")
+
+    # Count zeroed vs intact data
+    blk = 65536
+    zero_bytes = sum(blk for off in range(0, len(data), blk) if data[off:off+blk].count(0) == min(blk, len(data)-off))
+    print(f"Data integrity: {(len(data)-zero_bytes)/1024/1024:.2f} MB intact, {zero_bytes/1024/1024:.2f} MB zero-filled")
+
+    # Shaders
+    shaders = list(iter_shaders(data))
+    ok = 0
+    bad = 0
+    flags = Counter()
+    prefixes = Counter()
+    for idx, flag, name, csz, usz, coff in shaders:
+        flags[flag] += 1
+        pref = name.split("_")[0] if "_" in name else name
+        prefixes[pref] += 1
+        try:
+            out = zlib.decompress(data[coff : coff + csz], -15)
+            if len(out) == usz and out[:4] == b"DXBC":
+                ok += 1
+            else:
+                bad += 1
+        except Exception:
+            bad += 1
+
+    print(f"Intact SGD5 shaders found: {len(shaders):,} (verified DXBC: {ok:,}, failed/truncated: {bad:,})")
+    print("Flags:", {hex(k): v for k, v in flags.most_common()})
+    print("Top shader groups/prefixes:")
+    for k, v in prefixes.most_common(15):
+        print(f"  {k:<24s} {v:5d}")
+
+
+def cmd_list(rpf_path: str, pattern: str, limit: int):
+    with open(rpf_path, "rb") as f:
+        data = f.read()
+    pat = pattern.lower() if pattern else ""
+    shown = 0
+    total = 0
+    for idx, flag, name, csz, usz, coff in iter_shaders(data):
+        if not pat or pat in name.lower():
+            total += 1
+            if shown < limit:
+                print(f"0x{idx:08X}  flag=0x{flag:02X}  {usz:7d}B  {name}")
+                shown += 1
+    print(f"Matched {total:,} shaders (shown {shown:,}).")
+
+
+def cmd_extract(rpf_path: str, out_dir: str, pattern: str, limit: int):
+    os.makedirs(out_dir, exist_ok=True)
+    with open(rpf_path, "rb") as f:
+        data = f.read()
+    pat = pattern.lower() if pattern else ""
+    extracted = 0
+    failed = 0
+    for idx, flag, name, csz, usz, coff in iter_shaders(data):
+        if pat and pat not in name.lower():
+            continue
+        if limit and extracted >= limit:
+            break
+        try:
+            out = zlib.decompress(data[coff : coff + csz], -15)
+            safe_name = name.replace(":", "__").replace("/", "_").replace("\\", "_")
+            out_path = os.path.join(out_dir, f"{safe_name}_{idx:08X}.dxbc")
+            with open(out_path, "wb") as wf:
+                wf.write(out)
+            extracted += 1
+        except Exception:
+            failed += 1
+    print(f"Extracted {extracted:,} DXBC shaders to {out_dir} (failed/truncated: {failed:,}).")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Inspect and extract shaders from GTA6 Xbox shaders.rpf (RPF9/SGD5)")
+    ap.add_argument("--rpf", default=DEFAULT_RPF, help="Path to shaders.rpf")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("summary")
+
+    p_list = sub.add_parser("list")
+    p_list.add_argument("--filter", default="", help="Case-insensitive substring filter")
+    p_list.add_argument("--limit", type=int, default=50)
+
+    p_ext = sub.add_parser("extract")
+    p_ext.add_argument("--out", default=r"c:\dev\gta6-modding\extracted_shaders")
+    p_ext.add_argument("--filter", default="", help="Case-insensitive substring filter")
+    p_ext.add_argument("--limit", type=int, default=0, help="Max shaders to extract (0 = all)")
+
+    args = ap.parse_args()
+    if args.cmd == "summary":
+        cmd_summary(args.rpf)
+    elif args.cmd == "list":
+        cmd_list(args.rpf, args.filter, args.limit)
+    elif args.cmd == "extract":
+        cmd_extract(args.rpf, args.out, args.filter, args.limit)
+
+
+if __name__ == "__main__":
+    main()

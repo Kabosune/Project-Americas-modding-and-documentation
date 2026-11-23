@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Never commit game data or exports (they belong in D:\GTA6-work)
+out/
+*.rpf
+*.ttpf
+*.ytd
+*.ydr
+*.ydd
+*.yft
+*.ybn
+*.ymap
+*.ytyp
+*.ysc
+*.awc
+*.bk2
+*.xvd
+*.exe
+*.dll
+*.dds
+*.glb
+*.gltf
+*.bin
+*.obj
+*.bvh
+*.pgm
+*.ogg
+*.wav
+*.dxbc
+*.dxil
+
+# Editor / agent local state
+.vscode/
+.idea/
+.claude/settings.local.json

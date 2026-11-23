@@ -1,0 +1,56 @@
+import argparse
+import os
+import struct
+import zlib
+
+
+def parse_pso(buf: bytes):
+    pos = 0
+    sections = []
+    while pos + 8 <= len(buf):
+        magic = buf[pos : pos + 4]
+        sz = struct.unpack_from(">I", buf, pos + 4)[0]
+        if not all(32 <= b < 127 for b in magic) or sz < 8 or pos + sz > len(buf):
+            break
+        sections.append((magic.decode("ascii"), pos, sz))
+        pos += sz
+    return sections
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Scan an RPF9 archive for unencrypted RAGE 9 PSO (PSIN/LSCH/LENM) binary metadata")
+    ap.add_argument("rpf", help="Path to RPF9 file (e.g. data.rpf or levels.rpf)")
+    ap.add_argument("--limit", type=int, default=15, help="Max PSO files to display")
+    ap.add_argument("--max-mb", type=int, default=32, help="Max MB to scan")
+    args = ap.parse_args()
+
+    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else os.path.getsize(args.rpf)
+    with open(args.rpf, "rb") as f:
+        data = f.read(max_bytes)
+
+    pos = 0
+    found = 0
+    while True:
+        idx = data.find(b"\x78\xda", pos)
+        if idx == -1:
+            break
+        pos = idx + 2
+        try:
+            out = zlib.decompressobj().decompress(data[idx : idx + 262144])
+        except Exception:
+            continue
+        if out[:4] != b"PSIN":
+            continue
+        secs = parse_pso(out)
+        if not secs:
+            continue
+        found += 1
+        if found <= args.limit:
+            sec_str = ", ".join(f"{m}({s}B)" for m, _, s in secs)
+            print(f"[PSO #{found:3d}] @ 0x{idx:08X}  total={len(out):6,d}B  sections: {sec_str}")
+
+    print(f"\nScanned {len(data)/1024/1024:.1f} MB of {args.rpf}: found {found:,} RAGE 9 PSO files.")
+
+
+if __name__ == "__main__":
+    main()

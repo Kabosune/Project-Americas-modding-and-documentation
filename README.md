@@ -39,6 +39,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [docs/motion_matching_and_facial.md](docs/motion_matching_and_facial.md) | **Motion Matching, Rigs & Facial Compute (Wave 5)** — `142` `.motionmatcher` + `7,736` `.motion` DBs, `PoseMatcherStore` (`14/14` bones), `3,897/3,897` `RIG0` graphs, `306` `FrameFilter`s, `180` `crJointRotationLimit`s, `45` `FacialTranslation` DOF setups (`74/74` overlap w/ AWC `0x5C`), & `9/9` `ComputeGraph`s → `68` `float16` LUTs | Fully decoded & inspectable |
 | [docs/modding_vfs_architecture.md](docs/modding_vfs_architecture.md) | **VFS Mounts, DLC Packs & Modding Architecture (Wave 5)** — 65 EXE VFS paths ↔ `1,065` XML `<filename>`s, `22` RPF9s (`150.23 GiB`, 4 `key_id`s) + `11` pack `.ttpf`s (`1.12 GiB`), `14` `CDataFileMgr__ContentChangeSetDef`s (`109` fileTypes), `37/37` `*Store` mapping, & `.z*` / add-on hooks | Fully documented & mappable |
 | [docs/ui_script_audio_meta.md](docs/ui_script_audio_meta.md) | **UI (`ScaleformStore`), Script Graph & Audio Metadata (Wave 5)** — `87` GFx v42 movies + `75` YTDs + `1,132` `fwui` `RBF0`s, `script.rpf` `30,683`-obj strict 483-tree forest (`280/375` = `74.7%` vehicles resolved), & `audio.rpf` `sounds_common` `.dat166` (`241,999` objs, `type_id 1..48` ↔ `48` `aud*Sound` classes) | Fully decoded & inspectable |
+| [docs/camera_system.md](docs/camera_system.md) | **RAGE 9 Camera System & Noclip/FPV Feasibility** — `common:/data/camera.meta` mounts, 205 `0x71D3ED59` PSOs, `camDebugDirectorMetadata` → `camFreeCameraMetadata` (`DEFAULT_FREE_CAMERA`), `PhotoMode` & `FirstPerson` enums, `motionblur.fpv.*`, & `44.3%` `FirstPersonCameraWeight` anim tracks | Documented & inspectable |
 
 ---
 
@@ -76,6 +77,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [tools/vfs_map.py](tools/vfs_map.py) | Map VFS mounts, 22-archive RPF9 + pack TTDB tree, `CDataFileMgr` `<fileType>` enums, 37 streaming `*Store`s, and RAGE 9 add-on/replacement modding hooks (`mounts`, `dlc-tree`, `datafile-types`, `stores-crossref`, `mod-check`). |
 | [tools/ui_audio_meta_inspect.py](tools/ui_audio_meta_inspect.py) | Scan `ScaleformStore` GFx v42 movies + `fwui` `RBF0`s + `ui/loose` configs, analyze `script.rpf` 483-tree object graph resolution, and inspect `audio.rpf` Nested #0 `.dat166`/`.dat581` `aud*Sound` metadata (`ui-scan`, `scaleform-scan`, `script-graph`, `audio-meta`). |
 | [tools/rpf9_shaders.py](tools/rpf9_shaders.py) | Scan, list, and extract raw-deflate `DXBC` (SM 6.6 DXIL) shaders from `SGD5` blocks inside `shaders.rpf`. |
+| [tools/camera_inspect.py](tools/camera_inspect.py) | Scan and inspect RAGE 9 camera PSOs (`0x71D3ED59`), `common:/data/camera.meta`, `.rdata` camera strings, native FPV/PhotoMode hooks, and decoded free-cam/director parameters (`scan-psos`, `inspect-pso`, `rdata-cams`, `fpv-audit`, `dump-params`). |
 
 ---
 

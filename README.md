@@ -35,6 +35,10 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [docs/shaders_sgd5.md](docs/shaders_sgd5.md) | **Shaders (`shaders.rpf`)** — `SGD5` framing, **4,872 verified DXIL Shader Model `6.6`** shaders (`ps_6_6`, `vs_6_6`, `cs_6_6`, `ms_6_6` Mesh Shaders), Xbox Scarlett `PRIV` ISA | Documented & `.dxbc` extractable |
 | [docs/world_and_mounts.md](docs/world_and_mounts.md) | **VFS Mounts & GDK Platform Metadata** — `levels/americas`, `CDataFileMgr` `fileType` enums, `microsoft_gameconfig.bin` (`regf`), `resources.pri` (`Jim_vesz1v3mcwykm`) | Documented |
 | [docs/executable_scarlett.md](docs/executable_scarlett.md) | **Scarlett Executable (`game_scarlett_master.exe`)** — 114.61 MB PE32+, `RSG-LLVM` (`clang 19.1.7`) + April 2026 GRDK/GXDK Update 5, `299,257` `.pdata` funcs, Scarlett HW imports (`XboxBvhBuilder`/`xg_xs`/`XCRDAPI`/`chad`/`xapu`/`Bink2`/`FSR`), `-fno-rtti`, 37 `*Store`s, 49 `aud*Sound`s, `sga_xbsx` / meshlets / `.zmt` | Documented & inspectable |
+| [docs/shader_pipeline_rage9.md](docs/shader_pipeline_rage9.md) | **Shader & Material Pipeline (Wave 5)** — All `4,872` SM `6.6` `NOBC` DXBCs (`ms_6_6`/`cs_6_6`/`ps_6_6`/`vs_6_6`), 4-space `PSV0` root signature (`84,067` bindings), `.rdata` ↔ `SGD5` cross-link, & **91.7%** `grmShader` resolution across 3,153 materials (100% ped, 97.7% vehicle) | Fully decoded & cross-linked |
+| [docs/motion_matching_and_facial.md](docs/motion_matching_and_facial.md) | **Motion Matching, Rigs & Facial Compute (Wave 5)** — `142` `.motionmatcher` + `7,736` `.motion` DBs, `PoseMatcherStore` (`14/14` bones), `3,897/3,897` `RIG0` graphs, `306` `FrameFilter`s, `180` `crJointRotationLimit`s, `45` `FacialTranslation` DOF setups (`74/74` overlap w/ AWC `0x5C`), & `9/9` `ComputeGraph`s → `68` `float16` LUTs | Fully decoded & inspectable |
+| [docs/modding_vfs_architecture.md](docs/modding_vfs_architecture.md) | **VFS Mounts, DLC Packs & Modding Architecture (Wave 5)** — 65 EXE VFS paths ↔ `1,065` XML `<filename>`s, `22` RPF9s (`150.23 GiB`, 4 `key_id`s) + `11` pack `.ttpf`s (`1.12 GiB`), `14` `CDataFileMgr__ContentChangeSetDef`s (`109` fileTypes), `37/37` `*Store` mapping, & `.z*` / add-on hooks | Fully documented & mappable |
+| [docs/ui_script_audio_meta.md](docs/ui_script_audio_meta.md) | **UI (`ScaleformStore`), Script Graph & Audio Metadata (Wave 5)** — `87` GFx v42 movies + `75` YTDs + `1,132` `fwui` `RBF0`s, `script.rpf` `30,683`-obj strict 483-tree forest (`280/375` = `74.7%` vehicles resolved), & `audio.rpf` `sounds_common` `.dat166` (`241,999` objs, `type_id 1..48` ↔ `48` `aud*Sound` classes) | Fully decoded & inspectable |
 
 ---
 
@@ -67,6 +71,10 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [tools/movies_catalog.py](tools/movies_catalog.py) | High-speed full-archive cataloger for `movies.rpf` (`KB2n`/`KB2j` resolutions, FPS, duration, audio tracks, alpha flags). |
 | [tools/rpf9_scan.py](tools/rpf9_scan.py) | Inspect RPF9 headers, list/extract unencrypted zlib XML metadata (`common.rpf`), scan/extract `.bk2` movies, and list `ADAT` audio containers. |
 | [tools/exe_inspect.py](tools/exe_inspect.py) | Inspect `game_scarlett_master.exe` PE32+ headers, `.xbld` GDK/`RSG-LLVM` provenance, Scarlett hardware/middleware imports, MSVC RTTI, RAGE 9 subsystems (`*Store`, `aud*Sound`, shader families, VFS mounts), and `.rdata` hash tokens (`summary`, `imports`, `rtti`, `subsystems`, `harvest-strings`). |
+| [tools/shader_link.py](tools/shader_link.py) | Cross-link `shaders.rpf` `SGD5` DXBC/DXIL (`PSV0` bindings, `SFI0` features) with `game_scarlett_master.exe` `.rdata` families and `grmShader` multi-layer material profiles (`scan-sgd5`, `dxil-bindings`, `cross-link`, `material-layers`). |
+| [tools/motion_facial_inspect.py](tools/motion_facial_inspect.py) | Inspect RAGE 9 `MotionMatcherStore`, `PoseMatcherStore`, `RigStore` (`RIG0`), `FrameFilterStore`, `JointLimitDictStore`, and `packs.rpf` `FacialTranslation`/`ComputeGraph`/`float16` LUTs (`motion-matcher`, `pose-matcher`, `rig`, `frame-filter`, `joint-limits`, `facial-compute`). |
+| [tools/vfs_map.py](tools/vfs_map.py) | Map VFS mounts, 22-archive RPF9 + pack TTDB tree, `CDataFileMgr` `<fileType>` enums, 37 streaming `*Store`s, and RAGE 9 add-on/replacement modding hooks (`mounts`, `dlc-tree`, `datafile-types`, `stores-crossref`, `mod-check`). |
+| [tools/ui_audio_meta_inspect.py](tools/ui_audio_meta_inspect.py) | Scan `ScaleformStore` GFx v42 movies + `fwui` `RBF0`s + `ui/loose` configs, analyze `script.rpf` 483-tree object graph resolution, and inspect `audio.rpf` Nested #0 `.dat166`/`.dat581` `aud*Sound` metadata (`ui-scan`, `scaleform-scan`, `script-graph`, `audio-meta`). |
 | [rpf9_shaders.py](rpf9_shaders.py) | Scan, list, and extract raw-deflate `DXBC` (SM 6.6 DXIL) shaders from `SGD5` blocks inside `shaders.rpf`. |
 
 ---
@@ -121,4 +129,10 @@ python -B tools/dialogue_ptfx_inspect.py ptfx-inspect "d:\Games\GTA6\data.rpf" -
 python -B tools/exe_inspect.py summary "d:\Games\GTA6\game_scarlett_master.exe"
 python -B tools/exe_inspect.py imports "d:\Games\GTA6\game_scarlett_master.exe" --scarlett-only
 python -B tools/exe_inspect.py subsystems "d:\Games\GTA6\game_scarlett_master.exe"
+
+# Wave 5: Shader pipeline cross-link, Motion Matching/Rig/Facial Compute, VFS/DLC architecture, & UI/Script/Audio metadata
+python -B tools/shader_link.py cross-link
+python -B tools/motion_facial_inspect.py pose-matcher "d:\Games\GTA6\anim.rpf"
+python -B tools/vfs_map.py dlc-tree
+python -B tools/ui_audio_meta_inspect.py scaleform-scan "d:\Games\GTA6\data.rpf" --limit 5
 ```

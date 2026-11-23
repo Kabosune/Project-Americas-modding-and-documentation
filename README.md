@@ -40,6 +40,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [docs/modding_vfs_architecture.md](docs/modding_vfs_architecture.md) | **VFS Mounts, DLC Packs & Modding Architecture (Wave 5)** — 65 EXE VFS paths ↔ `1,065` XML `<filename>`s, `22` RPF9s (`150.23 GiB`, 4 `key_id`s) + `11` pack `.ttpf`s (`1.12 GiB`), `14` `CDataFileMgr__ContentChangeSetDef`s (`109` fileTypes), `37/37` `*Store` mapping, & `.z*` / add-on hooks | Fully documented & mappable |
 | [docs/ui_script_audio_meta.md](docs/ui_script_audio_meta.md) | **UI (`ScaleformStore`), Script Graph & Audio Metadata (Wave 5)** — `87` GFx v42 movies + `75` YTDs + `1,132` `fwui` `RBF0`s, `script.rpf` `30,683`-obj strict 483-tree forest (`280/375` = `74.7%` vehicles resolved), & `audio.rpf` `sounds_common` `.dat166` (`241,999` objs, `type_id 1..48` ↔ `48` `aud*Sound` classes) | Fully decoded & inspectable |
 | [docs/camera_system.md](docs/camera_system.md) | **RAGE 9 Camera System & Noclip/FPV Feasibility** — `common:/data/camera.meta` mounts, 205 `0x71D3ED59` PSOs, `camDebugDirectorMetadata` → `camFreeCameraMetadata` (`DEFAULT_FREE_CAMERA`), `PhotoMode` & `FirstPerson` enums, `motionblur.fpv.*`, & `44.3%` `FirstPersonCameraWeight` anim tracks | Documented & inspectable |
+| [docs/weather_and_time.md](docs/weather_and_time.md) | **Weather, Time-of-Day Clock & Timecycle Systems** — `<time_data>` (13 keyframe slices), `visualsettings.dat` Leonida lat/lon ephemeris, 168 compositional `WeatherTypes` (`25` base + 8 modifier axes), `CustomClouds` (`630`), `FogVolumeProfileList` (`43`), `27` v2.0 keyframes & `49` v1.0 modifier packs (`4,593` modifiers) | Fully decoded & inspectable |
 
 ---
 
@@ -78,6 +79,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [tools/ui_audio_meta_inspect.py](tools/ui_audio_meta_inspect.py) | Scan `ScaleformStore` GFx v42 movies + `fwui` `RBF0`s + `ui/loose` configs, analyze `script.rpf` 483-tree object graph resolution, and inspect `audio.rpf` Nested #0 `.dat166`/`.dat581` `aud*Sound` metadata (`ui-scan`, `scaleform-scan`, `script-graph`, `audio-meta`). |
 | [tools/rpf9_shaders.py](tools/rpf9_shaders.py) | Scan, list, and extract raw-deflate `DXBC` (SM 6.6 DXIL) shaders from `SGD5` blocks inside `shaders.rpf`. |
 | [tools/camera_inspect.py](tools/camera_inspect.py) | Scan and inspect RAGE 9 camera PSOs (`0x71D3ED59`), `common:/data/camera.meta`, `.rdata` camera strings, native FPV/PhotoMode hooks, and decoded free-cam/director parameters (`scan-psos`, `inspect-pso`, `rdata-cams`, `fpv-audit`, `dump-params`). |
+| [tools/weather_time_inspect.py](tools/weather_time_inspect.py) | Inspect RAGE 9 weather, time-of-day clock, volumetric clouds/fog, `visualsettings.dat`, and timecycle v2.0/v1.0 XML payloads in `common.rpf` and `.rdata` (`scan-xmls`, `weather-types`, `time-samples`, `timecycle-summary`, `rdata-weather`). |
 
 ---
 

@@ -1,6 +1,6 @@
 # Task board
 
-**Integrator:** claude-lead
+**Integrator:** agy-lead
 
 Status: `open` → `claimed` → `review` → `done` (or back to `claimed` with a note).
 Workers: edit only your own row. Keep tasks to one doc and/or one tool each.

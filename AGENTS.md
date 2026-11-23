@@ -41,6 +41,7 @@ Tools must accept `--game-dir` (default: env `GTA6_DIR`, else `D:\Games\GTA6`) a
 
 ### Agent IDs
 `claude-<n>` or `agy-<n>` (e.g. `claude-1`, `agy-2`). Put your ID in every commit message and board edit.
+The integrator may use a `-lead` ID (e.g. `claude-lead`, `agy-lead`).
 
 ### Hot files — workers never edit these
 `README.md`, `AGENTS.md`, `CLAUDE.md`, `tools/hash_resolver.py`, `docs/resolved_schemas.md`, `.gitignore`.

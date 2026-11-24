@@ -4,6 +4,10 @@ import struct
 import zlib
 from collections import Counter
 
+import gta6_paths
+
+DEFAULT_REL = "script.rpf"
+
 Z16 = b"\x00" * 16
 
 KEY_NAMES = {
@@ -450,31 +454,37 @@ def main():
     ap = argparse.ArgumentParser(
         description="Inspect GTA 6 (RAGE 9) script RPF9 archives (script.rpf & story000_script.rpf)"
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    def _rpf(p, what):
+        p.add_argument("rpf", nargs="?", help=f"Path to {what} (default: <game-dir>" + chr(92) + f"{DEFAULT_REL})")
+        gta6_paths.add_game_dir_arg(p, suppress=True)
+
     p_sum = sub.add_parser("summary", help="Summarize root/nested RPF9s, object graph, PSOs, and encrypted scripts")
-    p_sum.add_argument("rpf", help="Path to script.rpf or story000_script.rpf")
+    _rpf(p_sum, "script.rpf or story000_script.rpf")
 
     p_gr = sub.add_parser("graph", help="Deep-inspect the unencrypted RAGE 9 binary object graph (script.rpf)")
-    p_gr.add_argument("rpf", help="Path to script.rpf")
+    _rpf(p_gr, "script.rpf")
 
     p_pso = sub.add_parser("psos", help="Reassemble and verify all unencrypted script PSO (PSIN) files")
-    p_pso.add_argument("rpf", help="Path to script.rpf or story000_script.rpf")
+    _rpf(p_pso, "script.rpf or story000_script.rpf")
     p_pso.add_argument("--limit", type=int, default=10, help="Number of largest PSOs to list")
 
     p_enc = sub.add_parser("encrypted", help="Summarize encrypted 4KB-aligned RSC script resources (.ysc)")
-    p_enc.add_argument("rpf", help="Path to script.rpf or story000_script.rpf")
+    _rpf(p_enc, "script.rpf or story000_script.rpf")
     p_enc.add_argument("--limit", type=int, default=10, help="Number of largest encrypted scripts to list")
 
     args = ap.parse_args()
+    rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
     if args.cmd == "summary":
-        cmd_summary(args.rpf)
+        cmd_summary(rpf)
     elif args.cmd == "graph":
-        cmd_graph(args.rpf)
+        cmd_graph(rpf)
     elif args.cmd == "psos":
-        cmd_psos(args.rpf, args.limit)
+        cmd_psos(rpf, args.limit)
     elif args.cmd == "encrypted":
-        cmd_encrypted(args.rpf, args.limit)
+        cmd_encrypted(rpf, args.limit)
 
 
 if __name__ == "__main__":

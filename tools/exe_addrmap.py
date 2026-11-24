@@ -917,6 +917,14 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
         k0, k1 = bisect.bisect_left(st, a), bisect.bisect_left(st, e)
         return [(hits[order[k]], rtg[order[k]]) for k in range(k0, k1)]
 
+    # DIR64 slots pointing into a block (a static pointer path that bypasses RIP references).
+    rel_s, rel_tt = img.reloc_index()
+    rel_t = sorted(rel_tt)
+    dir64_secs = Counter(img.section_of(sl) for sl, tg_ in zip(rel_s, rel_tt) if in_block(tg_))
+
+    def dir64_to(a: int, e: int) -> int:
+        return bisect.bisect_left(rel_t, e) - bisect.bisect_left(rel_t, a)
+
     # Shared heads: .data/.bss globals outside every block, stored to by >= --min-linkers startup functions.
     linkers: Dict[int, set] = defaultdict(set)
     for fn in startup:
@@ -951,7 +959,7 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
             else:
                 readers[f].append((h, x))
         summary.append(dict(a=a, e=e, writers=writers, nref=len(refs), wr=wr, ini=ini, un=unowned, readers=readers,
-                            n_rd=sum(len(v) for v in readers.values()), wslots=wslots, shape=shape,
+                            n_rd=sum(len(v) for v in readers.values()), wslots=wslots, shape=shape, dir64=dir64_to(a, e),
                             rslots={x for v in readers.values() for _, x in v},
                             to_start=sorted(f for f, v in readers.items() if any(x == a for _, x in v)),
                             heads=[x for x in heads if writers & linkers[x]]))
@@ -959,7 +967,10 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
     with_rd = [r for r in summary if r["readers"]]
     print(f"Blocks with >= 1 reader: {len(with_rd)} of {len(summary)}; with a reader of the block start: "
           f"{sum(1 for r in summary if r['to_start'])}; reader functions (distinct, all blocks): "
-          f"{len({f for r in summary for f in r['readers']}):,}")
+          f"{len({f for r in summary for f in r['readers']}):,}; blocks with a DIR64 pointer into them: "
+          f"{sum(1 for r in summary if r['dir64'])} ("
+          + " / ".join(f"{k} {c:,}" for k, c in dir64_secs.most_common())
+          + f" slots); blocks whose writer links a shared head: {sum(1 for r in summary if r['heads'])}")
     st16 = sum(1 for r in summary if r["shape"] and r["shape"].most_common(1)[0][0][0] == "store"
                and {o for (k, o), c in r["shape"].items() if k == "store" and c * 10 >= r["wr"]} == {0, 8})
     print(f"Blocks whose writer stores are split ~evenly between offsets +0 and +8 (mod 16, each >= 10% of writer "
@@ -971,6 +982,41 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
         print(f"{hx(r['a'])} {hx(r['e'])} {r['e'] - r['a']:7,} {r['nref']:5,} {r['wr']:6,} {sh[('store', 0)]:5,} "
               f"{sh[('store', 8)]:5,} {sh[('lea', 0)]:5,} {r['ini']:4,} {len(r['readers']):7,} {r['n_rd']:6,} "
               f"{len(r['rslots']):7,} {len(r['to_start']):8,}  " + " ".join(hx(w[0]) for w in sorted(r["writers"])))
+    if args.control:
+        # Control: same-size, same-alignment windows at random .data/.bss offsets that overlap no block.
+        # Readers counted exactly as for the blocks (owner not in the startup set = loaders + init list).
+        rng = random.Random(args.seed)
+        ends = [b[1] for b in blocks]
+
+        def overlaps(a: int, e: int) -> bool:
+            i = bisect.bisect_left(ends, a + 1)
+            return i < len(blocks) and blocks[i][0] < e
+
+        def window(size: int, align: int) -> Tuple[int, int]:
+            while True:
+                a = d_lo + rng.randrange(0, d_hi - d_lo - size) // 8 * 8 + align
+                if not overlaps(a, a + size):
+                    return a, a + size
+
+        def n_readers(a: int, e: int) -> int:
+            return len({f for h, _ in refs_to(a, e) if (f := img.owner(h, True)) and f not in startup})
+
+        real_rd = sorted(len(r["readers"]) for r in summary)
+        rounds = []
+        for _ in range(args.control):
+            rounds.append(sorted(n_readers(*window(r["e"] - r["a"], r["a"] % 8)) for r in summary))
+        hit = [sum(1 for v in rd if v) for rd in rounds]
+        med = sorted(rd[len(rd) // 2] for rd in rounds)
+        print(f"Control ({args.control} rounds, seed {args.seed}; one random same-size window per block, outside all "
+              f"blocks): windows with >= 1 reader {min(hit)}-{max(hit)} of {len(summary)} (mean {sum(hit) / len(hit):.1f}) "
+              f"vs blocks {len(with_rd)}; median readers per window {med[0]}-{med[-1]} vs blocks {real_rd[len(real_rd) // 2]}")
+        big = summary[0]
+        sz = big["e"] - big["a"]
+        zero = [n_readers(*window(sz, big["a"] % 8)) for _ in range(args.control * 50)]
+        zs = sorted(zero)
+        print(f"Control for the largest block ({hx(big['a'])}, {sz:,} B, {len(big['readers'])} readers): "
+              f"{sum(1 for v in zero if v == 0):,} of {len(zero):,} random {sz:,}-byte windows have 0 readers; "
+              f"median {zs[len(zs) // 2]}, min {zs[0]}")
     most = sorted(with_rd, key=lambda r: (-len(r["readers"]), r["a"]))[:6]
     print("Most-read blocks (reader functions / reader refs / slots read / start readers): "
           + "; ".join(f"{hx(r['a'])} ({r['e'] - r['a']:,} B) {len(r['readers']):,}/{r['n_rd']:,}/{len(r['rslots']):,}/"
@@ -981,11 +1027,15 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
               + ", ".join(f"{hx(w[0])}-{hx(w[1])}" for w in sorted(r["writers"])))
         print(f"  RIP refs {r['nref']:,}: writer {r['wr']:,} ({len(r['wslots']):,} slots stored), other initializer "
               f"{r['ini']}, unowned {r['un']}, readers {r['n_rd']:,} from {len(r['readers']):,} functions on "
-              f"{len(r['rslots']):,} slots")
+              f"{len(r['rslots']):,} slots; DIR64 slots pointing in {r['dir64']:,}")
         print("  writer refs by (kind, offset mod 16): "
               + ", ".join(f"{k}+{o:X} {c:,}" for (k, o), c in r["shape"].most_common(4)))
+        hk = {x: Counter(rip_access_kind(img, h) for w in r["writers"] for h, y in refs_of(w) if y == x)
+              for x in r["heads"][:4]}
         print("  shared heads the writer stores to: "
-              + (", ".join(f"{hx(x)} ({len(linkers[x])} startup fns)" for x in r["heads"][:4]) or "none"))
+              + (", ".join(f"{hx(x)} ({len(linkers[x])} startup fns; this writer "
+                           + "/".join(f"{k} {c}" for k, c in hk[x].most_common()) + ")"
+                           for x in r["heads"][:4]) or "none"))
         for w in sorted(r["writers"]):
             n_h, med, n_e8, cc = handler_profile(lea_code[w])
             print(f"  writer {hx(w[0])} handlers {n_h:,}, median size {med} B, {n_e8:,} make an E8 call; most shared "
@@ -1040,11 +1090,11 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
     path = os.path.join(out, "blockreaders.csv")
     write_csv(path, ["block_rva", "end_rva", "bytes", "writers", "refs", "writer_refs", "writer_store0",
                      "writer_store8", "writer_lea0", "init_refs", "unowned_refs", "reader_funcs", "reader_refs",
-                     "reader_slots", "start_readers", "heads"],
+                     "reader_slots", "start_readers", "dir64_in", "heads"],
               ((hx(r["a"]), hx(r["e"]), r["e"] - r["a"], " ".join(hx(w[0]) for w in sorted(r["writers"])), r["nref"],
                 r["wr"], r["shape"][("store", 0)], r["shape"][("store", 8)], r["shape"][("lea", 0)], r["ini"], r["un"],
                 len(r["readers"]), r["n_rd"], len(r["rslots"]), " ".join(hx(f[0]) for f in r["to_start"]),
-                " ".join(hx(x) for x in r["heads"])) for r in summary))
+                r["dir64"], " ".join(hx(x) for x in r["heads"])) for r in summary))
     path2 = os.path.join(out, "blockreaders_readers.csv")
     write_csv(path2, ["block_rva", "reader_rva", "reader_end_rva", "refs", "slots", "first_slot", "e8_callers",
                       "init_called", "kinds"],
@@ -2953,6 +3003,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help=f"First slot of the C++ initializer list whose entries are excluded (default {hx(INIT_LIST_RVA)})")
     p.add_argument("--min-linkers", type=int, default=10,
                    help="Shared head: global outside blocks stored to by >= this many startup functions (default 10)")
+    p.add_argument("--control", type=int, default=20, metavar="N",
+                   help="Random-window control rounds (same-size windows outside all blocks; 0 = off; default 20)")
+    p.add_argument("--seed", type=int, default=17, help="Control RNG seed (default 17)")
     p.add_argument("--detail", type=int, default=6, help="Blocks (largest first) to describe reader by reader")
     p.add_argument("--top", type=int, default=10, help="Readers printed per detailed block")
     p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",

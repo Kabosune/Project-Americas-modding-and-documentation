@@ -575,11 +575,10 @@ def cmd_gdk(args: argparse.Namespace) -> int:
             ext = sorted(i for i in ids if i >= 2000)
             print(f"\n{fn}: {len(ids)} chunks; ids<2000: {len(core)} ({min(core) if core else '-'}..{max(core) if core else '-'}); "
                   f"ids>=2000: {len(ext)} ({min(ext) if ext else '-'}..{max(ext) if ext else '-'})")
-            # which top-level rpfs are in the >=3000 chunks
+            # file names per chunk (directory attributes, which end in a backslash, are skipped)
             for cid, body in re.findall(r'<Chunk\s+Id="(\d+)"[^>]*>(.*?)</Chunk>', txt, flags=re.S):
-                if int(cid) >= 2000:
-                    files = re.findall(r'(?:Include|Name|Path)="([^"]+)"', body)
-                    print(f"  chunk {cid}: {', '.join(files[:6])}{' ...' if len(files) > 6 else ''}")
+                files = [x for x in re.findall(r'(?:Include|Name|Path)="([^"]+)"', body) if not x.endswith("\\")]
+                print(f"  chunk {cid}: {len(files)} file(s): {', '.join(files[:8])}{' ...' if len(files) > 8 else ''}")
 
     sz, m = magic("Catalog000.bin", 0x100)
     if sz > 0:

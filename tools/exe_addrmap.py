@@ -601,6 +601,213 @@ def count_anonymous_vtables(img: AddrImage, col_vtables: set) -> Tuple[int, int,
     return cand, with_col, anon
 
 
+def split_vtables(img: AddrImage) -> Tuple[List[Tuple[int, int]], Dict[str, int]]:
+    """
+    Vtables split at every RIP-referenced slot: a vtable starts at an 8-aligned
+    .rdata qword that points into .text and is itself a RIP-relative target
+    (constructors load the vtable start). It ends at the next such start or at
+    the first qword that does not point into .text. Unlike
+    count_anonymous_vtables, a start whose previous qword also points into
+    .text is kept, which separates back-to-back COL-less vtables.
+    Returns ([(vtable_rva, slots)], stats).
+    """
+    cache = img.__dict__.get("_split_vt")
+    if cache is not None:
+        return cache
+    _, targets = img.riprel_index()
+    rdata = img.section(".rdata")
+    text = img.section(".text")
+    base, data = img.base, img.data
+    t_lo, t_hi = base + text.vaddr, base + text.vaddr + text.vsize
+    lo, hi = rdata.vaddr, rdata.vaddr + min(rdata.raw_size, rdata.vsize)
+    r0 = rdata.raw_ptr
+
+    def code_q(rva: int) -> bool:
+        off = r0 + (rva - lo)
+        return lo <= rva and rva + 8 <= hi and t_lo <= struct.unpack_from("<Q", data, off)[0] < t_hi
+    starts = sorted({t for t in targets if lo <= t < hi and not (t & 7) and code_q(t)})
+    start_set = set(starts)
+    out: List[Tuple[int, int]] = []
+    mid = 0
+    for s in starts:
+        if code_q(s - 8):
+            mid += 1
+        n, cur = 1, s + 8
+        while cur not in start_set and code_q(cur):
+            n += 1
+            cur += 8
+        out.append((s, n))
+    stats = {"starts": len(starts), "mid": mid, "run_starts": len(starts) - mid}
+    img.__dict__["_split_vt"] = (out, stats)
+    return out, stats
+
+
+def name_accessors(img: AddrImage, max_size: int = 16, min_len: int = 3) -> Dict[int, Tuple[int, str]]:
+    """
+    Name-accessor leaves: leaf ranges (img.leaf_sources) of at most max_size
+    bytes with exactly one RIP-relative operand, whose target is a C-string of
+    >= min_len identifier characters. Returns {leaf_start: (string_rva, text)}.
+    """
+    ls, le, _ = img.leaf_ranges()
+    hits, targets = img.riprel_index()
+    ident = re.compile(r"[A-Za-z_][A-Za-z0-9_:]*")
+    out: Dict[int, Tuple[int, str]] = {}
+    for a, b_ in zip(ls, le):
+        if b_ - a > max_size:
+            continue
+        i = bisect.bisect_left(hits, a)
+        j = bisect.bisect_left(hits, b_)
+        if j - i != 1:
+            continue
+        x = targets[i]
+        cs = img.cstr_at(x, min_len)
+        if cs is not None and ident.fullmatch(cs):
+            out[a] = (x, cs)
+    return out
+
+
+def cmd_vtables(args: argparse.Namespace) -> int:
+    """Split COL-less vtables at RIP-referenced slots and label them by name-accessor leaves."""
+    img = load(args)
+    vts, st = split_vtables(img)
+    _, _, anon = count_anonymous_vtables(img, set())
+    sizes = sorted(n for _, n in vts)
+    print(f"Merged candidates (rtti, prev qword not code): {len(anon):,}")
+    print(f"Split vtables (every RIP-referenced code-pointer qword in .rdata): {st['starts']:,} "
+          f"({st['mid']:,} start right after another code pointer, i.e. were merged)")
+    print(f"  slots: median {sizes[len(sizes) // 2]}, >= 10 slots {sum(1 for n in sizes if n >= 10):,}, max {sizes[-1]}; "
+          f"1-slot {sum(1 for n in sizes if n == 1):,}, 2-slot {sum(1 for n in sizes if n == 2):,}")
+    # A split piece of 1-2 slots right before another start would suggest a mid-vtable RIP reference.
+    nxt = {v: v + 8 * n for v, n in vts}
+    start_set_ = {v for v, _ in vts}
+    tiny_before = sum(1 for v, n in vts if n <= 2 and nxt[v] in start_set_)
+    print(f"  1-2 slot pieces directly followed by another start (possible mid-vtable reference): {tiny_before:,}")
+    acc = name_accessors(img, args.max_size)
+    data, base = img.data, img.base
+    rd = img.section(".rdata")
+    tx = img.section(".text")
+
+    def merged(v: int) -> int:
+        q = struct.unpack_from("<Q", data, rd.raw_ptr + (v - 8 - rd.vaddr))[0] - base
+        return int(tx.vaddr <= q < tx.vaddr + tx.vsize)
+    rows = []
+    for v, n in vts:
+        labels = []
+        for k in range(n):
+            q = struct.unpack_from("<Q", data, rd.raw_ptr + (v + 8 * k - rd.vaddr))[0] - base
+            if q in acc:
+                labels.append((k, q, acc[q][1]))
+        rows.append((v, n, labels))
+    labeled = [r for r in rows if r[2]]
+    idx = Counter(k for _, _, lab in labeled for k, _, _ in lab)
+    n_multi = sum(1 for r in labeled if len(r[2]) > 1)
+    used_acc = {q for _, _, lab in labeled for _, q, _ in lab}
+    print(f"Name-accessor leaves (<= {args.max_size} bytes, 1 RIP ref -> identifier C-string, sources "
+          f"{','.join(img.leaf_sources)}): {len(acc):,}; in a split vtable slot: {len(used_acc):,}")
+    print(f"Labeled vtables: {len(labeled):,} of {len(vts):,} ({n_multi:,} with > 1 accessor); "
+          f"accessor slot index top: " + ", ".join(f"{k}x{c}" for k, c in idx.most_common(8)))
+    # Families: labeled vtables grouped by (vtable length, first accessor index).
+    fam: Dict[Tuple[int, int], List[str]] = defaultdict(list)
+    for v, n, lab in labeled:
+        fam[(n, lab[0][0])].append(lab[0][2])
+    print(f"Families (slots, accessor index) with >= 2 vtables: {sum(1 for x in fam.values() if len(x) >= 2):,}; "
+          f"vtables in them: {sum(len(x) for x in fam.values() if len(x) >= 2):,}")
+    for (n, k), names in sorted(fam.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        if len(names) < 2:
+            break
+        print(f"  slots {n:4d} idx {k:4d}: {len(names):3d}  {', '.join(sorted(names)[:6])}"
+              + (" ..." if len(names) > 6 else ""))
+    # Inheritance families without strings: vtables that share a slot target at the same index.
+    # Identical-code folding makes tiny stubs shared by unrelated classes, so a target counts only
+    # if it occurs at a single index across all vtables and in at most --cap vtables.
+    slot_rows: Dict[int, List[Tuple[int, int]]] = defaultdict(list)  # target -> [(vtable#, index)]
+    for vi, (v, n) in enumerate(vts):
+        for k in range(n):
+            q = struct.unpack_from("<Q", data, rd.raw_ptr + (v + 8 * k - rd.vaddr))[0] - base
+            slot_rows[q].append((vi, k))
+    parent = list(range(len(vts)))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    n_cons = n_used = 0
+    for q, lst in slot_rows.items():
+        idxs = {k for _, k in lst}
+        vset = {vi for vi, _ in lst}
+        if len(idxs) == 1:
+            n_cons += 1
+        if len(idxs) == 1 and 2 <= len(vset) <= args.cap:
+            n_used += 1
+            it = iter(vset)
+            r0_ = find(next(it))
+            for vi in it:
+                parent[find(vi)] = r0_
+    groups: Dict[int, List[int]] = defaultdict(list)
+    for vi in range(len(vts)):
+        groups[find(vi)].append(vi)
+    multi = [g for g in groups.values() if len(g) >= 2]
+    gsz = sorted((len(g) for g in multi), reverse=True)
+    print(f"Slot targets: {len(slot_rows):,} distinct; at a single index {n_cons:,}; "
+          f"used to link (single index, 2..{args.cap} vtables) {n_used:,}")
+    print(f"Shared-slot families: {len(multi):,} with >= 2 vtables, covering {sum(gsz):,} of {len(vts):,} vtables; "
+          f"largest " + ", ".join(str(x) for x in gsz[:8]))
+    # Purity check against the name-labeled vtables: the (slots, index) name families as ground truth.
+    lab_fam = {vi: (vts[vi][1], rows[vi][2][0][0]) for vi in range(len(vts)) if rows[vi][2]}
+    by_group: Dict[int, set] = defaultdict(set)
+    for vi, f in lab_fam.items():
+        by_group[find(vi)].add(f)
+    name_fams: Dict[Tuple[int, int], set] = defaultdict(set)
+    for vi, f in lab_fam.items():
+        name_fams[f].add(find(vi))
+    mixed = sum(1 for s in by_group.values() if len(s) > 1)
+    # Real conflict: the named vtables of one family share no accessor index at all.
+    idx_sets: Dict[int, List[set]] = defaultdict(list)
+    for vi in lab_fam:
+        idx_sets[find(vi)].append({k for k, _, _ in rows[vi][2]})
+    conflicts = sum(1 for lst in idx_sets.values() if not set.intersection(*lst))
+    print(f"Accessor-index conflicts (named members of one family share no accessor index): "
+          f"{conflicts:,} of {len(idx_sets):,} families with a named member")
+    big = {f: g for f, g in name_fams.items() if len(fam[f]) >= 2}
+    whole = sum(1 for g in big.values() if len(g) == 1)
+    print(f"Purity vs name families: labeled vtables fall in {len(by_group):,} shared-slot families, "
+          f"{mixed:,} of them mix name families; {whole:,} of {len(big):,} name families (>= 2 vtables) "
+          f"sit in a single shared-slot family")
+    for g, s in sorted(by_group.items(), key=lambda kv: -len(groups[kv[0]])):
+        if len(s) > 1:
+            ex = sorted({rows[vi][2][0][2] for vi in groups[g] if rows[vi][2]})
+            print(f"  mixed family {hx(vts[min(groups[g])][0])} ({len(groups[g])} vtables): (slots, idx) "
+                  + ", ".join(f"{a}/{b}" for a, b in sorted(s)) + f"; names {', '.join(ex[:6])}")
+    named_groups = {find(vi) for vi in lab_fam}
+    reach = sum(len(groups[g]) for g in named_groups)
+    print(f"Vtables in a shared-slot family that contains a name-labeled vtable: {reach:,}")
+    for f, g in sorted(big.items(), key=lambda kv: -len(fam[kv[0]])):
+        sizes_ = sorted((len(groups[x]) for x in g), reverse=True)
+        print(f"  name family slots {f[0]} idx {f[1]} ({len(fam[f])} named, e.g. {sorted(fam[f])[0]}): "
+              f"shared-slot families {len(g)}, sizes {sizes_[:4]}")
+    fam_of = {vi: find(vi) for vi in range(len(vts))}
+    pat = re.compile(args.grep) if args.grep else None
+    sel = [r for r in labeled if pat is None or any(pat.search(s) for _, _, s in r[2])]
+    if pat is not None:
+        ic = Counter(k for _, _, lab in sel for k, _, s in lab if pat.search(s))
+        nc = Counter(n for _, n, _ in sel)
+        print(f"/{args.grep}/: {len(sel):,} vtables; accessor index " + ", ".join(f"{k}x{c}" for k, c in ic.most_common())
+              + "; vtable slots " + ", ".join(f"{k}x{c}" for k, c in nc.most_common(5)))
+    print(f"{'vtable':>10s} {'slots':>5s}  accessors (index:leaf:string)")
+    for v, n, lab in sel[: args.limit]:
+        print(f"{hx(v)} {n:5d}  " + "  ".join(f"{k}:{hx(q)}:{s[:40]}" for k, q, s in lab))
+    out = ensure_out(args)
+    path = os.path.join(out, "vtables_split.csv")
+    write_csv(path, ["vtable_rva", "slots", "merged", "family_rva", "family_size",
+                     "accessor_index", "accessor_rva", "label"],
+              ((hx(v), n, merged(v), hx(vts[min(groups[fam_of[vi]])][0]), len(groups[fam_of[vi]]),
+                " ".join(str(k) for k, _, _ in lab), " ".join(hx(q) for _, q, _ in lab),
+                " ".join(s for _, _, s in lab)) for vi, (v, n, lab) in enumerate(rows)))
+    print(f"Wrote {path}")
+    return 0
+
+
 def cmd_rtti(args: argparse.Namespace) -> int:
     img = load(args)
     info = scan_rtti(img)
@@ -1308,7 +1515,8 @@ def cmd_vslots(args: argparse.Namespace) -> int:
             fn = img.owner(h, True)
             if fn:
                 owners[fn].add(wanted[x])
-    _, _, anon = count_anonymous_vtables(img, set())
+    # Merged candidates (default) or vtables split at RIP-referenced slots (--split-vtables).
+    anon = split_vtables(img)[0] if args.split_vtables else count_anonymous_vtables(img, set())[2]
     vs = sorted(r for r, _ in anon)
     vl = dict(anon)
     by_target: Dict[int, List[int]] = defaultdict(list)
@@ -1704,8 +1912,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
                    help="Gap targets that define leaf starts (default e8,ptr)")
     p.add_argument("--leaf-only", action="store_true", help="Print/write only rows whose owner is a leaf")
+    p.add_argument("--split-vtables", action="store_true",
+                   help="Index slots within vtables split at RIP-referenced slots (`vtables`) instead of merged candidates")
     p.add_argument("--limit", type=int, default=40, help="Rows printed")
     p.set_defaults(func=cmd_vslots)
+
+    p = sub.add_parser("vtables", parents=[common],
+                       help="COL-less vtables split at RIP-referenced slots, labeled by name-accessor leaves")
+    p.add_argument("--grep", help="Show vtables whose accessor string matches this regex (+ index/slot summary)")
+    p.add_argument("--max-size", type=int, default=16, help="Max leaf range size for a name accessor (default 16)")
+    p.add_argument("--cap", type=int, default=32,
+                   help="Max vtables sharing a slot target for it to link a family (default 32)")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8,ptr)")
+    p.add_argument("--limit", type=int, default=30, help="Rows printed")
+    p.set_defaults(func=cmd_vtables)
 
     p = sub.add_parser("verify", parents=[common], help="Precision checks for the RIP-relative heuristic")
     p.set_defaults(func=cmd_verify)

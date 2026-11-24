@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs]`, `strtables`, `callers`, `callees`, `refs`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs]`, `strtables`, `stores`, `callers`, `callees`, `refs`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -26,6 +26,8 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | `.reloc` DIR64 absolute pointers (target in image) | **598,282** (160,693 on a function start) | `verify` |
 | Direct `E8` calls landing on a `.pdata` function start | **788,339** to 167,264 distinct callees (control: 41) | `verify` |
 | String pointer tables (DIR64 runs holding ≥ 1 C-string) | **2,814** (3,642 string slots; 270 table starts RIP-referenced) | `strtables` |
+| Streaming stores (36 run starts + 7 tail-merged names) | **43**; 35 linked to a registry extension, all name-based (**Hypothesis:**) | `stores` |
+| Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
 
@@ -272,17 +274,19 @@ Only RVAs are shown. Full tables are in `D:\GTA6-work\exe_addrmap\xref_*.csv`. `
 | `0x062FCD30` | 15 | 14..56 | `0x04EBBC60` | `zdatb`, `zbdr`, `zbdd`, `zbft`, `zvert` |
 | `0x062E7210` | 13 | 0..14 | `0x02228290` | `NOTHING`, `BUILDING`, `VEHICLE`, `OBJECT`, … |
 
-**Resource-extension registry (`0x0618D9A0`).**
-- **Contents:** The table holds 27 resource-type suffixes, each repeated with three platform prefixes, in this order:
-  - `z` (Scarlett): `zpmd zmap ztyp zldb znvs zscript zascript zsma iasf zlfc zasd zfbs zcps ztsl zmmd zfid zmsk zhdat znmd zsmm zascd zsmam zldbmt znmd zkit zcgc zcov`
-  - `i`: `ipmd imap ityp …`
-  - `#`: `#pmd #map #typ …`
-- **Oddities:** `iasf` appears in all three rows, and `nmd` appears twice per row.
-- **Use:** Table slot 0 holds a pointer to `0x01169110`, which in turn RIP-references the table.
-- **Hypothesis:** `0x01169110` is the registry's static initialiser.
-- **Hypothesis:** `i` is a second console platform, since GTA V and RDR 2 used `x`/`y` and `#` is the platform-neutral form.
+**Resource-extension registries.**
+- **Correction to the first pass:** The table rows above use the default `--min-len 4`, which skips three-letter extensions. With `strtables --min-len 3`, both registries are complete and regular (`stores` prints this check):
 
-**Bounds registry (`0x062FCD30`).** `zdatb zbdr zbdd zbft zvert` (plus `i…` and `#…` forms) follow the same pattern.
+| Registry | String slots | Platform-specific per prefix | Neutral | Block stride | `z`→`i`→`#` at +stride / +2·stride |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `0x0618D9A0` | 156 (slots 8..163) | 47 × `z`/`i`/`#` | 15 (`mrf cut gfx rdb iasf` × 3) | 52 | 47/47 |
+| `0x062FCD30` | 57 (slots 0..56) | 18 × `z`/`i`/`#` | 3 (`rpf` × 3) | 19 | 18/18 |
+
+- **`0x0618D9A0`, `z` block (slots 8..59):** `mrf cut gfx zcd zld zpmd zpm zed zpt zmap ztyp zch zldb zjd zad znv znvs zpl znd zvr zwr znh zfd zas zsm zscript zascript zsma iasf zfc zlfc zcg zasd rdb zfbs zcps zsp ztsl zmmd zfid zmsk zhdat znmd zsmm zascd zrd zsmam zldbmt znmd zkit zcgc zcov`. Slots 60..111 repeat it with `i`, and slots 112..163 with `#`. `znmd` occurs twice per block.
+- **`0x062FCD30`, `z` block (slots 0..18):** `rpf zmf zdr zft zdd ztd zbn zbd zpd zbs zsd zmt zsc zcs zdatb zbdr zbdd zbft zvert`, then `i…` (19..37) and `#…` (38..56). This is the core resource set (`td`/`dr`/`dd`/`ft`/`bn`/`mt`/`sc`) plus the BVH4 forms (`bdr`/`bdd`/`bft`). It is not a bounds-only table, as the first pass described it.
+- **Use:** Slot 0 of the `0x0618D9A0` run holds a pointer to `0x01169110`, which in turn RIP-references the run.
+- **Hypothesis:** `0x01169110` is the registry's static initialiser.
+- **Hypothesis:** `z` = Scarlett. `i` is a second console platform, and `#` is the platform-neutral form; GTA V and RDR 2 used `x`/`y`/`#`.
 
 **Entity-type table (`0x062E7210`).** Its string `NOTHING` is used by `0x02228290`.
 - **Hypothesis:** This is the `eEntityType` enum-to-name table.
@@ -318,6 +322,76 @@ Each chain step is an `E8` call taken from `callers` or `callees`.
 Labels that rest on a single function are shown as —.
 
 **Hypothesis:** `0x06E08B2C` is a process-wide singleton, such as an allocator or thread-context pointer. It is touched by 11,825 of 299,257 `.pdata` functions (about 4%). It sits in zero-initialised `.bss`, which rules out the MSVC `__security_cookie`, since that lives in initialised `.data`. The `0x0ABCE178`/`…E1E8`/`…E1F8` cluster, each with about 2.5k functions, looks like adjacent members of one global manager object.
+
+### 4.8 Store map (`stores`)
+This table joins each streaming store's name string, the function that references it (§4.4), that function's direct `E8` caller, and its extension slot in the registries above.
+
+**Counts:**
+- **Stores:** 43 store names: 36 that start a string run, plus 7 *tail-merged* names (§2.7) that live inside a longer store name. For example, `DrawableStore` is `BvhDrawableStore`+3.
+- **Earlier counts:** `executable_scarlett.md` counts 37 `*Store` strings. That figure includes `RemoveFromStore` and misses the tail-merged names.
+- **Name function:** 42 stores have one. `fwdbStore` has no RIP-relative reference, but its suffix `wdbStore` does.
+- **Direct caller:** 38 stores have one.
+
+**How the extension column is filled:**
+- **`addr` evidence:** `stores` checks whether a store's name function or its caller RIP-references the extension string. **0 of 35** links pass that test, because the store code never references an extension string directly.
+- **Every link is `name` evidence**, which makes all of them **Hypothesis:**. Each comes from the RAGE suffix convention (`TxdStore`→`td`, `DrawableStore`→`dr`, `ClipStore`→`cd`, …), or from the store/extension pairing already stated in the linked format doc.
+- **What is verified:** The *registry slot* column is a verified address: the slot holds a pointer to that exact extension string.
+- **No-extension stores:** 8 stores have no plausible extension and show —. These are `ExternalAllocationsStore`, `fwDummyStore`, `fwdbStore`/`wdbStore`, `TextMetaDataStore`, `MetaDataStore`, `FaceEngineSetupStore` and `MotionStore`.
+
+| Store | Name string | Name function | Caller | Extension (Hypothesis) | Registry slot (index) | Evidence | Format doc |
+| :--- | :--- | :--- | :--- | :--- | :--- | :---: | :--- |
+| `AnimSceneDictionaryStore` | `0x06782084` | `0x02227710` | `0x02227670` | `zascd` | `0x0618DB40` (52) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `AnimSceneStore` | `0x06782262` | `0x02B8FB20` | — | `zas` | `0x0618DA98` (31) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `AnimScriptDataStore` | `0x067822B4` | `0x05CEFEC0` | `0x02B8FB20` | `zasd` | `0x0618DAE0` (40) | name | — |
+| `AnimStore` | `0x0678221E` | `0x05BAE100` | `0x05BADFE0` | `zad` | `0x0618DA50` (22) | name | — |
+| `BvhDrawableStore` | `0x06782284` | `0x05BA61F0` | `0x05BA61C0` | `zbdr` | `0x062FCDA8` (15) | name | [geometry_and_bounds.md](geometry_and_bounds.md) |
+| `BvhDwdStore` | `0x0678229E` | `0x05B92BD0` | `0x05B92BB0` | `zbdd` | `0x062FCDB0` (16) | name | [geometry_and_bounds.md](geometry_and_bounds.md) |
+| `BvhFragmentStore` | `0x067820D1` | `0x05BA62D0` | `0x05BA62A0` | `zbft` | `0x062FCDB8` (17) | name | [geometry_and_bounds.md](geometry_and_bounds.md) |
+| `ClipStore` | `0x06782197` | `0x05BADF30` | `0x05BADE10` | `zcd` | `0x0618D9F8` (11) | name | [anim_skeletons_clips.md](anim_skeletons_clips.md) |
+| `ComputeGraphConstantsStore` | `0x06782105` | `0x05B8D050` | `0x05B8CF70` | `zcgc` | `0x0618DB70` (58) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `ComputeGraphStore` | `0x06782237` | `0x05B8CFA0` | `0x05B8CF70` | `zcg` | `0x0618DAD8` (39) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `ComputeSchemeStore` | `0x06782271` | `0x05CF1850` | `0x02B94140` | `zcs` | `0x062FCD98` (13) | name | — |
+| `CoverMetaDataStore` | `0x067822F8` | `0x05920CE0` | — | `zcov` | `0x0618DB78` (59) | name | — |
+| `DrawableStore` | `0x06782287` (= `BvhDrawableStore+3`) | `0x01DC40C0` | `0x05BBD880` | `zdr` | `0x062FCD40` (2) | name | [geometry_and_bounds.md](geometry_and_bounds.md) |
+| `DwdStore` | `0x067822A1` (= `BvhDwdStore+3`) | `0x01DC41A0` | `0x05BBD8B0` | `zdd` | `0x062FCD50` (4) | name | [geometry_and_bounds.md](geometry_and_bounds.md) |
+| `ExternalAllocationsStore` | `0x06782120` | `0x05CA76C0` | `0x023C2D20` | — | — | — | — |
+| `FaceEngineSetupStore` | `0x06782182` (= `LegacyFaceEngineSetupStore+6`) | `0x059A8680` | `0x02B8FB20` | — | — | — | — |
+| `FacialIdentityStore` | `0x06782070` | `0x05BA6990` | `0x05BA6960` | `zfid` | `0x0618DB18` (47) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `FacialTangentSpaceLutStore` | `0x067820AA` | `0x05B92CD0` | `0x05B92CB0` | `ztsl` | `0x0618DB08` (45) | name | — |
+| `FragmentStore` | `0x067820D4` (= `BvhFragmentStore+3`) | `0x01DC87D0` | `0x05BC52E0` | `zft` | `0x062FCD48` (3) | name | [fragments_yft.md](fragments_yft.md) |
+| `FrameFilterStore` | `0x06782147` | `0x05CA77B0` | `0x023C2D20` | `zfd` | `0x0618DA90` (30) | name | [modding_vfs_architecture.md](modding_vfs_architecture.md) |
+| `fwdbStore` | `0x067822AA` | — | — | — | — | — | — |
+| `fwDummyStore` | `0x0678209D` | `0x05CA75B0` | `0x023C2D20` | — | — | — | — |
+| `HeightMapStore` | `0x067821A1` | `0x05BBBD70` | `0x05BBBD10` | `zhdat` | `0x0618DB28` (49) | name | [heightmesh_and_nav_aux.md](heightmesh_and_nav_aux.md) |
+| `ImageMaskStore` | `0x06782228` | `0x05BBBB50` | `0x05BBBAF0` | `zmsk` | `0x0618DB20` (48) | name | — |
+| `JointLimitDictStore` | `0x067820F1` | `0x05CA7860` | `0x023C2D20` | `zjd` | `0x0618DA48` (21) | name | [modding_vfs_architecture.md](modding_vfs_architecture.md) |
+| `KitMetaDataStore` | `0x067822E7` | `0x01ED0060` | — | `zkit` | `0x0618DB68` (57) | name | — |
+| `LegacyFaceEngineSetupStore` | `0x0678217C` | `0x059A8680` | `0x02B8FB20` | `zlfc` | `0x0618DAD0` (38) | name | — |
+| `MapDataStore` | `0x067822C8` | `0x05BECA30` | `0x05BEC8B0` | `zmap` | `0x0618DA28` (17) | name | [mlo_and_world_scenes.md](mlo_and_world_scenes.md) |
+| `MapTypesStore` | `0x06782139` | `0x05BB1EE0` | `0x05BB1EA0` | `ztyp` | `0x0618DA30` (18) | name | [mlo_and_world_scenes.md](mlo_and_world_scenes.md) |
+| `MetaDataStore` | `0x067822FD` (= `CoverMetaDataStore+5`) | `0x05C0AF10` | — | — | — | — | — |
+| `MotionMatcherStore` | `0x06782158` | `0x05B40DF0` | `0x05B40CD0` | `zmmd` | `0x0618DB10` (46) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `MotionStore` | `0x067821CA` (= `SecMotionStore+3`) | `0x05B54EA0` | `0x05B54D80` | — | — | — | — |
+| `NetworkDefStore` | `0x06782252` | `0x05BBBC60` | `0x05BBBC00` | `znd` | `0x0618DA70` (26) | name | — |
+| `PoseMatcherStore` | `0x0678216B` | `0x05B92B00` | `0x05B92AE0` | `zpmd` | `0x0618DA08` (13) | name | [motion_matching_and_facial.md](motion_matching_and_facial.md) |
+| `PtFxAssetStore` | `0x067820E2` | `0x05C37770` | `0x05C37660` | `zpt` | `0x0618DA20` (16) | name | [dialogue_and_ptfx_deep.md](dialogue_and_ptfx_deep.md) |
+| `RigStore` | `0x06782249` | `0x05CA7910` | `0x023C2D20` | `zrd` | `0x0618DB48` (53) | name | [modding_vfs_architecture.md](modding_vfs_architecture.md) |
+| `ScaleformStore` | `0x067821FF` | `0x05C6C4C0` | `0x05C6C480` | `gfx` | `0x0618D9F0` (10) | name | [ui_script_audio_meta.md](ui_script_audio_meta.md) |
+| `ScriptStore` | `0x067820C5` | `0x05CD9BA0` | `0x029918F0` | `zsc` | `0x062FCD90` (12) | name | [scripts_rage9.md](scripts_rage9.md) |
+| `SecMotionAssetMapStore` | `0x067821B0` | `0x05BAC0F0` | `0x05BAC0B0` | `zsmam` | `0x0618DB50` (54) | name | — |
+| `SecMotionStore` | `0x067821C7` | `0x01DB51A0` | `0x05BAC0B0` | `zsm` | `0x0618DAA0` (32) | name | — |
+| `TextMetaDataStore` | `0x067822D5` | `0x05BBDB00` | `0x05BBDA30` | — | — | — | — |
+| `TxdStore` | `0x06782295` | `0x01DC8660` | `0x05BC3FC0` | `ztd` | `0x062FCD58` (5) | name | [materials_and_skinning.md](materials_and_skinning.md) |
+| `wdbStore` | `0x067822AB` (= `fwdbStore+2`) | `0x05C7C920` | `0x05C7C8C0` | — | — | — | — |
+
+**Notes on specific links:**
+- **`AnimSceneStore` → `zas`:** `motion_matching_and_facial.md` writes this as `#asc`, but the registry only has `#as`/`zas`. The shorter form is what the executable registers.
+- **`ScaleformStore` → `gfx`:** `gfx` is a platform-neutral slot (Scaleform movie files), with no `z` form.
+- **`MotionStore`:** The `.motion` databases in [modding_vfs_architecture.md](modding_vfs_architecture.md) have no `z`-prefixed registry entry. **Hypothesis:** They are loaded by `MotionStore` under the plain `.motion` name.
+- **`FaceEngineSetupStore`:** It shares its name function `0x059A8680` with `LegacyFaceEngineSetupStore`, because that function references both the full string and its suffix.
+- **Shared callers:** Five stores share the caller `0x023C2D20`: `ExternalAllocationsStore`, `fwDummyStore`, `FrameFilterStore`, `JointLimitDictStore` and `RigStore`. `0x02B8FB20` (the large `AnimSceneStore` name function) is also the caller of `AnimScriptDataStore`, `LegacyFaceEngineSetupStore` and `FaceEngineSetupStore`.
+- **Hypothesis:** These shared callers are subsystem init routines that construct several stores each.
+- **Extensions with no store:** Registry slots exist for `zbn` (bounds) and `znv`/`znvs` (navmesh), but there is no matching `*Store` name string, either as a run start or tail-merged. **Hypothesis:** Those stores are named only by hash in this build.
 
 ---
 
@@ -355,6 +429,15 @@ python -B tools/exe_addrmap.py callers 0x01E77C40   # 1 call site 0x05C57F94 in 
 python -B tools/exe_addrmap.py callers 0x05BA6990   # 1 call site 0x05BA6964 in 0x05BA6960
 python -B tools/exe_addrmap.py refs 0x0262D810   # 14 RIP refs, 1 call; 7 field names incl. 4 string+
 python -B tools/exe_addrmap.py xref CamMode --exact   # tail-merged: 0x06783787 = PrevCamMode+4, 2 hits
+python -B tools/exe_addrmap.py strtables --min-len 3 --limit 3   # 3,494 tables, 4,522 string slots, 294 RIP-referenced; 0x0618D9A0 = 156, 0x062FCD30 = 57
+python -B tools/exe_addrmap.py stores
+# -> 43 stores (36 run starts + 7 tail-merged), 42 with name function, 38 with caller; 35 extension links (addr 0, name 35), 35 in a registry
+# -> 0x0618D9A0: 156 slots (z/i/# = 47 each, neutral 15), stride 52, 47/47
+# -> 0x062FCD30: 57 slots (z/i/# = 18 each, neutral 3), stride 19, 18/18; table 4.8 = stores.csv
+python -B tools/exe_addrmap.py xref --regex "(?i)(nav|bound|bnd|path).*store$"   # no match (no bounds/navmesh store name)
+python -B tools/exe_addrmap.py xref DrawableStore --exact   # tail-merged 0x06782287 -> 0x01DC40C0 (same for DwdStore, FragmentStore, MotionStore, ...)
+python -B tools/exe_addrmap.py xref --regex "^z[a-z]{2,6}$" --abs --limit 0
+# -> 64 absolute-pointer hits in 2 tables (0x0618D9A0, 0x062FCD30), 0 z-extension RIP hits inside any store name function
 ```
 
 The slot statistics for RTTI-stripped vtables (median 11, 9,081 with ≥ 10, max 2,231) come from `rtti`'s output file:
@@ -381,3 +464,4 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
 6. **Functions outside `.pdata`.** For example, the hits at `0x04A24A14` and `0x04AD39F3` fall outside any `.pdata` range. These are leaf functions or cold-split blocks (`.text` tail fragments) with no unwind entry. Finding their start addresses would need a call-target scan.
+7. **No address evidence for store↔extension links.** None of the 35 links is backed by an address relationship: no store's name function or caller references its extension string. The registry is probably consumed by index or by hash elsewhere, so confirming a link would need a different kind of evidence, such as pairing each RPF9 entry's extension with the store that loads it in a format doc. Until then, every row in §4.8 stays **Hypothesis:**.

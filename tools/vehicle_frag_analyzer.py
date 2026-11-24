@@ -3,7 +3,8 @@
 vehicle_frag_analyzer.py - RAGE 9 (GTA VI) Vehicle Fragment Shattermap, Tuning & Metadata Cross-Linker
 
 Standalone Python 3 (stdlib-only) CLI for deep analysis of RAGE 9 vehicle & destructible
-.yft (gtaFragType) resources in d:\\Games\\GTA6 (assets & metadata only, zero executables):
+.yft (gtaFragType) resources in the game dir (--game-dir; default: env GTA6_DIR, else
+D:\\Games\\GTA6; assets & metadata only, zero executables):
 
   - shattermap   : Decode CWGV 2-span RLE 2D shattermaps inside HWGV vehicle windows with
                    exact byte-consumption verification, ASCII silhouette rendering, and
@@ -36,6 +37,10 @@ if _THIS_DIR not in sys.path:
 import yft_inspect as yi  # noqa: E402
 import pso_decode as pd  # noqa: E402
 import hash_resolver as hr  # noqa: E402
+import gta6_paths  # noqa: E402
+
+TOOL = "vehicle_frag_analyzer"
+DEFAULT_REL = "levels.rpf"
 
 
 ASCII_RAMP = " .:-=+*#%@"
@@ -770,42 +775,68 @@ def cmd_vehicle_link(args: argparse.Namespace) -> int:
     return 0
 
 
+def default_pgm_dir(args: argparse.Namespace) -> str:
+    """D:\\GTA6-work\\vehicle_frag_analyzer\\<archive>_<OFFSET>_pgm (bare --pgm-out)."""
+    stem = os.path.splitext(os.path.basename(args.rpf))[0]
+    return gta6_paths.default_out_dir(TOOL, f"{stem}_{int(args.offset, 0):X}_pgm")
+
+
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill path defaults after parsing: archives under --game-dir, bare --pgm-out, read-only guard."""
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_REL)
+    if args.cmd == "vehicle-link":
+        args.data_rpf = gta6_paths.resolve_archive(args.data_rpf, gd, "data.rpf")
+        args.common_rpf = gta6_paths.resolve_archive(args.common_rpf, gd, "common.rpf")
+    elif args.cmd == "shattermap" and args.pgm_out is not None:
+        if args.pgm_out == "":  # bare --pgm-out
+            args.pgm_out = default_pgm_dir(args)
+        gta6_paths.check_out_path(args.pgm_out, gd)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="RAGE 9 (GTA VI) Vehicle Fragment Shattermap, Tuning & Metadata Cross-Linker"
     )
+    gta6_paths.add_game_dir_arg(parser)
     sub = parser.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive")
 
     # shattermap
     ps = sub.add_parser("shattermap", help="Decode & render CWGV 2D shattermaps inside HWGV vehicle windows")
-    ps.add_argument("rpf", help="Path to RPF9 archive (e.g. d:\\Games\\GTA6\\levels.rpf)")
+    ps.add_argument("rpf", nargs="?", help=rpf_help)
     ps.add_argument("--offset", required=True, help="Hex/decimal byte offset of .yft RSC resource")
     ps.add_argument("--window", default=None, help="Window index or bone substring to render in ASCII")
     ps.add_argument("--all-ascii", action="store_true", help="Render ASCII silhouettes for all active windows")
     ps.add_argument("--no-ascii", action="store_true", help="Suppress ASCII silhouette output")
-    ps.add_argument("--pgm-out", default=None, help="Optional directory (use %%TEMP%%) to export .pgm shattermaps")
+    ps.add_argument("--pgm-out", nargs="?", const="", default=None, metavar="DIR",
+                    help="Optional directory to export .pgm shattermaps (bare flag: "
+                         + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>_pgm") + ")")
+    gta6_paths.add_game_dir_arg(ps, suppress=True)
     ps.set_defaults(func=cmd_shattermap)
 
     # tuning
     pt = sub.add_parser("tuning", help="Dump fragTypeGroup tuning table, damaged-swap children, and +0x38 bounds")
-    pt.add_argument("rpf", help="Path to RPF9 archive")
+    pt.add_argument("rpf", nargs="?", help=rpf_help)
     pt.add_argument("--offset", required=True, help="Hex/decimal byte offset of .yft RSC resource")
     pt.add_argument("--groups-limit", type=int, default=20, help="Max fragTypeGroup rows to print")
     pt.add_argument("--all-groups", action="store_true", help="Print all fragTypeGroup rows")
     pt.add_argument("--sec-limit", type=int, default=8, help="Max +0x38 secondary bound rows to print")
+    gta6_paths.add_game_dir_arg(pt, suppress=True)
     pt.set_defaults(func=cmd_tuning)
 
     # vehicle-link
     pl = sub.add_parser("vehicle-link", help="Cross-link vehicle .yft(s) with Handling PSO & common.rpf perf XMLs")
-    pl.add_argument("rpf", help="Path to RPF9 archive containing vehicle .yft(s)")
+    pl.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive containing vehicle .yft(s)"))
     pl.add_argument("--offsets", nargs="+", required=True, help="One or more hex/decimal .yft offsets")
-    pl.add_argument("--game-dir", default=r"d:\Games\GTA6", help="GTA VI root directory (default: d:\\Games\\GTA6)")
-    pl.add_argument("--data-rpf", default=None, help="Explicit path to data.rpf")
-    pl.add_argument("--common-rpf", default=None, help="Explicit path to common.rpf")
-    pl.add_argument("--json", action="store_true", help="Output structured JSON")
+    gta6_paths.add_game_dir_arg(pl, suppress=True)
+    pl.add_argument("--data-rpf", default=None, help="Explicit path to data.rpf (default: <game-dir>\\data.rpf)")
+    pl.add_argument("--common-rpf", default=None, help="Explicit path to common.rpf (default: <game-dir>\\common.rpf)")
+    pl.add_argument("--json", action="store_true", help="Output structured JSON (stdout)")
     pl.set_defaults(func=cmd_vehicle_link)
 
     args = parser.parse_args()
+    resolve_paths(args)
     return args.func(args)
 
 

@@ -36,6 +36,16 @@ import exe_inspect  # noqa: E402
 import hash_resolver  # noqa: E402
 import pso_decode  # noqa: E402
 import script_inspect  # noqa: E402
+import gta6_paths  # noqa: E402
+
+# Default archive (relative to --game-dir) per positional / optional input.
+DATA_REL = "data.rpf"
+SCRIPT_REL = "script.rpf"
+AUDIO_REL = "audio.rpf"
+COMMON_REL = "common.rpf"
+TEXTURES_REL = "textures.rpf"
+EXE_REL = "game_scarlett_master.exe"
+STORY_SCRIPT_REL = os.path.join("pack", "story000", "story000_script.rpf")
 
 
 Z16 = b"\x00" * 16
@@ -400,7 +410,7 @@ def cmd_scaleform_scan(args: argparse.Namespace) -> int:
 def cmd_script_graph(args: argparse.Namespace) -> int:
     print("=== GTA VI (RAGE 9) Script Binary Object Graph & PSO Hash Resolution ===")
     db = hash_resolver.HashDatabase()
-    if args.game_dir and os.path.isdir(args.game_dir):
+    if getattr(args, "harvest", True) and args.game_dir and os.path.isdir(args.game_dir):
         stats = hash_resolver.harvest_game_dir(args.game_dir, db, index_64=False, fast=args.fast)
         print(f"[Hash DB] Harvested {len(db.all_strings):,} unique strings from {args.game_dir} (fast={args.fast})")
         for k, v in stats.items():
@@ -669,35 +679,86 @@ def cmd_audio_meta(args: argparse.Namespace) -> int:
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+# (attr, default rel) of each input per subcommand: positionals first, then optional inputs.
+_POSITIONAL = {
+    "ui-scan": ("data_rpf", DATA_REL),
+    "scaleform-scan": ("data_rpf", DATA_REL),
+    "script-graph": ("script_rpf", SCRIPT_REL),
+    "audio-meta": ("audio_rpf", AUDIO_REL),
+}
+_OPTIONAL = {
+    "ui-scan": (("common_rpf", COMMON_REL), ("textures_rpf", TEXTURES_REL), ("exe", EXE_REL)),
+    "scaleform-scan": (),
+    "script-graph": (("story_rpf", STORY_SCRIPT_REL),),
+    "audio-meta": (("exe", EXE_REL),),
+}
+
+
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill path defaults after parsing (the tool writes no files).
+
+    - Omitted positional archive -> <game-dir>\\<default>.
+    - Optional inputs (--common-rpf, --textures-rpf, --exe, --story-rpf): omitted -> None (that part is
+      skipped, as before); bare flag -> <game-dir>\\<default>; relative names resolve via the game dir.
+    - script-graph: hash harvesting from the game dir runs only with an explicit --game-dir or --harvest
+      (as before, when --game-dir had no default); args.game_dir is then filled with the default.
+    """
+    explicit_gd = args.game_dir is not None
+    if not explicit_gd:
+        args.game_dir = gta6_paths.default_game_dir()
+    gd = args.game_dir
+    if args.cmd == "script-graph":
+        args.harvest = bool(args.harvest or explicit_gd)
+    attr, rel = _POSITIONAL[args.cmd]
+    setattr(args, attr, gta6_paths.resolve_archive(getattr(args, attr), gd, rel))
+    for attr, rel in _OPTIONAL[args.cmd]:
+        val = getattr(args, attr)
+        if val is not None:  # "" (bare flag) -> default under the game dir
+            setattr(args, attr, gta6_paths.resolve_archive(val, gd, rel))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Inspect GTA VI (RAGE 9) UI (ScaleformStore / fwui / ui/loose), Script Graph, and Audio Metadata"
     )
+    gta6_paths.add_game_dir_arg(ap)
+    ap.set_defaults(game_dir=None)  # resolve_paths() fills the default; None here = "not given explicitly"
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    def opt_input(p: argparse.ArgumentParser, flag: str, what: str, rel: str) -> None:
+        p.add_argument(flag, nargs="?", const="", default=None, metavar="PATH",
+                       help=f"Optional path to {what}; omit to skip (bare flag: <game-dir>\\{rel})")
+
     p_ui = sub.add_parser("ui-scan", help="Scan UI/fwui RBF0s, ui/loose configs, and exe .rdata UI references")
-    p_ui.add_argument("data_rpf", help="Path to d:\\Games\\GTA6\\data.rpf")
-    p_ui.add_argument("--common-rpf", help="Optional path to common.rpf")
-    p_ui.add_argument("--textures-rpf", help="Optional path to textures.rpf")
-    p_ui.add_argument("--exe", help="Optional path to game_scarlett_master.exe")
+    p_ui.add_argument("data_rpf", nargs="?", help=gta6_paths.archive_help(DATA_REL, "data.rpf"))
+    opt_input(p_ui, "--common-rpf", "common.rpf", COMMON_REL)
+    opt_input(p_ui, "--textures-rpf", "textures.rpf", TEXTURES_REL)
+    opt_input(p_ui, "--exe", "game_scarlett_master.exe", EXE_REL)
+    gta6_paths.add_game_dir_arg(p_ui, suppress=True)
 
     p_sf = sub.add_parser("scaleform-scan", help="Scan all ScaleformStore GFx v42 movies & companion YTDs in data.rpf")
-    p_sf.add_argument("data_rpf", help="Path to d:\\Games\\GTA6\\data.rpf")
+    p_sf.add_argument("data_rpf", nargs="?", help=gta6_paths.archive_help(DATA_REL, "data.rpf"))
     p_sf.add_argument("--limit", type=int, default=6, help="Sample GFx movies to print per nested archive")
+    gta6_paths.add_game_dir_arg(p_sf, suppress=True)
 
     p_sg = sub.add_parser("script-graph", help="Analyze script.rpf 2.70 MB object graph & Script PSO hash resolution")
-    p_sg.add_argument("script_rpf", help="Path to d:\\Games\\GTA6\\script.rpf")
-    p_sg.add_argument("--story-rpf", help="Optional path to pack\\story000\\story000_script.rpf")
-    p_sg.add_argument("--game-dir", help="Path to d:\\Games\\GTA6 for dynamic hash harvesting")
+    p_sg.add_argument("script_rpf", nargs="?", help=gta6_paths.archive_help(SCRIPT_REL, "script.rpf"))
+    opt_input(p_sg, "--story-rpf", "story000_script.rpf", STORY_SCRIPT_REL)
+    gta6_paths.add_game_dir_arg(p_sg, suppress=True)
+    p_sg.add_argument("--harvest", action="store_true",
+                      help="Harvest hash names from --game-dir (implied by an explicit --game-dir; "
+                           "otherwise the standard vocab is used)")
     p_sg.add_argument("--sample-psos", type=int, default=200, help="Number of PSOs to sample per script archive")
     p_sg.add_argument("--fast", action="store_true", help="Use fast hash harvesting mode")
 
     p_au = sub.add_parser("audio-meta", help="Inspect audio.rpf Nested #0 .dat containers & cross-link aud*Sound classes")
-    p_au.add_argument("audio_rpf", help="Path to d:\\Games\\GTA6\\audio.rpf")
-    p_au.add_argument("--exe", help="Optional path to game_scarlett_master.exe")
+    p_au.add_argument("audio_rpf", nargs="?", help=gta6_paths.archive_help(AUDIO_REL, "audio.rpf"))
+    opt_input(p_au, "--exe", "game_scarlett_master.exe", EXE_REL)
     p_au.add_argument("--top-types", type=int, default=15, help="Top N aud*Sound type_ids to display")
+    gta6_paths.add_game_dir_arg(p_au, suppress=True)
 
     args = ap.parse_args()
+    resolve_paths(args)
     if args.cmd == "ui-scan":
         return cmd_ui_scan(args)
     if args.cmd == "scaleform-scan":

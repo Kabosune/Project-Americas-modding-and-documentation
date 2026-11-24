@@ -25,11 +25,18 @@ import zlib
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Constants & DirectX / RAGE 9 Enums
 # ---------------------------------------------------------------------------
 
-DEFAULT_GAME_DIR = r"d:\Games\GTA6"
+SHADERS_REL = "shaders.rpf"
+EXE_REL = "game_scarlett_master.exe"
 SHADER_MARKER = b"\xe7\xdc\x0d\x00"
 _M32 = 0xFFFFFFFF
 
@@ -1069,13 +1076,28 @@ def cmd_material_layers(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill path defaults after parsing: shaders.rpf / exe / --rpf under --game-dir (the tool writes no files)."""
+    gd = args.game_dir
+    args.shaders_rpf = gta6_paths.resolve_archive(args.shaders_rpf, gd, SHADERS_REL)
+    args.exe = gta6_paths.resolve_archive(args.exe, gd, EXE_REL)
+    if getattr(args, "rpf", ""):
+        args.rpf = gta6_paths.resolve_archive(args.rpf, gd, "")
+
+
+def _add_input_args(p: argparse.ArgumentParser, suppress: bool) -> None:
+    """--game-dir / --shaders-rpf / --exe; on subparsers (suppress=True) they also work after the subcommand."""
+    gta6_paths.add_game_dir_arg(p, suppress=suppress)
+    dflt = argparse.SUPPRESS if suppress else None
+    p.add_argument("--shaders-rpf", default=dflt, help=gta6_paths.archive_help(SHADERS_REL, "shaders.rpf (override)"))
+    p.add_argument("--exe", default=dflt, help=gta6_paths.archive_help(EXE_REL, "the game exe (override)"))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         description="GTA VI (Scarlett / RAGE 9) Shader & Material Pipeline Cross-Linker."
     )
-    ap.add_argument("--game-dir", default=DEFAULT_GAME_DIR, help="Path to GTA6 install directory")
-    ap.add_argument("--shaders-rpf", default=None, help="Override path to shaders.rpf")
-    ap.add_argument("--exe", default=None, help="Override path to game_scarlett_master.exe")
+    _add_input_args(ap, suppress=False)
 
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -1083,6 +1105,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_scan.add_argument("--filter", default="", help="Case-insensitive substring filter on shader name")
     p_scan.add_argument("--top", type=int, default=20, help="Number of top effect namespaces to display")
     p_scan.add_argument("--json", action="store_true", help="Output JSON")
+    _add_input_args(p_scan, suppress=True)
     p_scan.set_defaults(func=cmd_scan_sgd5)
 
     p_bind = sub.add_parser("dxil-bindings", help="Inspect PSV0 resource bindings, register spaces, and ISG1/OSG1 signatures.")
@@ -1090,10 +1113,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_bind.add_argument("--stage", default="", help="Filter by stage (ms_6_6, cs_6_6, ps_6_6, vs_6_6)")
     p_bind.add_argument("--limit", type=int, default=5, help="Sample shaders to print in detail")
     p_bind.add_argument("--json", action="store_true", help="Output JSON")
+    _add_input_args(p_bind, suppress=True)
     p_bind.set_defaults(func=cmd_dxil_bindings)
 
     p_xl = sub.add_parser("cross-link", help="Cross-link shaders.rpf effects with game_scarlett_master.exe .rdata families.")
     p_xl.add_argument("--json", action="store_true", help="Output JSON")
+    _add_input_args(p_xl, suppress=True)
     p_xl.set_defaults(func=cmd_cross_link)
 
     p_mat = sub.add_parser("material-layers", help="Scan grmShader materials in levels.rpf/packs.rpf and report hash resolution & layer profiles.")
@@ -1101,13 +1126,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_mat.add_argument("--offset", default=None, help="Optional hex/dec offset inside --rpf")
     p_mat.add_argument("--top", type=int, default=20, help="Top material presets to display")
     p_mat.add_argument("--json", action="store_true", help="Output JSON")
+    _add_input_args(p_mat, suppress=True)
     p_mat.set_defaults(func=cmd_material_layers)
 
     args = ap.parse_args(argv)
-    if not args.shaders_rpf:
-        args.shaders_rpf = os.path.join(args.game_dir, "shaders.rpf")
-    if not args.exe:
-        args.exe = os.path.join(args.game_dir, "game_scarlett_master.exe")
+    resolve_paths(args)
     return args.func(args)
 
 

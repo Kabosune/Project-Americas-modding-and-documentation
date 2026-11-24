@@ -3,7 +3,8 @@
 scene_export.py - GTA VI (RAGE 9) MLO Interior Inspector, Extended World Linker & Multi-Entity glTF 2.0 Scene Exporter
 
 Standalone Python 3 (stdlib-only) CLI operating strictly on unencrypted RPF9 and TTDB assets
-in d:\\Games\\GTA6 (zero executables or DLLs touched):
+in the game dir (--game-dir; default: env GTA6_DIR, else D:\\Games\\GTA6; zero executables or
+DLLs touched):
 
   - mlo-scan    : Scan RPF9 archives (full, window, or sampled) for CMloArchetypeDef (.ytyp)
                   and CMloInstanceDef (.ymap) interior definitions.
@@ -33,6 +34,23 @@ import zlib
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "scene_export"
+LEVELS_REL = "levels.rpf"
+MINIGAME_REL = os.path.join("pack", "shared_minigame000", "shared_minigame000.rpf")
+# Default archive per subcommand (the documented examples' archives).
+DEFAULT_RPF_REL = {
+    "mlo-scan": LEVELS_REL,
+    "mlo-inspect": LEVELS_REL,
+    "link-stats": MINIGAME_REL,
+    "export-ymap": MINIGAME_REL,
+    "export-mlo": LEVELS_REL,
+}
 
 # ---------------------------------------------------------------------------
 # Constants & RAGE 9 Hash Functions
@@ -2343,31 +2361,80 @@ def cmd_export_mlo(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _stem_off(rpf: str, offset: str) -> str:
+    return f"{os.path.splitext(os.path.basename(rpf))[0]}_{parse_int(offset):X}"
+
+
+def default_export_path(args: argparse.Namespace) -> str:
+    """Default --out for export-ymap / export-mlo and bare --json for mlo-inspect.
+
+    export-ymap : D:\\GTA6-work\\scene_export\\<archive>_<YMAP OFFSET>.glb
+    export-mlo  : D:\\GTA6-work\\scene_export\\<archive>_<YTYP OFFSET>[_m<mlo-index>].glb
+    mlo-inspect : D:\\GTA6-work\\scene_export\\<archive>_<OFFSET>[_m<mlo-index>].json
+    """
+    if args.cmd == "export-ymap":
+        name, ext = _stem_off(args.rpf, args.ymap_offset), "glb"
+    elif args.cmd == "export-mlo":
+        name, ext = _stem_off(args.rpf, args.ytyp_offset), "glb"
+    else:
+        name, ext = _stem_off(args.rpf, args.offset), "json"
+    if getattr(args, "mlo_index", 0):
+        name += f"_m{args.mlo_index}"
+    return gta6_paths.default_out_dir(TOOL, f"{name}.{ext}")
+
+
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill path defaults after parsing: archives under --game-dir, --out / bare --json, read-only guard."""
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_RPF_REL[args.cmd])
+    if getattr(args, "geom_rpf", None):
+        args.geom_rpf = gta6_paths.resolve_archive(args.geom_rpf, gd, "")
+    if args.cmd in ("export-ymap", "export-mlo"):
+        if not args.out:
+            args.out = default_export_path(args)
+        gta6_paths.check_out_path(args.out, gd)
+    elif args.cmd == "mlo-inspect" and args.json is not None:
+        if args.json == "":  # bare --json
+            args.json = default_export_path(args)
+        gta6_paths.ensure_parent_dir(args.json, gd)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="GTA VI (RAGE 9) MLO Interior Inspector, Extended World Linker & Multi-Entity glTF 2.0 Scene Exporter"
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    def rpf_arg(p: argparse.ArgumentParser, cmd: str, what: str = "RPF9 archive") -> None:
+        p.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_RPF_REL[cmd], what))
+
+    def glb_out_help(suffix: str) -> str:
+        return "Output .glb path (default: " + gta6_paths.default_out_dir(TOOL, f"<archive>_<OFFSET>{suffix}.glb") + ")"
+
     p_ms = sub.add_parser("mlo-scan", help="Scan RPF9 for CMloArchetypeDef (.ytyp) and CMloInstanceDef (.ymap)")
-    p_ms.add_argument("rpf", help="Path to RPF9 archive")
+    rpf_arg(p_ms, "mlo-scan")
     p_ms.add_argument("--start-offset", default=None, help="Start byte offset (hex/dec)")
     p_ms.add_argument("--max-mb", type=int, default=0, help="Max MB to scan from start-offset (0 = full)")
     p_ms.add_argument("--sample-regions", type=int, default=0, help="Sample N evenly spaced regions instead of linear scan")
     p_ms.add_argument("--region-kb", type=int, default=512, help="Region size in KB when sampling")
     p_ms.add_argument("--limit", type=int, default=20, help="Max items to display")
+    gta6_paths.add_game_dir_arg(p_ms, suppress=True)
     p_ms.set_defaults(func=cmd_mlo_scan)
 
     p_mi = sub.add_parser("mlo-inspect", help="Inspect a CMloArchetypeDef (.ytyp) or CMloInstanceDef (.ymap)")
-    p_mi.add_argument("rpf", help="Path to RPF9 archive")
+    rpf_arg(p_mi, "mlo-inspect")
     p_mi.add_argument("--offset", required=True, help="0DRP offset in archive (hex/dec)")
     p_mi.add_argument("--mlo-index", type=int, default=0, help="0-based index of CMloArchetypeDef in .ytyp")
-    p_mi.add_argument("--json", default=None, help="Optional JSON output path")
+    p_mi.add_argument("--json", nargs="?", const="", default=None, metavar="PATH",
+                      help="Optional JSON output path (bare flag: "
+                           + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>[_m<mlo-index>].json") + ")")
+    gta6_paths.add_game_dir_arg(p_mi, suppress=True)
     p_mi.set_defaults(func=cmd_mlo_inspect)
 
     p_ls = sub.add_parser("link-stats", help="Measure extended .ydr/.ydd/.yft geometry + .ttpf/.ytd texture linkage")
-    p_ls.add_argument("rpf", help="Path to RPF9 archive")
-    p_ls.add_argument("--game-dir", default=r"d:\Games\GTA6", help="GTA VI install directory")
+    rpf_arg(p_ls, "link-stats")
+    gta6_paths.add_game_dir_arg(p_ls, suppress=True)  # also the .ttpf / textures.rpf root
     p_ls.add_argument("--start-offset", default=None, help="Start byte offset (hex/dec)")
     p_ls.add_argument("--max-mb", type=int, default=0, help="Max MB to scan (0 = full)")
     p_ls.add_argument("--sample-regions", type=int, default=0, help="Sample N regions (0 = linear)")
@@ -2375,21 +2442,22 @@ def main() -> int:
     p_ls.set_defaults(func=cmd_link_stats)
 
     p_ey = sub.add_parser("export-ymap", help="Export a .ymap (CMapData) block to a validated multi-entity .glb scene")
-    p_ey.add_argument("rpf", help="Path to RPF9 containing the .ymap")
+    rpf_arg(p_ey, "export-ymap", "RPF9 containing the .ymap")
     p_ey.add_argument("--ymap-offset", required=True, help="0DRP offset of the .ymap (hex/dec)")
-    p_ey.add_argument("--out", required=True, help="Output .glb path")
+    p_ey.add_argument("--out", default=None, metavar="PATH", help=glb_out_help(""))
     p_ey.add_argument("--geom-rpf", default=None, help="Optional separate RPF9 for geometry lookup (defaults to rpf)")
     p_ey.add_argument("--geom-start", default=None, help="Optional geometry scan start offset (hex/dec)")
     p_ey.add_argument("--geom-mb", type=int, default=0, help="Optional geometry scan window in MB (0 = full)")
     p_ey.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
     p_ey.add_argument("--max-entities", type=int, default=0, help="Limit placed entities (0 = all)")
     p_ey.add_argument("--world-coords", action="store_true", help="Preserve raw world coordinates instead of centering around block centroid")
+    gta6_paths.add_game_dir_arg(p_ey, suppress=True)
     p_ey.set_defaults(func=cmd_export_ymap)
 
     p_em = sub.add_parser("export-mlo", help="Export a CMloArchetypeDef interior (entities + portal quads + room AABBs) to .glb")
-    p_em.add_argument("rpf", help="Path to RPF9 containing the .ytyp")
+    rpf_arg(p_em, "export-mlo", "RPF9 containing the .ytyp")
     p_em.add_argument("--ytyp-offset", required=True, help="0DRP offset of the .ytyp (hex/dec)")
-    p_em.add_argument("--out", required=True, help="Output .glb path")
+    p_em.add_argument("--out", default=None, metavar="PATH", help=glb_out_help("[_m<mlo-index>]"))
     p_em.add_argument("--mlo-index", type=int, default=0, help="0-based index of CMloArchetypeDef in .ytyp")
     p_em.add_argument("--geom-rpf", default=None, help="Optional separate RPF9 for geometry lookup (defaults to rpf)")
     p_em.add_argument("--geom-start", default=None, help="Optional geometry scan start offset (hex/dec)")
@@ -2399,9 +2467,11 @@ def main() -> int:
     p_em.add_argument("--no-geometry", action="store_true", help="Export only portal quads and room AABBs")
     p_em.add_argument("--no-portals", action="store_true", help="Omit portal quad meshes")
     p_em.add_argument("--no-rooms", action="store_true", help="Omit room AABB wireframe meshes")
+    gta6_paths.add_game_dir_arg(p_em, suppress=True)
     p_em.set_defaults(func=cmd_export_mlo)
 
     args = ap.parse_args()
+    resolve_paths(args)
     return args.func(args)
 
 

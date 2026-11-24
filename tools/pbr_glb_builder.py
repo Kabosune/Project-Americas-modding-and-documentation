@@ -2,7 +2,8 @@
 """
 pbr_glb_builder.py - RAGE 9 (GTA VI) Tangent-Frame Verifier, Shader Cbuf Inspector & Textured PBR GLB Exporter
 
-Standalone Python 3 (stdlib-only) CLI for RAGE 9 (.ydr / .ydd / .yft) drawables in d:\\Games\\GTA6:
+Standalone Python 3 (stdlib-only) CLI for RAGE 9 (.ydr / .ydd / .yft) drawables in the game dir
+(--game-dir; default: env GTA6_DIR, else D:\\Games\\GTA6):
   - verify-tangents : Quantitatively verify Slot 2 (0x21) Duff-ONB tangents vs UV0 geometric tangents
                       and Slot 11/19 (0x27) R10G10B10A2_UNORM tangents vs UV1/UV3.
   - inspect-shader  : Dump grmShaderGroup samplers, TTDB/YTD linkage, and resolved cbuf parameter blocks.
@@ -27,6 +28,14 @@ import sys
 import zlib
 from typing import Any, Dict, List, Optional, Tuple
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "pbr_glb_builder"
+DEFAULT_REL = "levels.rpf"
 
 # ---------------------------------------------------------------------------
 # Alignment, Pointer, String & Hash Helpers
@@ -2338,7 +2347,8 @@ def cmd_verify_tangents(args):
 def cmd_inspect_shader(args):
     off = parse_int(args.offset)
     kind, _, _, drawables = load_drawables(args.rpf, off, lod_index=args.lod, index=args.index, export_all=False)
-    resolver = TextureResolver(args.game_dir) if args.game_dir else None
+    use_ttdb = bool(args.game_dir) and not args.no_ttdb and os.path.isdir(args.game_dir)
+    resolver = TextureResolver(args.game_dir) if use_ttdb else None
     drw = drawables[0]
     sg = drw.get("shader_group")
     if not sg:
@@ -2416,38 +2426,81 @@ def cmd_export(args):
             sys.exit(1)
 
 
+def default_export_path(args) -> str:
+    """D:\\GTA6-work\\pbr_glb_builder\\<archive>_<OFFSET>[_i<index>].glb, or the directory <archive>_<OFFSET> for --all."""
+    stem = os.path.splitext(os.path.basename(args.rpf))[0]
+    name = f"{stem}_{parse_int(args.offset):X}"
+    if args.all:
+        return gta6_paths.default_out_dir(TOOL, name)
+    if args.index:
+        name += f"_i{args.index}"
+    return gta6_paths.default_out_dir(TOOL, f"{name}.glb")
+
+
+def default_dds_dir(args) -> str:
+    """D:\\GTA6-work\\pbr_glb_builder\\<archive>_<OFFSET>_dds (bare --dump-dds)."""
+    stem = os.path.splitext(os.path.basename(args.rpf))[0]
+    return gta6_paths.default_out_dir(TOOL, f"{stem}_{parse_int(args.offset):X}_dds")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, export --out/--dump-dds, read-only guard."""
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_REL)
+    if args.cmd != "export":
+        return
+    if not args.out:
+        args.out = default_export_path(args)
+        if args.all:  # keep directory semantics even when the .ydd holds one drawable
+            gta6_paths.ensure_out_dir(args.out, gd)
+    gta6_paths.check_out_path(args.out, gd)
+    if args.dump_dds == "":  # bare --dump-dds
+        args.dump_dds = default_dds_dir(args)
+    if args.dump_dds:
+        gta6_paths.check_out_path(args.dump_dds, gd)
+
+
 def main():
     p = argparse.ArgumentParser(
         description="RAGE 9 (GTA VI) Tangent-Frame Verifier, Shader Inspector & Textured PBR GLB Exporter"
     )
+    gta6_paths.add_game_dir_arg(p)
     sub = p.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive")
 
     pv = sub.add_parser("verify-tangents", help="Verify Slot 2 (0x21) Duff-ONB & Slot 11/19 (0x27) tangents")
-    pv.add_argument("rpf", help="Path to RPF9 archive")
+    pv.add_argument("rpf", nargs="?", help=rpf_help)
     pv.add_argument("--offset", required=True, help="RSC offset (hex or dec)")
     pv.add_argument("--index", type=int, default=0, help="Drawable index for .ydd")
     pv.add_argument("--all", action="store_true", help="Verify all drawables in .ydd")
     pv.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
+    gta6_paths.add_game_dir_arg(pv, suppress=True)
     pv.set_defaults(func=cmd_verify_tangents)
 
     ps = sub.add_parser("inspect-shader", help="Inspect grmShaderGroup textures, TTDB hits & cbuf parameters")
-    ps.add_argument("rpf", help="Path to RPF9 archive")
+    ps.add_argument("rpf", nargs="?", help=rpf_help)
     ps.add_argument("--offset", required=True, help="RSC offset (hex or dec)")
     ps.add_argument("--index", type=int, default=0, help="Drawable index for .ydd")
     ps.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
-    ps.add_argument("--game-dir", default=None, help="GTA VI install dir (e.g. d:\\Games\\GTA6) for TTDB lookup")
+    gta6_paths.add_game_dir_arg(ps, suppress=True)  # also the TTDB lookup root
+    ps.add_argument("--no-ttdb", action="store_true", help="Skip the TTDB (.ttpf) lookup under --game-dir")
     ps.add_argument("--max-shaders", type=int, default=8, help="Max shaders to display")
     ps.add_argument("--max-consts", type=int, default=24, help="Max cbuf constants per shader (0 = all)")
     ps.add_argument("--resolved-only", action="store_true", help="Only print constants with resolved names")
     ps.set_defaults(func=cmd_inspect_shader)
 
     pe = sub.add_parser("export", help="Export textured PBR glTF 2.0 (.glb) with tangents & embedded PNGs")
-    pe.add_argument("rpf", help="Path to RPF9 archive")
+    pe.add_argument("rpf", nargs="?", help=rpf_help)
     pe.add_argument("--offset", required=True, help="RSC offset (hex or dec)")
-    pe.add_argument("--out", required=True, help="Output .glb file or directory")
-    pe.add_argument("--game-dir", default=r"d:\Games\GTA6", help="GTA VI install dir for TTDB/YTD textures")
+    pe.add_argument("--out", default=None, metavar="PATH",
+                    help="Output .glb file or directory (default: "
+                         + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>[_i<index>].glb")
+                         + "; the directory <archive>_<OFFSET> with --all)")
+    gta6_paths.add_game_dir_arg(pe, suppress=True)  # also the TTDB/YTD texture root
     pe.add_argument("--max-tex-size", type=int, default=256, help="Max texture dimension via streaming mip (0 = mip 0)")
-    pe.add_argument("--dump-dds", default=None, help="Optional directory to also dump deswizzled DX10 .dds sidecars")
+    pe.add_argument("--dump-dds", nargs="?", const="", default=None, metavar="DIR",
+                    help="Optional directory to also dump deswizzled DX10 .dds sidecars (bare flag: "
+                         + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>_dds") + ")")
     pe.add_argument("--index", type=int, default=0, help="Drawable index for .ydd")
     pe.add_argument("--all", action="store_true", help="Export all drawables in .ydd")
     pe.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
@@ -2457,6 +2510,7 @@ def main():
     pe.set_defaults(func=cmd_export)
 
     args = p.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

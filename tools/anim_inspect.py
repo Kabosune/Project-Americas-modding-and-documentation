@@ -15,8 +15,22 @@ import argparse
 import math
 import os
 import struct
+import sys
 import zlib
 from collections import Counter
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+# Default archive per subcommand when the positional is omitted (<game-dir>\<rel>).
+DEFAULT_ARCHIVES = {
+    "skeleton": "packs.rpf",
+    "clip": "anim.rpf",
+    "awc-facial": "audio.rpf",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -955,14 +969,20 @@ def cmd_awc_facial(args):
     )
 
 
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill an omitted archive positional with <game-dir>\\<default for the subcommand>."""
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_ARCHIVES[args.cmd])
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Inspect RAGE 9 crSkeletonData, crClipDictionary/crBlockStream, and AWC 0x5C RSC8 facial animations"
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_sk = sub.add_parser("skeleton", help="Inspect crSkeletonData / crBoneData from .ydr/.ydd/.yft in RPF9")
-    p_sk.add_argument("rpf", help="Path to packs.rpf, levels.rpf, etc.")
+    p_sk.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["skeleton"], "packs.rpf, levels.rpf, etc."))
     p_sk.add_argument("--offset", default="", help="Inspect exact RSC offset (hex/dec)")
     p_sk.add_argument("--offset-mb", type=int, default=0, help="Start scan offset in MB")
     p_sk.add_argument("--max-mb", type=int, default=16, help="Max MB to scan (0 = full file)")
@@ -972,10 +992,11 @@ def main():
     p_sk.add_argument("--bones-limit", type=int, default=15, help="Max bones to print per skeleton")
     p_sk.add_argument("--no-verify", action="store_true", help="Skip inverse-bind matrix verification")
     p_sk.add_argument("--stop-at-limit", action="store_true", help="Stop scanning once --limit is reached")
+    gta6_paths.add_game_dir_arg(p_sk, suppress=True)
     p_sk.set_defaults(func=cmd_skeleton)
 
     p_cl = sub.add_parser("clip", help="Inspect crClipDictionary, crTags/crProperties, and crBlockStream curves")
-    p_cl.add_argument("rpf", help="Path to anim.rpf")
+    p_cl.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["clip"], "anim.rpf"))
     p_cl.add_argument("--offset", default="", help="Inspect exact .ycd RSC offset (hex/dec)")
     p_cl.add_argument("--offset-mb", type=int, default=0, help="Start scan offset in MB")
     p_cl.add_argument("--max-mb", type=int, default=16, help="Max MB to scan")
@@ -984,10 +1005,11 @@ def main():
     p_cl.add_argument("--limit", type=int, default=8, help="Max .ycd dictionaries to print")
     p_cl.add_argument("--frames", type=int, default=5, help="Decoded keyframe samples to print per animation")
     p_cl.add_argument("--tags", action="store_true", help="Print detailed crProperties and crTags entries")
+    gta6_paths.add_game_dir_arg(p_cl, suppress=True)
     p_cl.set_defaults(func=cmd_clip)
 
     p_aw = sub.add_parser("awc-facial", help="Extract & decode AWC 0x5C RSC8 facial/gesture animations in audio.rpf")
-    p_aw.add_argument("rpf", help="Path to audio.rpf")
+    p_aw.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["awc-facial"], "audio.rpf"))
     p_aw.add_argument("--offset", default="", help="Inspect exact AWC container offset (hex/dec)")
     p_aw.add_argument("--offset-mb", type=int, default=0, help="Start scan offset in MB")
     p_aw.add_argument("--max-mb", type=int, default=32, help="Max MB to scan")
@@ -998,9 +1020,11 @@ def main():
     p_aw.add_argument("--frames", type=int, default=5, help="Decoded 60fps keyframe samples to print")
     p_aw.add_argument("--tags", action="store_true", help="Print detailed crProperties and crTags entries")
     p_aw.add_argument("--stop-at-limit", action="store_true", help="Stop scanning once --limit is reached")
+    gta6_paths.add_game_dir_arg(p_aw, suppress=True)
     p_aw.set_defaults(func=cmd_awc_facial)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

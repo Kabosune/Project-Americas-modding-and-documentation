@@ -225,28 +225,103 @@ class AddrImage:
         self._reloc = (slots, targets)
         return self._reloc
 
-    def pointer_run_start(self, slot_rva: int) -> int:
-        """Walk back over contiguous 8-byte DIR64 slots to the start of the pointer table."""
+    def slot_kind(self, target: int) -> str:
+        """Coarse kind of a DIR64 target: code / str (C-string in .rdata) / rdata / .data / .data(bss) / ..."""
+        sec = self.section_of(target)
+        if sec == ".text":
+            return "code"
+        if sec == ".rdata":
+            return "str" if self.cstr_at(target) is not None else "rdata"
+        return sec
+
+    def slot_kinds(self) -> Dict[int, str]:
+        if getattr(self, "_slot_kinds", None) is None:
+            slots, targets = self.reloc_index()
+            self._slot_kinds = {s: self.slot_kind(t) for s, t in zip(slots, targets)}
+        return self._slot_kinds  # type: ignore[return-value]
+
+    def pointer_run_start(self, slot_rva: int, split: int = 0) -> int:
+        """
+        Walk back over contiguous 8-byte DIR64 slots to the start of the pointer table.
+        split=N (N >= 1) also stops where the slot kind (target section, or C-string
+        vs other .rdata) changes, but only when the same-kind sub-run holding the
+        slot is at least N slots long; shorter sub-runs are treated as fields of a
+        mixed record array and keep the contiguous start.
+        """
         slots, _ = self.reloc_index()
         if getattr(self, "_slot_set", None) is None:
             self._slot_set = set(slots)
         cur = slot_rva
+        if split > 0:
+            kinds = self.slot_kinds()
+            k = kinds.get(slot_rva)
+            while kinds.get(cur - 8) == k:
+                cur -= 8
+            end = slot_rva
+            while kinds.get(end + 8) == k:
+                end += 8
+            if (end - cur) // 8 + 1 >= split:
+                return cur
+            cur = slot_rva
         while (cur - 8) in self._slot_set:  # type: ignore[operator]
             cur -= 8
         return cur
 
+    # -- leaf functions (no .pdata entry) --------------------------------------
+    def leaf_ranges(self) -> Tuple[array, array, Counter]:
+        """
+        Leaf functions from `leaf_targets`: every 16-aligned E8 target in a .pdata
+        gap. Returns (start[], end[], gap_counter) sorted by start, where
+        end = min(next leaf start, end of the gap) - an upper bound (Hypothesis:
+        padding and jump-only leaves after the start are included).
+        """
+        if getattr(self, "_leaves", None) is not None:
+            return self._leaves  # type: ignore[return-value]
+        b, _, _ = self.functions()
+        gap, _ = leaf_targets(self)
+        sec = self.section(".text")
+        text_end = sec.vaddr + min(sec.raw_size, sec.vsize)
+        starts = sorted(k for k in gap if k % 16 == 0)
+        ls, le = array("I"), array("I")
+        for j, k in enumerate(starts):
+            i = bisect.bisect_right(b, k)
+            gap_end = b[i] if i < len(b) else text_end
+            nxt = starts[j + 1] if j + 1 < len(starts) else gap_end
+            ls.append(k)
+            le.append(min(nxt, gap_end))
+        self._leaves = (ls, le, gap)
+        return self._leaves
+
+    def containing_leaf(self, rva: int) -> Optional[Tuple[int, int]]:
+        ls, le, _ = self.leaf_ranges()
+        i = bisect.bisect_right(ls, rva) - 1
+        if i >= 0 and ls[i] <= rva < le[i]:
+            return ls[i], le[i]
+        return None
+
+    def owner(self, rva: int, with_leaves: bool = False) -> Optional[Tuple[int, int]]:
+        """Containing .pdata function, else (with_leaves) containing leaf range."""
+        fn = self.containing_function(rva)
+        if fn is None and with_leaves:
+            fn = self.containing_leaf(rva)
+        return fn
+
     # -- E8 rel32 call graph -------------------------------------------------
-    def call_index(self) -> Tuple[array, array]:
+    def call_index(self, with_leaves: bool = False) -> Tuple[array, array]:
         """
         Heuristic direct-call index: every E8 byte in .text whose rel32 target
-        is exactly a .pdata function begin. Returns (site_rva[], callee_rva[]),
-        where site_rva is the RVA of the E8 byte.
+        is exactly a .pdata function begin (with_leaves: or a leaf start from
+        `leaf_ranges`). Returns (site_rva[], callee_rva[]), where site_rva is
+        the RVA of the E8 byte.
         """
-        if getattr(self, "_calls", None) is not None:
-            return self._calls  # type: ignore[return-value]
+        key = "_calls_leaves" if with_leaves else "_calls"
+        if getattr(self, key, None) is not None:
+            return getattr(self, key)
         sec = self.section(".text")
         t = self.data[sec.raw_ptr : sec.raw_ptr + min(sec.raw_size, sec.vsize)]
         fb = set(self.functions()[0])
+        if with_leaves:
+            fb |= set(self.leaf_ranges()[0])
         va = sec.vaddr
         n = len(t)
         sites, callees = array("I"), array("I")
@@ -258,8 +333,8 @@ class AddrImage:
                 sites.append(va + p)
                 callees.append(tgt)
             p = t.find(b"\xE8", p + 1)
-        self._calls = (sites, callees)
-        return self._calls
+        setattr(self, key, (sites, callees))
+        return sites, callees
 
     def cstr_at(self, rva: int, min_len: int = 2) -> Optional[str]:
         """Printable NUL-terminated ASCII text starting exactly at an .rdata RVA (catches tail-merged suffixes)."""
@@ -549,7 +624,7 @@ def cmd_rtti(args: argparse.Namespace) -> int:
     return 0
 
 
-def xref_abs(img: AddrImage, wanted: Dict[int, str]) -> List[Tuple[int, int, int, List[Optional[int]]]]:
+def xref_abs(img: AddrImage, wanted: Dict[int, str], split: int = 0) -> List[Tuple[int, int, int, List[Optional[int]]]]:
     """
     Absolute-pointer xrefs: DIR64 slots that hold a wanted target. Each slot is
     mapped to the start of its contiguous pointer table, and the table start is
@@ -559,7 +634,7 @@ def xref_abs(img: AddrImage, wanted: Dict[int, str]) -> List[Tuple[int, int, int
     slots, targets = img.reloc_index()
     hits, rtargets = img.riprel_index()
     found = [(tg, s) for s, tg in zip(slots, targets) if tg in wanted]
-    tables = {s: img.pointer_run_start(s) for _, s in found}
+    tables = {s: img.pointer_run_start(s, split) for _, s in found}
     want_tbl = set(tables.values())
     tbl_refs: Dict[int, List[Optional[int]]] = defaultdict(list)
     for h, tg in zip(hits, rtargets):
@@ -569,26 +644,48 @@ def xref_abs(img: AddrImage, wanted: Dict[int, str]) -> List[Tuple[int, int, int
     return sorted((tg, s, tables[s], tbl_refs.get(tables[s], [])) for tg, s in found)
 
 
-def parse_func_arg(img: AddrImage, s: str) -> Tuple[int, int]:
+def parse_func_arg(img: AddrImage, s: str, args: Optional[argparse.Namespace] = None) -> Tuple[int, int]:
+    """
+    Resolve an RVA/VA to its .pdata function, else to its leaf range (`leaves`).
+    A leaf RVA turns on args.with_leaves, since a leaf has no E8 caller otherwise.
+    """
     rva = parse_rva(s, img.base)
     if rva is None:
         raise SystemExit(f"error: expected hex RVA/VA, got {s!r}")
     fn = img.resolve_function(rva)
     if fn is None:
-        raise SystemExit(f"error: {hx(rva)} is not inside any .pdata function")
+        lf = img.containing_leaf(rva)
+        if lf is None:
+            raise SystemExit(f"error: {hx(rva)} is not inside any .pdata function or E8-called leaf (see `leaves --at`)")
+        print(f"note: {hx(rva)} is in leaf {hx(lf[0])}-{hx(lf[1])} (no .pdata; "
+              f"end = min(next leaf, gap end), Hypothesis)")
+        if args is not None and not getattr(args, "with_leaves", False):
+            args.with_leaves = True
+            print("note: --with-leaves enabled for a leaf function")
+        return lf
     if fn[0] != rva:
         print(f"note: {hx(rva)} is inside function {hx(fn[0])}-{hx(fn[1])}")
     return fn
 
 
+def _leaf_note(img: AddrImage, args: argparse.Namespace) -> None:
+    if args.with_leaves:
+        base_n = len(img.call_index(False)[0])
+        n = len(img.call_index(True)[0])
+        print(f"[--with-leaves: {n:,} E8 sites ({n - base_n:,} to leaf starts); "
+              f"leaf ends are Hypothesis]")
+
+
 def cmd_callers(args: argparse.Namespace) -> int:
     img = load(args)
-    fb, fe = parse_func_arg(img, args.function)
-    sites, callees = img.call_index()
+    fb, fe = parse_func_arg(img, args.function, args)
+    wl = args.with_leaves
+    _leaf_note(img, args)
+    sites, callees = img.call_index(wl)
     rows = []
     for s, c in zip(sites, callees):
         if c == fb:
-            fn = img.containing_function(s)
+            fn = img.owner(s, wl)
             rows.append((s, fn))
     # Absolute pointers to the function (vtables / callback tables).
     slots, ptargets = img.reloc_index()
@@ -613,7 +710,7 @@ def cmd_callers(args: argparse.Namespace) -> int:
     path = os.path.join(out, f"callers_{fb:08X}.csv")
     write_csv(path, ["kind", "site_rva", "func_begin_rva", "func_end_rva"],
               [("call", hx(s), hx(fn[0]) if fn else "", hx(fn[1]) if fn else "") for s, fn in sorted(rows)]
-              + [("rip", hx(h), *((hx(f[0]), hx(f[1])) if (f := img.containing_function(h)) else ("", ""))) for h in lea]
+              + [("rip", hx(h), *((hx(f[0]), hx(f[1])) if (f := img.owner(h, wl)) else ("", ""))) for h in lea]
               + [("ptr", hx(s), "", "") for s in ptr_slots])
     print(f"Wrote {path}")
     return 0
@@ -621,16 +718,20 @@ def cmd_callers(args: argparse.Namespace) -> int:
 
 def cmd_callees(args: argparse.Namespace) -> int:
     img = load(args)
-    fb, fe = parse_func_arg(img, args.function)
-    sites, callees = img.call_index()
+    fb, fe = parse_func_arg(img, args.function, args)
+    _leaf_note(img, args)
+    sites, callees = img.call_index(args.with_leaves)
+    leaf_set = set(img.leaf_ranges()[0]) if args.with_leaves else set()
     lo = bisect.bisect_left(sites, fb)
     hi = bisect.bisect_left(sites, fe)
     rows = [(sites[i], callees[i]) for i in range(lo, hi)]
     distinct = Counter(c for _, c in rows)
-    print(f"Function {hx(fb)}-{hx(fe)}: {len(rows):,} direct calls to {len(distinct):,} distinct functions")
+    n_leaf = sum(1 for _, c in rows if c in leaf_set)
+    print(f"Function {hx(fb)}-{hx(fe)}: {len(rows):,} direct calls to {len(distinct):,} distinct functions"
+          + (f" ({n_leaf:,} calls to leaves)" if args.with_leaves else ""))
     print(f"{'call_site':>10s}  {'callee':>10s}")
     for s, c in rows[: args.limit]:
-        print(f"{hx(s)}  {hx(c)}")
+        print(f"{hx(s)}  {hx(c)}" + ("  leaf" if c in leaf_set else ""))
     if len(rows) > args.limit:
         print(f"... {len(rows) - args.limit:,} more (raise --limit)")
     return 0
@@ -643,6 +744,8 @@ def leaf_targets(img: AddrImage) -> Tuple[Counter, Counter]:
     'gap' = between .pdata ranges (no unwind entry: leaf functions, which the
     x64 ABI lets omit .pdata). 'inside' = mid-function, i.e. mostly noise.
     """
+    if getattr(img, "_leaf_targets", None) is not None:
+        return img._leaf_targets  # type: ignore[attr-defined]
     b, e, _ = img.functions()
     fb = set(b)
     sec = img.section(".text")
@@ -657,6 +760,7 @@ def leaf_targets(img: AddrImage) -> Tuple[Counter, Counter]:
             i = bisect.bisect_right(b, tgt) - 1
             (inside if i >= 0 and tgt < e[i] else gap)[tgt] += 1
         p = t.find(b"\xE8", p + 1)
+    img._leaf_targets = (gap, inside)  # type: ignore[attr-defined]
     return gap, inside
 
 
@@ -685,7 +789,46 @@ def cmd_leaves(args: argparse.Namespace) -> int:
     unal = sum(1 for k in gap if k % 16)
     print(f"noise bound (gap): {unal:,} unaligned targets -> est. uniform noise <= "
           f"{unal * 16 / 15:,.0f} ({100 * unal * 16 / 15 / max(1, len(gap)):.1f}%)")
-    leaves = sorted(k for k in gap if k % 16 == 0)
+    ls, le, _ = img.leaf_ranges()
+    leaves = list(ls)
+    # Leaf ranges: end = min(next leaf start, gap end) (Hypothesis: an upper bound).
+    sizes = sorted(y - x for x, y in zip(ls, le))
+    cut = sum(1 for j in range(len(ls)) if j + 1 < len(ls) and le[j] == ls[j + 1])
+    print(f"leaf ranges: {len(ls):,}; size median {sizes[len(sizes) // 2] if sizes else 0} bytes, "
+          f"max {sizes[-1] if sizes else 0}; {cut:,} end at the next leaf, {len(ls) - cut:,} at the gap end")
+    n_base = len(img.call_index(False)[0])
+    n_wl = len(img.call_index(True)[0])
+    print(f"E8 sites: {n_base:,} to .pdata begins; --with-leaves adds {n_wl - n_base:,} "
+          f"(sum of leaf call counts {sum(gap[k] for k in leaves):,}) -> {n_wl:,}")
+    leaf_set = set(leaves)
+    ws, wc = img.call_index(True)
+    lsites = [s for s, c in zip(ws, wc) if c in leaf_set]
+    in_pd = sum(1 for s in lsites if img.containing_function(s))
+    in_lf = sum(1 for s in lsites if not img.containing_function(s) and img.containing_leaf(s))
+    # Control: E8 rel32 + 5 landing on a leaf start (cf. §2.6 control for .pdata begins).
+    t = img.data[sec.raw_ptr : sec.raw_ptr + tlen]
+    ctl = 0
+    p = t.find(b"\xE8")
+    while 0 <= p <= tlen - 5:
+        if sec.vaddr + p + 10 + struct.unpack_from("<i", t, p + 1)[0] in leaf_set:
+            ctl += 1
+        p = t.find(b"\xE8", p + 1)
+    print(f"  leaf call sites: {in_pd:,} inside a .pdata function, {in_lf:,} inside a leaf range, "
+          f"{len(lsites) - in_pd - in_lf:,} elsewhere; control (target+5 on a leaf start): {ctl:,}")
+    # Pointer-reached code in gaps (not merged into leaf ranges; follow-up evidence only).
+    sec_lo, sec_hi = sec.vaddr, sec.vaddr + tlen
+
+    def in_gap(x: int) -> bool:
+        i = bisect.bisect_right(b, x) - 1
+        return sec_lo <= x < sec_hi and not (i >= 0 and x < e[i])
+    g_abs = {x for x in img.reloc_index()[1] if in_gap(x)}
+    a16 = {x for x in g_abs if x % 16 == 0}
+    print(f"DIR64 targets in .pdata gaps: {len(g_abs):,} distinct ({len(a16):,} 16-aligned, "
+          f"{len(a16 - leaf_set):,} of those not an E8 leaf start)")
+    extra = sorted(a16 - leaf_set)
+    over = sum(1 for x, y in zip(ls, le)
+               if (k := bisect.bisect_right(extra, x)) < len(extra) and extra[k] < y)
+    print(f"  E8 leaf ranges with such a pointer target inside (end overestimated): {over:,} of {len(ls):,}")
     for q in args.at or []:
         r = parse_rva(q, img.base)
         if r is None:
@@ -696,8 +839,29 @@ def cmd_leaves(args: argparse.Namespace) -> int:
         nb = leaves[j] if j >= 0 else None
         # Leaf must sit in the same .pdata gap as r (no .pdata begin between them).
         same = nb is not None and fn is None and bisect.bisect_right(b, nb) == bisect.bisect_right(b, r)
+        lf = img.containing_leaf(r) if fn is None else None
+        gi = bisect.bisect_right(b, r) - 1
+        gap_s = f"{hx(e[gi])}-{hx(b[gi + 1])}" if fn is None and 0 <= gi < len(b) - 1 else "-"
+        nxt = bisect.bisect_right(leaves, r)
+        after = leaves[nxt] if nxt < len(leaves) and gi + 1 < len(b) and leaves[nxt] < b[gi + 1] else None
         print(f"--at {hx(r)}: pdata={'%s-%s' % (hx(fn[0]), hx(fn[1])) if fn else '-'}  "
-              f"nearest_leaf_at_or_below={hx(nb) + (' (+0x%X, %d calls)' % (r - nb, gap[nb])) if same else '-'}")
+              f"nearest_leaf_at_or_below={hx(nb) + (' (+0x%X, %d calls)' % (r - nb, gap[nb])) if same else '-'}  "
+              f"leaf_range={'%s-%s' % (hx(lf[0]), hx(lf[1])) if lf else '-'}  gap={gap_s}  "
+              f"next_leaf_in_gap={hx(after) if after is not None and fn is None else '-'}")
+        if fn is None and 0 <= gi < len(b) - 1:
+            g0, g1 = e[gi], b[gi + 1]
+            rip_t = sorted({x for x in img.riprel_index()[1] if g0 <= x < g1})
+            abs_t = sorted({x for x in img.reloc_index()[1] if g0 <= x < g1})
+            e8_t = sorted(k for k in gap if g0 <= k < g1)
+            print(f"    targets in gap {hx(g0)}-{hx(g1)}: RIP {len(rip_t)} {' '.join(hx(x) for x in rip_t[:4])}  "
+                  f"DIR64 {len(abs_t)} {' '.join(hx(x) for x in abs_t[:4])}  "
+                  f"E8(any alignment) {len(e8_t)} {' '.join(hx(x) for x in e8_t[:4])}")
+            if abs_t:
+                sl, tg = img.reloc_index()
+                held = sorted((t_, s_) for s_, t_ in zip(sl, tg) if t_ in set(abs_t))
+                print("    DIR64 slots: " + "  ".join(
+                    f"{hx(t_)}<-{hx(s_)} (run {hx(img.pointer_run_start(s_))} idx {(s_ - img.pointer_run_start(s_)) // 8})"
+                    for t_, s_ in held[:6]))
     out = ensure_out(args)
     path = os.path.join(out, "leaves.csv")
     nrow = write_csv(path, ["leaf_rva", "e8_calls", "gap_begin_rva", "gap_end_rva"],
@@ -710,12 +874,14 @@ def cmd_leaves(args: argparse.Namespace) -> int:
 def cmd_refs(args: argparse.Namespace) -> int:
     """Everything one function references: strings, globals, functions, direct calls."""
     img = load(args)
-    fb, fe = parse_func_arg(img, args.function)
+    fb, fe = parse_func_arg(img, args.function, args)
+    _leaf_note(img, args)
     hits, targets = img.riprel_index()
     lo = bisect.bisect_left(hits, fb)
     hi = bisect.bisect_left(hits, fe)
     str_at = {r: (e, t) for r, e, t in img.strings()}
     fbegins = set(img.functions()[0])
+    lbegins = set(img.leaf_ranges()[0]) if args.with_leaves else set()
     rows = []
     for i in range(lo, hi):
         tg = targets[i]
@@ -727,10 +893,12 @@ def cmd_refs(args: argparse.Namespace) -> int:
             kind, label = "string+", cs[:80]  # inside a run (tail-merged) or < 4 chars
         elif tg in fbegins:
             kind, label = "func-addr", ""
+        elif tg in lbegins:
+            kind, label = "leaf-addr", ""
         else:
             kind, label = sec, ""
         rows.append((hits[i], tg, kind, label))
-    sites, callees = img.call_index()
+    sites, callees = img.call_index(args.with_leaves)
     clo = bisect.bisect_left(sites, fb)
     chi = bisect.bisect_left(sites, fe)
     kinds = Counter(r[2] for r in rows)
@@ -741,7 +909,7 @@ def cmd_refs(args: argparse.Namespace) -> int:
     for h, tg, k, label in rows[: args.limit]:
         print(f"{hx(h)}  {hx(tg)}  {k:10s}  {label!r}" if label else f"{hx(h)}  {hx(tg)}  {k:10s}")
     for i in range(clo, min(chi, clo + args.limit)):
-        print(f"{hx(sites[i])}  {hx(callees[i])}  call")
+        print(f"{hx(sites[i])}  {hx(callees[i])}  " + ("call-leaf" if callees[i] in lbegins else "call"))
     return 0
 
 
@@ -758,21 +926,56 @@ def cmd_strtables(args: argparse.Namespace) -> int:
     for s, x in zip(slots, ptargets):
         cs = img.cstr_at(x, args.min_len)
         if cs is not None:
-            tables[img.pointer_run_start(s)].append((s, cs))
+            tables[img.pointer_run_start(s, args.split)].append((s, cs))
     refs: Dict[int, set] = defaultdict(set)
+    rip_set = set(rtargets)
     for h, x in zip(hits, rtargets):
         if x in tables:
             fn = img.containing_function(h)
             refs[x].add(fn[0] if fn else 0)
+    # Mid-table bases: a RIP reference to a string slot other than the run start.
+    mid = sum(1 for tb, lst in tables.items() if tb not in refs and any(s in rip_set for s, _ in lst))
+    # Tables with no RIP-referenced start: is the start the target of another DIR64
+    # pointer, or does a RIP reference land on any slot of the contiguous run?
+    slot_set = set(slots)
+    ptr_set = set(ptargets)
+    unowned = [tb for tb in tables if tb not in refs]
+    via_ptr = sum(1 for tb in unowned if tb in ptr_set)
+    in_run = 0
+    for tb in unowned:
+        cur = tb
+        while cur in slot_set:
+            if cur in rip_set:
+                in_run += 1
+                break
+            cur += 8
+    split_msg = ""
+    if args.split:
+        # Compare with the unsplit run start of the same table: which view finds an owner?
+        merged = {tb: img.pointer_run_start(lst[0][0]) for tb, lst in tables.items()}
+        by_split = {tb for tb in tables if tb in refs}
+        by_merged = {tb for tb, m in merged.items() if m in rip_set}
+        changed = sum(1 for tb, m in merged.items() if m != tb)
+        split_msg = (f"Split vs contiguous run start: {changed:,} of {len(tables):,} tables start later after splitting; "
+                     f"owner via split start {len(by_split):,}, via contiguous start {len(by_merged):,}, "
+                     f"either {len(by_split | by_merged):,} (split-only {len(by_split - by_merged):,}, "
+                     f"contiguous-only {len(by_merged - by_split):,})")
     pat = re.compile(args.grep) if args.grep else None
     sel = [(tb, lst) for tb, lst in tables.items()
            if len(lst) >= args.min_entries and (pat is None or any(pat.search(c) for _, c in lst))]
     sel.sort(key=lambda kv: (-len(kv[1]), kv[0]))
     n_str = sum(len(lst) for lst in tables.values())
+    print(f"Runs: {'split where slot kind changes, same-kind sub-run >= %d slots' % args.split if args.split else 'contiguous DIR64 slots'}")
     print(f"String pointer tables: {len(tables):,} ({n_str:,} string slots); "
-          f"table start RIP-referenced: {len(refs):,}")
+          f"table start RIP-referenced: {len(refs):,} ({100 * len(refs) / max(1, len(tables)):.1f}%); "
+          f"else a string slot RIP-referenced: {mid:,}")
+    print(f"Tables without a RIP-referenced start: {len(unowned):,}; start is a DIR64 target: {via_ptr:,}; "
+          f"RIP ref on a later slot of the run: {in_run:,}")
+    if split_msg:
+        print(split_msg)
     print(f"Selected (>= {args.min_entries} strings{', /' + args.grep + '/' if args.grep else ''}): {len(sel):,}")
-    print("table_rva = start of the contiguous DIR64 run (may include non-string slots before the strings);")
+    print("table_rva = start of the contiguous DIR64 run (may include non-string slots before the strings)"
+          + ("; with --split, of the same-kind sub-run when it is long enough;" if args.split else ";"))
     print("str_span  = first..last string slot index within that run")
     print(f"{'table_rva':>10s}  {'section':8s}  {'strs':>4s}  {'str_span':>9s}  {'ref_funcs':24s}  first entries")
     for tb, lst in sel[: args.limit]:
@@ -782,7 +985,7 @@ def cmd_strtables(args: argparse.Namespace) -> int:
         print(f"{hx(tb)}  {img.section_of(tb):8s}  {len(lst):4d}  {span:>9s}  {fs or '-':24s}  "
               f"{', '.join(c[:24] for _, c in lst[:4])}")
     out = ensure_out(args)
-    path = os.path.join(out, "strtables.csv")
+    path = os.path.join(out, "strtables_split.csv" if args.split else "strtables.csv")
     write_csv(path, ["table_rva", "slot_rva", "index", "string", "table_ref_funcs"],
               ((hx(tb), hx(s), (s - tb) // 8, c, " ".join(hx(f) for f in sorted(refs.get(tb, ())) if f))
                for tb, lst in sel for s, c in lst))
@@ -1007,7 +1210,7 @@ def cmd_xref(args: argparse.Namespace) -> int:
     out = ensure_out(args)
     safe = re.sub(r"[^A-Za-z0-9_]+", "_", args.target)[:48] or "target"
     if args.abs:
-        abs_rows = xref_abs(img, targets_wanted)
+        abs_rows = xref_abs(img, targets_wanted, args.split)
         n_tbl = len({r[2] for r in abs_rows})
         print(f"\nAbsolute-pointer (.reloc DIR64) hits: {len(abs_rows):,} in {n_tbl:,} pointer tables")
         print(f"{'target_rva':>10s}  {'slot_rva':>10s}  {'table_rva':>10s}  {'idx':>5s}  table referenced from (func_begin)")
@@ -1224,6 +1427,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Match only string-run starts (skip tail-merged suffix / short-string targets)")
     p.add_argument("--abs", action="store_true",
                    help="Also search .reloc DIR64 absolute pointers (pointer tables) and who uses each table")
+    p.add_argument("--split", type=int, nargs="?", const=4, default=0, metavar="N",
+                   help="With --abs: split pointer runs where the slot kind changes, if the same-kind "
+                        "sub-run is >= N slots (bare --split = 4; 0 = off)")
     p.add_argument("--limit", type=int, default=40, help="Max hits printed (CSV has all)")
     p.set_defaults(func=cmd_xref)
 
@@ -1239,6 +1445,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--min-entries", type=int, default=4, help="Minimum string entries per table (default 4)")
     p.add_argument("--min-len", type=int, default=4,
                    help="Minimum C-string length for a slot to count as a string (default 4; use 3 for extensions)")
+    p.add_argument("--split", type=int, nargs="?", const=4, default=0, metavar="N",
+                   help="Split DIR64 runs where the slot kind changes (code / str / rdata / .data / .data(bss)), "
+                        "if the same-kind sub-run is >= N slots (bare --split = 4; 1 = every change; 0 = off)")
     p.add_argument("--limit", type=int, default=30, help="Tables printed")
     p.set_defaults(func=cmd_strtables)
 
@@ -1250,7 +1459,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                            ("callees", cmd_callees, "Direct E8 calls made by a function"),
                            ("refs", cmd_refs, "Strings, globals and calls referenced by a function")):
         p = sub.add_parser(name, parents=[common], help=hlp)
-        p.add_argument("function", metavar="func", help="Hex RVA or VA of (or inside) a .pdata function")
+        p.add_argument("function", metavar="func",
+                       help="Hex RVA or VA of (or inside) a .pdata function or an E8-called leaf (`leaves`)")
+        p.add_argument("--with-leaves", action="store_true",
+                       help="Add E8 calls to leaf starts (no .pdata) to the call graph; leaf ends are Hypothesis")
         p.add_argument("--limit", type=int, default=40, help="Max rows printed")
         p.set_defaults(func=fn_)
 

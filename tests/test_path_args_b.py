@@ -72,7 +72,7 @@ def documented_command_lines() -> list[tuple[str, str, list[str]]]:
     for fp in files:
         for lineno, line in _doc_lines(fp):
             for m in pat.finditer(line):
-                rest = (m.group(2) or "").strip()
+                rest = re.sub(r"(^|\s)#.*$", "", m.group(2) or "").strip()  # drop trailing `# comment`
                 argv = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] == '"' else a
                         for a in shlex.split(rest, posix=False)]
                 out.append((f"{fp.name}:{lineno}", m.group(1), argv))

@@ -104,7 +104,7 @@ Four little-endian `uint32` words (`d0, d1, d2, d3`), fully decoded across all 3
 Use [tools/ttpf_inspect.py](../tools/ttpf_inspect.py) to inspect or extract Zlib-compressed textures as deswizzled DX10 `.dds` files:
 ```powershell
 python tools/ttpf_inspect.py D:\Games\GTA6\data\ttdb\graphics\ttdb_graphics.ttpf summary
-python tools/ttpf_inspect.py D:\Games\GTA6\data\ttdb\graphics\ttdb_graphics.ttpf extract-dds --out %TEMP%\ttpf_out --index 81
+python tools/ttpf_inspect.py D:\Games\GTA6\data\ttdb\graphics\ttdb_graphics.ttpf extract-dds --index 81
 ```
 
 ### Game-Wide `DXGI_FORMAT` Distribution (All 357,115 Textures)

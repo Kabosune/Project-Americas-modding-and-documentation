@@ -214,5 +214,5 @@ python -B tools/yft_inspect.py inspect d:\Games\GTA6\levels.rpf --offset 0x10399
 python -B tools/yft_inspect.py inspect d:\Games\GTA6\packs.rpf --offset 0x0044A3A000 --all-groups
 
 # Export JSON hierarchy summary + LOD0 drawable .obj + transformed phBoundComposite .obj
-python -B tools/yft_inspect.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --out $env:TEMP\gta6_w3_frag_zion2
+python -B tools/yft_inspect.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000
 ```

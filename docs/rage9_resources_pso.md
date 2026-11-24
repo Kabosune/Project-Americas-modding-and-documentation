@@ -73,7 +73,7 @@ All textures in `textures.rpf` use **AMD RDNA2 4 KB Standard Swizzle (`ADDR_SW_4
 Use [tools/ytd_scan.py](../tools/ytd_scan.py) to list or extract deswizzled DX10 `.dds` textures from `textures.rpf`:
 ```powershell
 python tools/ytd_scan.py scan D:\Games\GTA6\textures.rpf --limit 20
-python tools/ytd_scan.py extract-dds D:\Games\GTA6\textures.rpf --out %TEMP%\ytd_out --offset 0x2000
+python tools/ytd_scan.py extract-dds D:\Games\GTA6\textures.rpf --offset 0x2000
 ```
 
 ---

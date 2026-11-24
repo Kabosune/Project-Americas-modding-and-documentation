@@ -168,13 +168,13 @@ python -B tools/rig_anim_export.py combine `
   --skeleton-rpf d:\Games\GTA6\packs.rpf --skeleton-offset 0x0045404000 `
   --anim-rpf d:\Games\GTA6\anim.rpf --anim-offset 0x0276B1000 --anim-index 2 `
   --facial-rpf d:\Games\GTA6\audio.rpf --facial-offset 0x5A629E000 --facial-stream 0 `
-  -o $env:TEMP\ped_combined.glb
+  -o D:\GTA6-work\rig_anim_export\ped_combined.glb
 
 # 2. Combine self-contained ped head mesh + 60fps facial clip -> validated .glb
 python -B tools/rig_anim_export.py combine `
   --mesh-rpf d:\Games\GTA6\packs.rpf --mesh-offset 0x0072670000 `
   --facial-rpf d:\Games\GTA6\audio.rpf --facial-offset 0x5A629E000 --facial-stream 0 `
-  -o $env:TEMP\head_facial.glb
+  -o D:\GTA6-work\rig_anim_export\head_facial.glb
 
 # 3. Inspect crClip properties and crTags event timelines (anim.rpf .ycd or audio.rpf 0x5C)
 python -B tools/rig_anim_export.py inspect-tags d:\Games\GTA6\anim.rpf --offset 0x0276B1000

@@ -190,9 +190,9 @@ python -B tools/pbr_glb_builder.py inspect-shader d:\Games\GTA6\levels.rpf --off
 python -B tools/pbr_glb_builder.py inspect-shader d:\Games\GTA6\packs.rpf --offset 0x0047827000 --game-dir d:\Games\GTA6 --resolved-only
 
 # 3. Export fully textured PBR .glb (with embedded PNGs + TANGENT vec4 + optional DX10 .dds dump)
-python -B tools/pbr_glb_builder.py export d:\Games\GTA6\levels.rpf --offset 0x01C5F17000 --out $env:TEMP\bridge_05_pbr.glb --game-dir d:\Games\GTA6 --max-tex-size 256
-python -B tools/pbr_glb_builder.py export d:\Games\GTA6\packs.rpf --offset 0x0047827000 --out $env:TEMP\armortorsoswat_pbr.glb --game-dir d:\Games\GTA6 --max-tex-size 256
-python -B tools/pbr_glb_builder.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --out $env:TEMP\zion2_mid_pbr.glb --game-dir d:\Games\GTA6 --max-tex-size 256
+python -B tools/pbr_glb_builder.py export d:\Games\GTA6\levels.rpf --offset 0x01C5F17000 --game-dir d:\Games\GTA6 --max-tex-size 256
+python -B tools/pbr_glb_builder.py export d:\Games\GTA6\packs.rpf --offset 0x0047827000 --game-dir d:\Games\GTA6 --max-tex-size 256
+python -B tools/pbr_glb_builder.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --game-dir d:\Games\GTA6 --max-tex-size 256
 ```
 
 ---

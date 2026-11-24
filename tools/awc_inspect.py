@@ -18,6 +18,7 @@ import struct
 from collections import Counter
 
 import gta6_paths
+import stream_scan
 
 TOOL = "awc_inspect"
 
@@ -109,11 +110,22 @@ def parse_streamformat_0x48(raw: bytes) -> dict:
     }
 
 
+def _unpack_from(fmt: str, data, off: int):
+    """struct.unpack_from for bytes-like buffers and stream_scan.FileView alike."""
+    if isinstance(data, stream_scan.FileView):
+        return data.unpack_from(fmt, off)
+    return struct.unpack_from(fmt, data, off)
+
+
 def parse_awc_header(data: bytes, base: int):
-    """Parse an AWC (ADAT v1) header starting at data[base:]."""
+    """Parse an AWC (ADAT v1) header starting at data[base:].
+
+    `data` is `bytes` or a `stream_scan.FileView` (absolute offsets, bounded memory);
+    either way nothing at or past len(data) is used.
+    """
     if base + 16 > len(data) or data[base : base + 4] != b"ADAT":
         return None
-    _, vf, scnt, hsz = struct.unpack_from("<4sIII", data, base)
+    _, vf, scnt, hsz = _unpack_from("<4sIII", data, base)
     ver = vf & 0xFFFF
     flags = (vf >> 16) & 0xFFFF
     if ver != 1 or scnt == 0 or scnt > 65535 or hsz < 16 or base + hsz > len(data):
@@ -128,26 +140,26 @@ def parse_awc_header(data: bytes, base: int):
     if flags & 0x40:
         if cur + 4 > base + hsz:
             return None
-        resident_size = struct.unpack_from("<I", data, cur)[0]
+        resident_size = _unpack_from("<I", data, cur)[0]
         cur += 4
 
     if flags & 0x01:
         if cur + scnt * 2 > base + hsz:
             return None
-        chunk_indices = struct.unpack_from(f"<{scnt}H", data, cur)
+        chunk_indices = _unpack_from(f"<{scnt}H", data, cur)
         cur += scnt * 2
 
     if flags & 0x20:
         if cur + 4 + scnt * 4 > base + hsz:
             return None
-        extra_header = struct.unpack_from("<I", data, cur)[0]
+        extra_header = _unpack_from("<I", data, cur)[0]
         cur += 4
-        extra_hashes = struct.unpack_from(f"<{scnt}I", data, cur)
+        extra_hashes = _unpack_from(f"<{scnt}I", data, cur)
         cur += scnt * 4
 
     if cur + scnt * 4 > base + hsz:
         return None
-    stream_info = struct.unpack_from(f"<{scnt}I", data, cur)
+    stream_info = _unpack_from(f"<{scnt}I", data, cur)
     cur += scnt * 4
 
     total_chunks = sum((x >> 29) for x in stream_info)
@@ -161,7 +173,7 @@ def parse_awc_header(data: bytes, base: int):
         stream_id = stream_info[s] & 0x1FFFFFFF
         chunks = {}
         for _ in range(nc):
-            q = struct.unpack_from("<Q", data, cur + c_idx * 8)[0]
+            q = _unpack_from("<Q", data, cur + c_idx * 8)[0]
             c_idx += 1
             tag = (q >> 56) & 0xFF
             sz = (q >> 28) & 0x0FFFFFFF
@@ -368,6 +380,11 @@ def inspect_awc_at_file(f, abs_off: int, args, exported: Counter):
     _, vf, scnt, hsz = struct.unpack("<4sIII", hdr)
     if (vf & 0xFFFF) != 1 or scnt == 0 or scnt > 65535 or hsz < 16:
         return None
+    # Largest header parse_awc_header can accept: 16 + 4 + 2s + 4 + 4s + 4s table bytes plus
+    # at most 7 chunk descriptors (8 B) per stream. Anything bigger is rejected there anyway,
+    # so skip it here instead of reading a garbage-sized header into memory.
+    if hsz > 24 + 66 * scnt:
+        return None
     f.seek(abs_off)
     hbuf = f.read(hsz)
     awc = parse_awc_header(hbuf, 0)
@@ -532,19 +549,21 @@ def main():
         scanned_bytes = 0
         seen_offsets = set()
         for reg_off, reg_sz in regions:
-            f.seek(reg_off)
-            buf = f.read(reg_sz)
-            scanned_bytes += len(buf)
-            pos = 0
+            f.seek(reg_off)  # same error as before for an invalid (negative) region start
+            # Bounded-memory view of the region [reg_off, reg_off + reg_sz) clamped to EOF, with
+            # absolute offsets: identical bytes to f.read(reg_sz), but never held whole in memory.
+            reg_end = min(reg_off + reg_sz, fsize)
+            buf = stream_scan.FileView(f, max(reg_off, reg_end))
+            scanned_bytes += max(0, reg_end - reg_off)
+            pos = reg_off
             while True:
-                idx = buf.find(b"ADAT", pos)
-                if idx == -1:
+                abs_off = buf.find(b"ADAT", pos)
+                if abs_off == -1:
                     break
-                pos = idx + 4
-                abs_off = reg_off + idx
+                pos = abs_off + 4
                 if abs_off in seen_offsets:
                     continue
-                awc = parse_awc_header(buf, idx)
+                awc = parse_awc_header(buf, abs_off)
                 if awc is None:
                     continue
                 seen_offsets.add(abs_off)

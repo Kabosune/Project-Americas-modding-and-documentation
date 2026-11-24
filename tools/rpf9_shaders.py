@@ -5,14 +5,18 @@ import zlib
 from collections import Counter
 
 import gta6_paths
+import stream_scan
 
 TOOL = "rpf9_shaders"
 DEFAULT_REL = "shaders.rpf"
 SHADER_MARKER = b"\xe7\xdc\x0d\x00"
 
 
-def iter_shaders(data: bytes):
-    """Yield (offset, flag, name, comp_size, uncomp_size, comp_offset) for all intact SGD5 shaders."""
+def iter_shaders(data):
+    """Yield (offset, flag, name, comp_size, uncomp_size, comp_offset) for all intact SGD5 shaders.
+
+    `data` is `bytes` or a `stream_scan.FileView` (bounded memory, same results).
+    """
     pos = 0
     n = len(data)
     while True:
@@ -22,8 +26,8 @@ def iter_shaders(data: bytes):
         pos = idx + 4
         if idx < 8 or idx + 12 > n:
             continue
-        comp_sz1 = struct.unpack_from("<I", data, idx - 4)[0]
-        comp_sz2, uncomp_sz = struct.unpack_from("<II", data, idx + 4)
+        comp_sz1 = struct.unpack("<I", data[idx - 4 : idx])[0]
+        comp_sz2, uncomp_sz = struct.unpack("<II", data[idx + 4 : idx + 12])
         if comp_sz1 != comp_sz2 or not (16 <= comp_sz1 <= 16 * 1024 * 1024) or uncomp_sz < comp_sz1:
             continue
         comp_off = idx + 12
@@ -49,18 +53,31 @@ def iter_shaders(data: bytes):
         yield (idx, flag, name, comp_sz1, uncomp_sz, comp_off)
 
 
-def cmd_summary(rpf_path: str):
-    with open(rpf_path, "rb") as f:
-        data = f.read()
+def count_zero_blocks(f, size: int, blk: int = 65536) -> int:
+    """Bytes in all-zero `blk`-sized blocks of f[0:size] (stream read, one block at a time)."""
+    zero_bytes = 0
+    f.seek(0)
+    for off in range(0, size, blk):
+        b = f.read(min(blk, size - off))
+        if b.count(0) == min(blk, size - off):
+            zero_bytes += blk
+    return zero_bytes
 
+
+def cmd_summary(rpf_path: str):
+    with stream_scan.FileView.open_path(rpf_path) as data:
+        _summary(rpf_path, data)
+
+
+def _summary(rpf_path: str, data):
     magic = data[:4]
-    hdr_end, toc_end, hdr_meta = struct.unpack_from("<III", data, 4)
+    hdr_end, toc_end, hdr_meta = struct.unpack("<III", data[4:16])
     print(f"File: {rpf_path} ({len(data):,} bytes / {len(data)/1024/1024:.2f} MB)")
     print(f"Header: magic={magic!r} (RPF9), toc_end=0x{toc_end:X}, hdr_block_end=0x{hdr_end:X}, meta=0x{hdr_meta:X}")
 
     # Count zeroed vs intact data
-    blk = 65536
-    zero_bytes = sum(blk for off in range(0, len(data), blk) if data[off:off+blk].count(0) == min(blk, len(data)-off))
+    with open(rpf_path, "rb") as zf:
+        zero_bytes = count_zero_blocks(zf, len(data))
     print(f"Data integrity: {(len(data)-zero_bytes)/1024/1024:.2f} MB intact, {zero_bytes/1024/1024:.2f} MB zero-filled")
 
     # Shaders
@@ -90,8 +107,11 @@ def cmd_summary(rpf_path: str):
 
 
 def cmd_list(rpf_path: str, pattern: str, limit: int):
-    with open(rpf_path, "rb") as f:
-        data = f.read()
+    with stream_scan.FileView.open_path(rpf_path) as data:
+        _list(data, pattern, limit)
+
+
+def _list(data, pattern: str, limit: int):
     pat = pattern.lower() if pattern else ""
     shown = 0
     total = 0
@@ -106,8 +126,11 @@ def cmd_list(rpf_path: str, pattern: str, limit: int):
 
 def cmd_extract(rpf_path: str, out_dir: str, pattern: str, limit: int):
     os.makedirs(out_dir, exist_ok=True)
-    with open(rpf_path, "rb") as f:
-        data = f.read()
+    with stream_scan.FileView.open_path(rpf_path) as data:
+        _extract(data, out_dir, pattern, limit)
+
+
+def _extract(data, out_dir: str, pattern: str, limit: int):
     pat = pattern.lower() if pattern else ""
     extracted = 0
     failed = 0

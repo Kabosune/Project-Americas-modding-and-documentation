@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 import gta6_paths
+import stream_scan
 
 TOOL = "pso_decode"
 DEFAULT_REL = "data.rpf"
@@ -687,13 +688,21 @@ class PsoDecoder:
 # RPF9 Scanner / Loader Helpers
 # ---------------------------------------------------------------------------
 
-def iter_rpf_psos(rpf_path: str, max_mb: int = 0, limit: int = 0):
-    """Yield (offset, raw_decompressed_bytes) for every complete RAGE 9 PSO in an RPF9."""
-    file_size = os.path.getsize(rpf_path)
-    read_len = min(file_size, max_mb * 1024 * 1024) if max_mb > 0 else file_size
-    with open(rpf_path, "rb") as f:
-        data = f.read(read_len)
+PSO_ZLIB_WINDOW = 4 * 1024 * 1024  # max compressed bytes inflated per PSO candidate
 
+
+def iter_rpf_psos(rpf_path: str, max_mb: int = 0, limit: int = 0):
+    """Yield (offset, raw_decompressed_bytes) for every complete RAGE 9 PSO in an RPF9.
+
+    Scans the first `max_mb` MiB (0 = whole archive) through a bounded-memory window
+    (`stream_scan.FileView`), so memory does not grow with the archive size.
+    """
+    with stream_scan.FileView.open_path(rpf_path, max_mb * 1024 * 1024 if max_mb > 0 else 0) as data:
+        yield from iter_psos_in(data, limit)
+
+
+def iter_psos_in(data, limit: int = 0):
+    """Yield (offset, raw_decompressed_bytes) for every complete PSO in `data` (bytes or FileView)."""
     pos = 0
     found = 0
     while True:
@@ -702,9 +711,8 @@ def iter_rpf_psos(rpf_path: str, max_mb: int = 0, limit: int = 0):
             break
         pos = idx + 2
         try:
-            d = zlib.decompressobj()
-            out = d.decompress(data[idx : idx + 4 * 1024 * 1024])
-            if not d.eof:
+            out, eof, _ = stream_scan.inflate(data, idx, PSO_ZLIB_WINDOW)
+            if not eof:
                 continue
         except Exception:
             continue
@@ -731,6 +739,9 @@ def iter_rpf_psos(rpf_path: str, max_mb: int = 0, limit: int = 0):
 def load_pso_input(path: str, offset: Optional[int]) -> bytes:
     if offset is None:
         with open(path, "rb") as f:
+            if f.read(4) == b"9FPR":
+                raise ValueError(f"{path} is an RPF9 archive; give --offset of the PSO inside it")
+            f.seek(0)
             raw = f.read()
         if raw[:2] == b"\x78\xda":
             return zlib.decompressobj().decompress(raw)

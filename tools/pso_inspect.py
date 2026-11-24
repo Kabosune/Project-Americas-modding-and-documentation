@@ -1,9 +1,10 @@
 import argparse
-import os
 import struct
-import zlib
 
 import gta6_paths
+import stream_scan
+
+PSO_WINDOW = 262144  # max compressed bytes inflated per PSIN candidate
 
 
 def parse_pso(buf: bytes):
@@ -24,14 +25,17 @@ def main():
     ap.add_argument("rpf", nargs="?", help="Path to RPF9 file, e.g. data.rpf or levels.rpf (default: <game-dir>\\data.rpf)")
     gta6_paths.add_game_dir_arg(ap)
     ap.add_argument("--limit", type=int, default=15, help="Max PSO files to display")
-    ap.add_argument("--max-mb", type=int, default=32, help="Max MB to scan")
+    ap.add_argument("--max-mb", type=int, default=32, help="Max MB to scan (0 = whole file, streamed)")
     args = ap.parse_args()
     args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, "data.rpf")
 
-    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else os.path.getsize(args.rpf)
-    with open(args.rpf, "rb") as f:
-        data = f.read(max_bytes)
+    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else 0
+    with stream_scan.FileView.open_path(args.rpf, max_bytes) as data:
+        scan(data, args)
 
+
+def scan(data, args):
+    """Scan `data` (bytes or stream_scan.FileView) for zlib-compressed PSIN files and print them."""
     pos = 0
     found = 0
     while True:
@@ -40,7 +44,7 @@ def main():
             break
         pos = idx + 2
         try:
-            out = zlib.decompressobj().decompress(data[idx : idx + 262144])
+            out, _, _ = stream_scan.inflate(data, idx, PSO_WINDOW)
         except Exception:
             continue
         if out[:4] != b"PSIN":

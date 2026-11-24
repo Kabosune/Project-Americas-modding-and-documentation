@@ -684,7 +684,7 @@ def cmd_strtables(args: argparse.Namespace) -> int:
     hits, rtargets = img.riprel_index()
     tables: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
     for s, x in zip(slots, ptargets):
-        cs = img.cstr_at(x, 4)
+        cs = img.cstr_at(x, args.min_len)
         if cs is not None:
             tables[img.pointer_run_start(s)].append((s, cs))
     refs: Dict[int, set] = defaultdict(set)
@@ -714,6 +714,163 @@ def cmd_strtables(args: argparse.Namespace) -> int:
     write_csv(path, ["table_rva", "slot_rva", "index", "string", "table_ref_funcs"],
               ((hx(tb), hx(s), (s - tb) // 8, c, " ".join(hx(f) for f in sorted(refs.get(tb, ())) if f))
                for tb, lst in sel for s, c in lst))
+    print(f"Wrote {path}")
+    return 0
+
+
+# Resource-extension registries found by `strtables --min-len 3` (doc §4.5 / §4.8).
+EXT_REGISTRIES = (0x0618D9A0, 0x062FCD30)
+
+# Store -> extension suffix (without platform prefix) and the repo doc covering that format.
+# Every link here is NAME-BASED (evidence "name" => Hypothesis); `stores` checks that no
+# address relationship exists (store name function referencing the extension string).
+STORE_EXT_HYPOTHESES: Dict[str, Tuple[str, str]] = {
+    "AnimSceneDictionaryStore": ("ascd", "motion_matching_and_facial.md"),
+    "AnimSceneStore": ("as", "motion_matching_and_facial.md"),
+    "AnimScriptDataStore": ("asd", ""),
+    "AnimStore": ("ad", ""),
+    "BvhDrawableStore": ("bdr", "geometry_and_bounds.md"),
+    "BvhDwdStore": ("bdd", "geometry_and_bounds.md"),
+    "BvhFragmentStore": ("bft", "geometry_and_bounds.md"),
+    "ClipStore": ("cd", "anim_skeletons_clips.md"),
+    "ComputeGraphConstantsStore": ("cgc", "motion_matching_and_facial.md"),
+    "ComputeGraphStore": ("cg", "motion_matching_and_facial.md"),
+    "ComputeSchemeStore": ("cs", ""),
+    "CoverMetaDataStore": ("cov", ""),
+    "DrawableStore": ("dr", "geometry_and_bounds.md"),
+    "DwdStore": ("dd", "geometry_and_bounds.md"),
+    "FragmentStore": ("ft", "fragments_yft.md"),
+    "ExternalAllocationsStore": ("", ""),
+    "FacialIdentityStore": ("fid", "motion_matching_and_facial.md"),
+    "FacialTangentSpaceLutStore": ("tsl", ""),
+    "FrameFilterStore": ("fd", "modding_vfs_architecture.md"),
+    "HeightMapStore": ("hdat", "heightmesh_and_nav_aux.md"),
+    "ImageMaskStore": ("msk", ""),
+    "JointLimitDictStore": ("jd", "modding_vfs_architecture.md"),
+    "KitMetaDataStore": ("kit", ""),
+    "LegacyFaceEngineSetupStore": ("lfc", ""),
+    "MapDataStore": ("map", "mlo_and_world_scenes.md"),
+    "MapTypesStore": ("typ", "mlo_and_world_scenes.md"),
+    "MotionMatcherStore": ("mmd", "motion_matching_and_facial.md"),
+    "NetworkDefStore": ("nd", ""),
+    "PoseMatcherStore": ("pmd", "motion_matching_and_facial.md"),
+    "PtFxAssetStore": ("pt", "dialogue_and_ptfx_deep.md"),
+    "RigStore": ("rd", "modding_vfs_architecture.md"),
+    "ScaleformStore": ("gfx*", "ui_script_audio_meta.md"),
+    "ScriptStore": ("sc", "scripts_rage9.md"),
+    "SecMotionAssetMapStore": ("smam", ""),
+    "SecMotionStore": ("sm", ""),
+    "TextMetaDataStore": ("", ""),
+    "TxdStore": ("td", "materials_and_skinning.md"),
+    "fwDummyStore": ("", ""),
+}
+
+
+def registry_slots(img: AddrImage) -> Dict[str, List[Tuple[int, int, int]]]:
+    """Extension string -> [(registry_rva, slot_rva, index)] for the known registries."""
+    slots, ptargets = img.reloc_index()
+    out: Dict[str, List[Tuple[int, int, int]]] = defaultdict(list)
+    for s, x in zip(slots, ptargets):
+        tb = img.pointer_run_start(s)
+        if tb in EXT_REGISTRIES:
+            cs = img.cstr_at(x, 3)
+            if cs is not None:
+                out[cs].append((tb, s, (s - tb) // 8))
+    return out
+
+
+def cmd_stores(args: argparse.Namespace) -> int:
+    """Store map: name string, name function, caller, registry slot of the (hypothesised) extension."""
+    img = load(args)
+    hits, rtargets = img.riprel_index()
+    sites, callees = img.call_index()
+    store_re = re.compile(r"[A-Za-z0-9_]+Store")
+    names = {r: t for r, e, t in img.strings() if e == "ascii" and store_re.fullmatch(t)
+             and t != "RemoveFromStore"}
+    # Tail-merged store names (e.g. "DrawableStore" = "BvhDrawableStore" + 3).
+    for x in set(rtargets):
+        if x not in names:
+            cs = img.cstr_at(x, 6)
+            if cs and store_re.fullmatch(cs) and cs != "RemoveFromStore":
+                names[x] = cs
+    name_fns: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
+    for h, x in zip(hits, rtargets):
+        if x in names:
+            fn = img.containing_function(h)
+            if fn and fn not in name_fns[names[x]]:
+                name_fns[names[x]].append(fn)
+    callers_of: Dict[int, set] = defaultdict(set)
+    want = {f[0] for fl in name_fns.values() for f in fl}
+    for s, c in zip(sites, callees):
+        if c in want:
+            fn = img.containing_function(s)
+            if fn:
+                callers_of[c].add(fn[0])
+    reg = registry_slots(img)
+    # Address-evidence check: does the name function or its caller reference the extension string?
+    ext_str_rvas: Dict[str, set] = defaultdict(set)
+    slot_map = dict(zip(*img.reloc_index()))
+    for e, lst in reg.items():
+        for _, s, _ in lst:
+            ext_str_rvas[e].add(slot_map[s])
+    rows = []
+    for rva, store in sorted(names.items(), key=lambda kv: kv[1].lower()):
+        fns = name_fns.get(store, [])
+        fn = fns[0] if fns else None
+        cl = sorted(callers_of.get(fn[0], ())) if fn else []
+        suf, doc = STORE_EXT_HYPOTHESES.get(store, ("", ""))
+        neutral = suf.endswith("*")
+        suf = suf.rstrip("*")
+        ext = suf if neutral else (f"z{suf}" if suf else "")
+        z_slot = reg.get(ext, [])
+        evidence = "-"
+        if ext:
+            evidence = "name"
+            check_fns = ([fn] if fn else []) + [img.containing_function(c) for c in cl]
+            for f in check_fns:
+                if not f:
+                    continue
+                lo = bisect.bisect_left(hits, f[0])
+                hi = bisect.bisect_left(hits, f[1])
+                if any(rtargets[i] in ext_str_rvas.get(ext, ()) for i in range(lo, hi)):
+                    evidence = "addr"
+        rows.append((store, rva, fn, cl, ext, z_slot, evidence, doc))
+    n_addr = sum(1 for r in rows if r[6] == "addr")
+    n_name = sum(1 for r in rows if r[6] == "name")
+    n_slot = sum(1 for r in rows if r[5])
+    print(f"Stores: {len(rows)}  with name function: {sum(1 for r in rows if r[2])}  "
+          f"with direct caller: {sum(1 for r in rows if r[3])}")
+    print(f"Extension links: {n_name + n_addr} (addr {n_addr}, name/Hypothesis {n_name}); "
+          f"extension present in a registry: {n_slot}")
+    print(f"{'store':28s} {'name_str':>10s} {'name_fn':>10s} {'caller':>10s} {'ext':6s} {'reg_slot':>10s} {'idx':>4s} ev    doc")
+    for store, rva, fn, cl, ext, zs, ev, doc in rows:
+        slot = zs[0] if zs else None
+        print(f"{store:28s} {hx(rva)} {hx(fn[0]) if fn else '-':>10s} "
+              f"{(hx(cl[0]) + ('+' if len(cl) > 1 else '')) if cl else '-':>10s} {ext or '-':6s} "
+              f"{hx(slot[1]) if slot else '-':>10s} {slot[2] if slot else '':>4} {ev:5s} {doc or '-'}")
+    # Registry structure summary.
+    # A string is platform-specific only if its z/i/# variants all exist in the same registry.
+    print("\nRegistry blocks:")
+    for tb in EXT_REGISTRIES:
+        texts = {e for e, lst in reg.items() if any(t == tb for t, _, _ in lst)}
+        entries = sorted((i, e) for e, lst in reg.items() for t, _, i in lst if t == tb)
+        def plat(e: str) -> bool:
+            return e[0] in "zi#" and all(p + e[1:] in texts for p in "zi#")
+        per = Counter(e[0] if plat(e) else "neutral" for _, e in entries)
+        z_idx = [i for i, e in entries if e[0] == "z" and plat(e)]
+        stride = min(i for i, e in entries if e[0] == "i" and plat(e)) - min(z_idx)
+        at = {i: e for i, e in entries}
+        ok = sum(1 for i in z_idx if at.get(i + stride) == "i" + at[i][1:] and at.get(i + 2 * stride) == "#" + at[i][1:])
+        print(f"  {hx(tb)}: {len(entries)} string slots ("
+              + ", ".join(f"{k}={v}" for k, v in sorted(per.items()))
+              + f"); block stride {stride} slots; z->i->#: {ok}/{len(z_idx)} at +stride/+2*stride")
+    out = ensure_out(args)
+    path = os.path.join(out, "stores.csv")
+    write_csv(path, ["store", "name_string_rva", "name_func", "caller", "extension",
+                     "registry_rva", "registry_slot_rva", "registry_index", "evidence", "doc"],
+              ((st, hx(rva), hx(fn[0]) if fn else "", " ".join(hx(c) for c in cl), ext,
+                hx(zs[0][0]) if zs else "", hx(zs[0][1]) if zs else "", zs[0][2] if zs else "", ev, doc)
+               for st, rva, fn, cl, ext, zs, ev, doc in rows))
     print(f"Wrote {path}")
     return 0
 
@@ -1008,8 +1165,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("strtables", parents=[common], help="Pointer tables of strings (via .reloc DIR64) and who uses them")
     p.add_argument("--grep", help="Keep tables with at least one string matching this regex")
     p.add_argument("--min-entries", type=int, default=4, help="Minimum string entries per table (default 4)")
+    p.add_argument("--min-len", type=int, default=4,
+                   help="Minimum C-string length for a slot to count as a string (default 4; use 3 for extensions)")
     p.add_argument("--limit", type=int, default=30, help="Tables printed")
     p.set_defaults(func=cmd_strtables)
+
+    p = sub.add_parser("stores", parents=[common],
+                       help="Store map: name string/function/caller + registry slot of the hypothesised extension")
+    p.set_defaults(func=cmd_stores)
 
     for name, fn_, hlp in (("callers", cmd_callers, "Call sites / address-taken refs / pointer slots for a function"),
                            ("callees", cmd_callees, "Direct E8 calls made by a function"),

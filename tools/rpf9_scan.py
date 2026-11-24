@@ -2,19 +2,26 @@ import argparse
 import os
 import re
 import struct
-import zlib
 from collections import Counter
 
 import gta6_paths
+import stream_scan
 
 TOOL = "rpf9_scan"
 
+# Root-header key_id (+0x28) -> human label. These are identifier labels only (which archives
+# share a key_id), not key material. Archive lists from `python -B tools/doc_verify_rpf9.py headers`
+# ("key_id -> archives"); pack\... are the nested pack archives under <game-dir>\pack.
 KEY_NAMES = {
-    0xD98004D5: "KEY_A (levels/anim/nav/bvh)",
-    0xDA72573E: "KEY_B (common/movies/shaders/appdata)",
-    0xD5C19F6B: "KEY_C (data/textures/story/packs)",
-    0xC0A92754: "KEY_D (audio/script)",
+    0xD98004D5: "KEY_A (anim/levels/navmeshes/packs; pack: core_bvh4, core_licenses_data, "
+                "core_restofworld001, shared_minigame000_bvh4)",
+    0xDA72573E: "KEY_B (appdata0/common/movies/shaders; pack: story000_bvh4)",
+    0xD5C19F6B: "KEY_C (data/textures; pack: core_restofworld, shared_minigame000, story000, "
+                "story000_restofworld)",
+    0xC0A92754: "KEY_D (audio/script; pack: story000_script)",
 }
+
+XML_WINDOW = 524288      # max compressed bytes inflated per XML candidate
 
 
 def cmd_header(path: str):
@@ -39,11 +46,17 @@ def cmd_header(path: str):
     print(f"  toc[0x40..0x4F] = {hdr[0x40:0x50].hex()}")
 
 
-def cmd_xml(path: str, out_dir: str, limit: int, max_mb: int):
-    max_bytes = max_mb * 1024 * 1024 if max_mb > 0 else os.path.getsize(path)
-    with open(path, "rb") as f:
-        data = f.read(max_bytes)
+def _open_view(path: str, max_mb: int):
+    """Bounded-memory view of the first max_mb MiB of path (0 = whole file); same bytes as f.read(max_bytes)."""
+    return stream_scan.FileView.open_path(path, max_mb * 1024 * 1024 if max_mb > 0 else 0)
 
+
+def cmd_xml(path: str, out_dir: str, limit: int, max_mb: int):
+    with _open_view(path, max_mb) as data:
+        _xml(data, path, out_dir, limit)
+
+
+def _xml(data, path: str, out_dir: str, limit: int):
     pos = 0
     roots = Counter()
     extracted = 0
@@ -56,8 +69,7 @@ def cmd_xml(path: str, out_dir: str, limit: int, max_mb: int):
             break
         pos = idx + 2
         try:
-            d = zlib.decompressobj()
-            out = d.decompress(data[idx : idx + 524288])
+            out, _, _ = stream_scan.inflate(data, idx, XML_WINDOW)
             if len(out) < 16:
                 continue
             if b"<?xml" in out[:16] or out[:1] == b"<":
@@ -86,10 +98,11 @@ def cmd_xml(path: str, out_dir: str, limit: int, max_mb: int):
 
 
 def cmd_movies(path: str, out_dir: str, limit: int, max_mb: int):
-    max_bytes = max_mb * 1024 * 1024 if max_mb > 0 else os.path.getsize(path)
-    with open(path, "rb") as f:
-        data = f.read(max_bytes)
+    with _open_view(path, max_mb) as data:
+        _movies(data, out_dir, limit)
 
+
+def _movies(data, out_dir: str, limit: int):
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
@@ -105,7 +118,7 @@ def cmd_movies(path: str, out_dir: str, limit: int, max_mb: int):
         sig = data[idx : idx + 4]
         if not (0x61 <= sig[3] <= 0x7A):
             continue
-        fsz, frames, max_frame, _, w, h, fps_num, fps_den = struct.unpack_from("<IIIIIIII", data, idx + 4)
+        fsz, frames, max_frame, _, w, h, fps_num, fps_den = data.unpack_from("<IIIIIIII", idx + 4)
         if not (64 <= w <= 8192 and 64 <= h <= 8192 and 1 <= frames <= 1_000_000 and fps_den > 0):
             continue
         total_sz = fsz + 8
@@ -113,7 +126,7 @@ def cmd_movies(path: str, out_dir: str, limit: int, max_mb: int):
         if out_dir and idx + total_sz <= len(data):
             fp = os.path.join(out_dir, f"movie_{found:03d}_{idx:08X}_{w}x{h}.bk2")
             with open(fp, "wb") as wf:
-                wf.write(data[idx : idx + total_sz])
+                data.copy_to(wf, idx, total_sz)
         found += 1
         pos = idx + total_sz
         if limit and found >= limit:
@@ -122,10 +135,11 @@ def cmd_movies(path: str, out_dir: str, limit: int, max_mb: int):
 
 
 def cmd_audio(path: str, limit: int, max_mb: int):
-    max_bytes = max_mb * 1024 * 1024 if max_mb > 0 else os.path.getsize(path)
-    with open(path, "rb") as f:
-        data = f.read(max_bytes)
+    with _open_view(path, max_mb) as data:
+        _audio(data, limit)
 
+
+def _audio(data, limit: int):
     pos = 0
     found = 0
     while True:
@@ -135,7 +149,7 @@ def cmd_audio(path: str, limit: int, max_mb: int):
         pos = idx + 4
         if idx + 16 > len(data):
             continue
-        _, vf, scnt, hsz = struct.unpack_from("<4sIII", data, idx)
+        _, vf, scnt, hsz = data.unpack_from("<4sIII", idx)
         ver = vf & 0xFFFF
         fl = (vf >> 16) & 0xFFFF
         if ver != 1 or scnt == 0 or scnt > 4096:

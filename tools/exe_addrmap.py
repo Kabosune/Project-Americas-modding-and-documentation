@@ -666,6 +666,229 @@ def name_accessors(img: AddrImage, max_size: int = 16, min_len: int = 3) -> Dict
     return out
 
 
+def cmd_registrars(args: argparse.Namespace) -> int:
+    """
+    Runtime registration tables: functions that call one callee many times and
+    load many code addresses (lea of a function/leaf start) - the shape of
+    RegisterNative(hash, handler) / AddCommand(name, fn) / factory lists.
+    Addresses and counts only; immediates (hashes) are not decoded.
+    """
+    img = load(args)
+    sites, callees = img.call_index(True)
+    fb = set(img.functions()[0])
+    lf = set(img.leaf_ranges()[0])
+    code_starts = fb | lf
+    per_caller: Dict[Tuple[int, int], Counter] = defaultdict(Counter)
+    for s, c in zip(sites, callees):
+        fn = img.owner(s, True)
+        if fn:
+            per_caller[fn][c] += 1
+    hits, rtg = img.riprel_index()
+    lea_code: Dict[Tuple[int, int], set] = defaultdict(set)
+    for h, x in zip(hits, rtg):
+        if x in code_starts:
+            fn = img.owner(h, True)
+            if fn:
+                lea_code[fn].add(x)
+    rows = []
+    for fn, cnt in per_caller.items():
+        top, c1 = cnt.most_common(1)[0]
+        L = len(lea_code.get(fn, ()))
+        rows.append((min(c1, L), fn, top, c1, L, sum(cnt.values())))
+    rows.sort(reverse=True)
+    sc = sorted((r[0] for r in rows), reverse=True)
+    print(f"Functions with E8 calls: {len(rows):,}; score = min(calls to top callee, distinct code addresses loaded)")
+    print("  score >= 50: {:,}; >= 200: {:,}; >= 1000: {:,}; max {}".format(
+        sum(1 for x in sc if x >= 50), sum(1 for x in sc if x >= 200), sum(1 for x in sc if x >= 1000), sc[0] if sc else 0))
+    print(f"{'function':>10s} {'end':>10s} {'size':>7s} {'score':>6s} {'top_callee':>10s} {'calls':>6s} {'lea_code':>8s} {'all_calls':>9s}")
+    for s_, fn, top, c1, L, tot in rows[: args.limit]:
+        print(f"{hx(fn[0])} {hx(fn[1])} {fn[1] - fn[0]:7d} {s_:6d} {hx(top)} {c1:6d} {L:8d} {tot:9d}")
+    # Ranking by code addresses loaded alone (catches registration through indirect calls).
+    by_l = sorted(((len(s_), fn) for fn, s_ in lea_code.items()), reverse=True)
+    lsc = [n for n, _ in by_l]
+    print(f"\nFunctions loading >= 100 distinct code addresses: {sum(1 for n in lsc if n >= 100):,}; >= 500: "
+          f"{sum(1 for n in lsc if n >= 500):,}; >= 1000: {sum(1 for n in lsc if n >= 1000):,}; "
+          f"sum over all functions {sum(lsc):,}")
+    data_sec = img.section(".data")
+    d_lo, d_hi = data_sec.vaddr, data_sec.vaddr + data_sec.vsize
+    loaders = Counter(x for s_ in lea_code.values() for x in s_)
+    e8_targets = set(callees)
+    ptr_targets = set(img.reloc_index()[1])
+    for n, fn in by_l[:10]:
+        c = per_caller.get(fn, Counter())
+        top = c.most_common(1)[0] if c else (0, 0)
+        lo_i = bisect.bisect_left(hits, fn[0])
+        hi_i = bisect.bisect_left(hits, fn[1])
+        dt = sorted({rtg[i] for i in range(lo_i, hi_i) if d_lo <= rtg[i] < d_hi})
+        # Largest block of targets with gaps <= 0x10 (the table being filled).
+        best, cur = (0, 0, 0), [dt[0]] if dt else []
+        for a, b_ in zip(dt, dt[1:]):
+            if b_ - a <= 0x10:
+                cur.append(b_)
+            else:
+                if len(cur) > best[2]:
+                    best = (cur[0], cur[-1], len(cur))
+                cur = [b_]
+        if cur and len(cur) > best[2]:
+            best = (cur[0], cur[-1], len(cur))
+        print(f"  {hx(fn[0])}-{hx(fn[1])} ({fn[1] - fn[0]:,} B): {n:,} code addresses, {sum(c.values()):,} E8 calls, "
+              f"top callee {hx(top[0]) if top[0] else '-'} x{top[1]}; .data/.bss targets {len(dt):,}, "
+              f"largest dense block {hx(best[0])}-{hx(best[1] + 8)} ({best[2]:,} targets, "
+              f"{img.section_of(best[0]) if best[2] else '-'})")
+        mine = lea_code[fn]
+        excl = sum(1 for x in mine if loaders[x] == 1 and x not in e8_targets and x not in ptr_targets)
+        lv = sum(1 for x in mine if x in lf)
+        print(f"      loaded addresses: {lv:,} leaves / {len(mine) - lv:,} .pdata; exclusive "
+              f"(no other loader, no E8 caller, no DIR64 pointer) {excl:,} ({100 * excl / max(1, len(mine)):.0f}%)")
+    big = [(n, fn) for n, fn in by_l if n >= 100]
+    tot_ex = sum(1 for n, fn in big for x in lea_code[fn]
+                 if loaders[x] == 1 and x not in e8_targets and x not in ptr_targets)
+    tot_ld = sum(n for n, _ in big)
+    zero_call = sum(1 for n, fn in big if not per_caller.get(fn))
+    print(f"  across the {len(big)} functions loading >= 100 code addresses: {tot_ld:,} loaded, {tot_ex:,} exclusive "
+          f"({100 * tot_ex / max(1, tot_ld):.0f}%); {zero_call} of them make no E8 call")
+    small = [fn for n, fn in by_l if n < 100]
+    s_ld = sum(len(lea_code[fn]) for fn in small)
+    s_ex = sum(1 for fn in small for x in lea_code[fn]
+               if loaders[x] == 1 and x not in e8_targets and x not in ptr_targets)
+    print(f"  control, functions loading < 100: {s_ld:,} loaded, {s_ex:,} exclusive ({100 * s_ex / max(1, s_ld):.0f}%)")
+    in_init = 0
+    sl_, st_ = img.reloc_index()
+    init_targets = {t for s_, t in zip(sl_, st_) if 0x0678F688 <= s_ < 0x06791958} if args.init_table else set()
+    if init_targets:
+        in_init = sum(1 for _, fn in big if fn[0] in init_targets)
+        print(f"  of the {len(big)}, entries of the C++ initializer table {hx(0x0678F688)}: {in_init}")
+    # Group strong registrars by their top callee (the registration routine).
+    reg: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
+    for s_, fn, top, c1, L, tot in rows:
+        if s_ >= args.min_score:
+            reg[top].append(fn)
+    total_sites = Counter(callees)
+    print(f"\nRegistration routines (top callee of functions with score >= {args.min_score}): {len(reg):,}")
+    print(f"{'routine':>10s} {'size':>6s} {'registrars':>10s} {'sites_from_registrars':>21s} {'all_sites':>9s} {'handlers':>8s}")
+    out_rows = []
+    for top, fns in sorted(reg.items(), key=lambda kv: -sum(per_caller[f][kv[0]] for f in kv[1])):
+        rf = img.owner(top, True)
+        n_from = sum(per_caller[f][top] for f in fns)
+        handlers = set().union(*(lea_code.get(f, set()) for f in fns))
+        print(f"{hx(top)} {(rf[1] - rf[0]) if rf else 0:6d} {len(fns):10d} {n_from:21,} {total_sites[top]:9,} {len(handlers):8,}")
+        for f in fns:
+            out_rows.append((hx(top), hx(f[0]), hx(f[1]), per_caller[f][top], len(lea_code.get(f, ()))))
+    out = ensure_out(args)
+    path = os.path.join(out, "registrars.csv")
+    write_csv(path, ["routine_rva", "registrar_rva", "registrar_end_rva", "calls_to_routine", "code_addresses_loaded"], out_rows)
+    print(f"Wrote {path}")
+    return 0
+
+
+def cmd_bounded(args: argparse.Namespace) -> int:
+    """
+    Sentinel-bounded pointer tables: DIR64 runs whose start-8 and end are both
+    RIP-referenced from the same function (begin/end iteration, _initterm-style
+    CRT lists, linker-section registration arrays).
+    """
+    img = load(args)
+    slots, ptargets = img.reloc_index()
+    s_set = set(slots)
+    img.pointer_run_start(slots[0])  # builds _slot_set
+    starts = [s for s in slots if (s - 8) not in s_set]
+    runs = []
+    for s in starts:
+        e = s
+        while e in s_set:
+            e += 8
+        runs.append((s, e))
+    want = {s - 8 for s, _ in runs} | {e for _, e in runs}
+    hits, rtg = img.riprel_index()
+    owners: Dict[int, set] = defaultdict(set)
+    for h, x in zip(hits, rtg):
+        if x in want:
+            f = img.owner(h, True)
+            if f:
+                owners[x].add(f)
+    found = []
+    for s, e in runs:
+        common = owners.get(s - 8, set()) & owners.get(e, set())
+        if common:
+            found.append((s, e, sorted(common)))
+    found.sort(key=lambda r: -(r[1] - r[0]))
+    print(f"DIR64 runs: {len(runs):,}; bounded by references to start-8 and end from one function: {len(found):,}")
+    print(f"{'run':>10s} {'end':>10s} {'slots':>6s} {'section':8s} {'kinds':28s} iterator function(s)")
+    for s, e, fns in found[: args.limit]:
+        kc = Counter(run_kinds(img, s, e))
+        print(f"{hx(s)} {hx(e)} {(e - s) // 8:6,} {img.section_of(s):8s} "
+              f"{', '.join(f'{k} {c}' for k, c in kc.most_common(3)):28s} "
+              + ", ".join(f"{hx(a)}({b_ - a}B)" for a, b_ in fns[:3]))
+    out = ensure_out(args)
+    path = os.path.join(out, "bounded_tables.csv")
+    write_csv(path, ["run_rva", "end_rva", "slots", "section", "iterators"],
+              ((hx(s), hx(e), (e - s) // 8, img.section_of(s), " ".join(hx(a) for a, _ in fns)) for s, e, fns in found))
+    print(f"Wrote {path}")
+    return 0
+
+
+def cmd_codechains(args: argparse.Namespace) -> int:
+    """
+    Struct arrays holding one code pointer per record: lone DIR64 slots (1-slot
+    runs) targeting code, at a constant stride 16..--max-stride, >= --min-len records.
+    A {u64 hash, handler} table (hash not relocated) shows up as stride 0x10.
+    """
+    img = load(args)
+    slots, ptargets = img.reloc_index()
+    s_set = set(slots)
+    tg = dict(zip(slots, ptargets))
+    fb = set(img.functions()[0])
+    lf = set(img.leaf_ranges()[0])
+    text = img.section(".text")
+    t_lo, t_hi = text.vaddr, text.vaddr + text.vsize
+    lone = sorted(s for s in slots if (s - 8) not in s_set and (s + 8) not in s_set and t_lo <= tg[s] < t_hi)
+    chains: List[List[int]] = []
+    i = 0
+    while i < len(lone) - 1:
+        d = lone[i + 1] - lone[i]
+        j = i + 1
+        if 8 < d <= args.max_stride:
+            while j + 1 < len(lone) and lone[j + 1] - lone[j] == d:
+                j += 1
+        if j - i + 1 >= args.min_len and 8 < d <= args.max_stride:
+            chains.append(lone[i:j + 1])
+            i = j + 1
+        else:
+            i += 1
+    chains.sort(key=len, reverse=True)
+    strides = Counter(c[1] - c[0] for c in chains)
+    hits, rtg = img.riprel_index()
+    rip_sorted = sorted(set(rtg))
+    ptr_sorted = sorted(set(ptargets))
+    print(f"Lone code-pointer slots: {len(lone):,}; chains (>= {args.min_len} records, stride 16..0x{args.max_stride:X}): "
+          f"{len(chains):,} holding {sum(len(c) for c in chains):,} slots")
+    print("  strides: " + ", ".join(f"0x{s_:X} x{c}" for s_, c in strides.most_common(8)))
+    print(f"{'head':>10s} {'stride':>6s} {'records':>7s} {'section':8s} {'func':>5s} {'leaf':>5s} {'distinct':>8s} "
+          f"{'ascending':>9s} {'rip_near_head':>13s} {'ptr_near_head':>13s}")
+    out_rows = []
+    for c in chains[: args.limit]:
+        d = c[1] - c[0]
+        t = [tg[s] for s in c]
+        nf = sum(1 for x in t if x in fb)
+        nl = sum(1 for x in t if x in lf)
+        asc = sum(1 for a, b_ in zip(t, t[1:]) if b_ > a)
+        lo_ = c[0] - d + 1
+        kr = bisect.bisect_left(rip_sorted, lo_)
+        rr = [x for x in rip_sorted[kr:kr + 4] if x <= c[0]]
+        kp = bisect.bisect_left(ptr_sorted, lo_)
+        pp = [x for x in ptr_sorted[kp:kp + 4] if x <= c[0]]
+        print(f"{hx(c[0])} {'0x%X' % d:>6s} {len(c):7,} {img.section_of(c[0]):8s} {nf:5,} {nl:5,} {len(set(t)):8,} "
+              f"{asc:9,} {(hx(rr[0]) if rr else '-'):>13s} {(hx(pp[0]) if pp else '-'):>13s}")
+    for c in chains:
+        d = c[1] - c[0]
+        out_rows.append((hx(c[0]), d, len(c), img.section_of(c[0])))
+    out = ensure_out(args)
+    path = os.path.join(out, "codechains.csv")
+    write_csv(path, ["head_rva", "stride", "records", "section"], out_rows)
+    print(f"Wrote {path}")
+    return 0
+
+
 def run_bounds(img: AddrImage, slot: int) -> Tuple[int, int]:
     """(start, end_exclusive) of the contiguous DIR64 run holding slot."""
     start = img.pointer_run_start(slot)
@@ -743,6 +966,28 @@ def cmd_ptrrun(args: argparse.Namespace) -> int:
     vts, _ = split_vtables(img)
     inside = [v for v, _ in vts if start <= v < end]
     print(f"  split-vtable starts inside the run (RIP-referenced code-pointer slots): {len(inside):,}")
+    # Sentinel bounds (initterm style): references to the qword before the run and to its end.
+    pre = sorted({f for h, x in zip(hits, rtg) if x == start - 8 and (f := img.owner(h, True))})
+    post = sorted({f for h, x in zip(hits, rtg) if x == end and (f := img.owner(h, True))})
+    both = sorted(set(pre) & set(post))
+    print(f"  RIP refs to start-8: {len(pre)} fn, to end: {len(post)} fn, both: "
+          + (", ".join(f"{hx(a)}-{hx(b_)}" for a, b_ in both) or "-"))
+    if args.calls_to:
+        tgt_fn = parse_rva(args.calls_to, img.base)
+        cs, cc = img.call_index(True)
+        callers_of = {f[0] for s, c in zip(cs, cc) if c == tgt_fn and (f := img.owner(s, True))}
+        jsec = img.section(".text")
+        tt = img.data[jsec.raw_ptr: jsec.raw_ptr + min(jsec.raw_size, jsec.vsize)]
+        p = tt.find(b"\xE9")
+        while 0 <= p <= len(tt) - 5:
+            if jsec.vaddr + p + 5 + struct.unpack_from("<i", tt, p + 1)[0] == tgt_fn:
+                f = img.owner(jsec.vaddr + p, True)
+                if f:
+                    callers_of.add(f[0])
+            p = tt.find(b"\xE9", p + 1)
+        n_call = sum(1 for t in set(targets) if t in callers_of)
+        print(f"  run targets that call or tail-jump to {hx(tgt_fn)}: {n_call:,} of {len(set(targets)):,} "
+              f"(all callers of it: {len(callers_of):,})")
     out = ensure_out(args)
     path = os.path.join(out, f"ptrrun_{start:08X}.csv")
     write_csv(path, ["index", "slot_rva", "target_rva", "kind"],
@@ -2394,9 +2639,36 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--limit", type=int, default=40, help="Rows printed")
     p.set_defaults(func=cmd_vslots)
 
+    p = sub.add_parser("codechains", parents=[common],
+                       help="Struct arrays with one code pointer per record (lone DIR64 code slots at a constant stride)")
+    p.add_argument("--min-len", type=int, default=8, help="Minimum records per chain (default 8)")
+    p.add_argument("--max-stride", type=int, default=0x100, help="Maximum record stride (default 0x100)")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8,ptr)")
+    p.add_argument("--limit", type=int, default=25, help="Rows printed")
+    p.set_defaults(func=cmd_codechains)
+
+    p = sub.add_parser("bounded", parents=[common],
+                       help="Pointer tables iterated by begin/end sentinels (start-8 and end referenced by one function)")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8,ptr)")
+    p.add_argument("--limit", type=int, default=30, help="Rows printed")
+    p.set_defaults(func=cmd_bounded)
+
+    p = sub.add_parser("registrars", parents=[common],
+                       help="Functions that call one routine many times while loading many code addresses (registration)")
+    p.add_argument("--min-score", type=int, default=50, help="Score threshold for grouping by routine (default 50)")
+    p.add_argument("--init-table", action="store_true",
+                   help="Also count how many big loaders are entries of the C++ initializer table 0x0678F688 (this build)")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8,ptr)")
+    p.add_argument("--limit", type=int, default=25, help="Rows printed")
+    p.set_defaults(func=cmd_registrars)
+
     p = sub.add_parser("ptrrun", parents=[common],
                        help="Describe one DIR64 pointer run (kinds, duplicates, ordering, period, users)")
     p.add_argument("rva", help="Hex RVA/VA of any slot in the run")
+    p.add_argument("--calls-to", metavar="RVA", help="Count run targets that call (E8) or tail-jump (E9) to this function")
     p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
                    help="Gap targets that define leaf starts (default e8,ptr)")
     p.set_defaults(func=cmd_ptrrun)

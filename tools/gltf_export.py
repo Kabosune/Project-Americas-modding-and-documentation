@@ -3,7 +3,7 @@
 gltf_export.py - RAGE 9 (.ydr / .ydd / .yft) Inspector, Normal Verifier & glTF 2.0 / GLB Exporter
 
 Standalone Python 3 (stdlib-only) CLI for inspecting and exporting RAGE 9 drawables from
-unencrypted RPF9-embedded RSC resources in d:\\Games\\GTA6:
+unencrypted RPF9-embedded RSC resources in the game dir (--game-dir; default env GTA6_DIR, else D:\\Games\\GTA6):
   - inspect        : Dump drawable, vertex buffer slots, skeleton/bone-palette, and grmShaderGroup materials
   - verify-normals : Quantitatively verify decoded Slot 2 (0x21 octahedral / 0x63 f32) normals vs face normals
   - export         : Export verified glTF 2.0 (.glb or .gltf + .bin) with positions, normals, UVs,
@@ -18,6 +18,15 @@ import re
 import struct
 import sys
 import zlib
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "gltf_export"
+DEFAULT_REL = "levels.rpf"
 
 
 # ---------------------------------------------------------------------------
@@ -1444,40 +1453,71 @@ def cmd_export(args):
             sys.exit(1)
 
 
+def default_export_path(args) -> str:
+    """D:\\GTA6-work\\gltf_export\\<archive>_<OFFSET>[_i<index>].<fmt>, or the directory <archive>_<OFFSET> for --all."""
+    stem = os.path.splitext(os.path.basename(args.rpf))[0]
+    name = f"{stem}_{parse_int(args.offset):X}"
+    if args.all:
+        return os.path.join(gta6_paths.default_out_dir(TOOL), name)
+    if args.index:
+        name += f"_i{args.index}"
+    return os.path.join(gta6_paths.default_out_dir(TOOL), f"{name}.{args.format or 'glb'}")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, export --out, read-only guard."""
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
+    if args.cmd == "export":
+        if not args.out:
+            args.out = default_export_path(args)
+            if args.all:  # keep directory semantics even when the .ydd holds one drawable
+                gta6_paths.ensure_out_dir(args.out, args.game_dir)
+        gta6_paths.check_out_path(args.out, args.game_dir)
+
+
 def main():
     p = argparse.ArgumentParser(description="RAGE 9 (.ydr/.ydd/.yft) Inspector, Normal Verifier & glTF 2.0 Exporter")
+    gta6_paths.add_game_dir_arg(p)
     sub = p.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive")
 
     pi = sub.add_parser("inspect", help="Inspect drawable slots, skeleton, bone palette, and grmShaderGroup")
-    pi.add_argument("rpf", help="Path to RPF9 archive")
+    pi.add_argument("rpf", nargs="?", help=rpf_help)
     pi.add_argument("--offset", required=True, help="RSC offset in archive (hex or dec)")
     pi.add_argument("--index", type=int, default=0, help="Drawable index for .ydd")
     pi.add_argument("--all", action="store_true", help="Inspect all drawables in .ydd")
     pi.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
     pi.add_argument("--max-shaders", type=int, default=12, help="Max shaders to print per drawable")
+    gta6_paths.add_game_dir_arg(pi, suppress=True)
     pi.set_defaults(func=cmd_inspect)
 
     pv = sub.add_parser("verify-normals", help="Quantitatively verify decoded Slot 2 normals vs face normals")
-    pv.add_argument("rpf", help="Path to RPF9 archive")
+    pv.add_argument("rpf", nargs="?", help=rpf_help)
     pv.add_argument("--offset", required=True, help="RSC offset in archive (hex or dec)")
     pv.add_argument("--index", type=int, default=0, help="Drawable index for .ydd")
     pv.add_argument("--all", action="store_true", help="Verify all drawables in .ydd")
     pv.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
+    gta6_paths.add_game_dir_arg(pv, suppress=True)
     pv.set_defaults(func=cmd_verify_normals)
 
     pe = sub.add_parser("export", help="Export drawable(s) to validated glTF 2.0 (.glb or .gltf)")
-    pe.add_argument("rpf", help="Path to RPF9 archive")
+    pe.add_argument("rpf", nargs="?", help=rpf_help)
     pe.add_argument("--offset", required=True, help="RSC offset in archive (hex or dec)")
-    pe.add_argument("--out", required=True, help="Output .glb/.gltf file or directory")
+    pe.add_argument("--out", default=None, metavar="PATH",
+                    help="Output .glb/.gltf file or directory (default: "
+                         + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>[_i<index>].glb")
+                         + "; the directory <archive>_<OFFSET> with --all)")
     pe.add_argument("--format", choices=["glb", "gltf"], default=None, help="Output format (auto from --out)")
     pe.add_argument("--index", type=int, default=0, help="Drawable index for .ydd")
     pe.add_argument("--all", action="store_true", help="Export all drawables in .ydd")
     pe.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
     pe.add_argument("--no-skin", action="store_true", help="Omit skeleton & skinning attributes")
     pe.add_argument("--no-colors", action="store_true", help="Omit COLOR_0 vertex colors")
+    gta6_paths.add_game_dir_arg(pe, suppress=True)
     pe.set_defaults(func=cmd_export)
 
     args = p.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

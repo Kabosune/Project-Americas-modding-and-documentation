@@ -829,6 +829,65 @@ def cmd_vtables(args: argparse.Namespace) -> int:
               f"named vtables with a hint {n_named_hint:,}, hint shares a word with the name {ok:,}")
         multi_hint = sum(1 for h in hint_of.values() if h[1] >= 2)
         print(f"  hints backed by >= 2 slot methods: {multi_hint:,}")
+    ctor_hint: Dict[int, str] = {}
+    if args.ctors:
+        # Installers: functions (.pdata or leaf) that RIP-reference a vtable start (constructors/destructors).
+        hits, rtg = img.riprel_index()
+        vt_index = {v: vi for vi, (v, _) in enumerate(vts)}
+        inst: Dict[int, set] = defaultdict(set)      # vtable# -> installer starts
+        fvts: Dict[int, set] = defaultdict(set)      # installer -> vtable#s
+        for h, x in zip(hits, rtg):
+            vi = vt_index.get(x)
+            if vi is not None:
+                fn = img.owner(h, True)
+                if fn:
+                    inst[vi].add(fn[0])
+                    fvts[fn[0]].add(vi)
+        ni = Counter(len(s) for s in inst.values())
+        nv = Counter(min(len(s), 6) for s in fvts.values())
+        print(f"Installers: {len(inst):,} of {len(vts):,} vtables have >= 1 installing function "
+              f"({len(fvts):,} functions); installers per vtable 1:{ni[1]:,} 2:{ni[2]:,} >=3:{sum(c for k, c in ni.items() if k >= 3):,}")
+        print("  vtables per installer: " + ", ".join(f"{'>=6' if k == 6 else k}:{c:,}" for k, c in sorted(nv.items())))
+        # Co-installed pairs (functions installing 2..--ctor-max vtables) vs shared-slot families.
+        pairs = set()
+        for f, s in fvts.items():
+            if 2 <= len(s) <= args.ctor_max:
+                lst = sorted(s)
+                pairs.update((a, b_) for i_, a in enumerate(lst) for b_ in lst[i_ + 1:])
+        same = sum(1 for a, b_ in pairs if fam_of[a] == fam_of[b_])
+        both_fam = sum(1 for a, b_ in pairs if len(groups[fam_of[a]]) >= 2 and len(groups[fam_of[b_]]) >= 2)
+        rng = random.Random(0)
+        ids = list(range(len(vts)))
+        ctl = sum(1 for _ in range(len(pairs) or 1) if fam_of[rng.choice(ids)] == fam_of[rng.choice(ids)])
+        print(f"Co-installed vtable pairs (installer with 2..{args.ctor_max} vtables): {len(pairs):,}; "
+              f"same shared-slot family {same:,} ({100 * same / max(1, len(pairs)):.1f}%); both in a multi-vtable family "
+              f"{both_fam:,}; random-pair control {ctl:,} of {len(pairs) or 1:,} ({100 * ctl / max(1, len(pairs)):.1f}%)")
+        # Name agreement on co-installed pairs where both are named.
+        nn = [(a, b_) for a, b_ in pairs if rows[a][2] and rows[b_][2]]
+        nn_idx = sum(1 for a, b_ in nn if {k for k, _, _ in rows[a][2]} & {k for k, _, _ in rows[b_][2]})
+        print(f"  pairs with both vtables named: {len(nn):,}; sharing an accessor index {nn_idx:,}")
+        # Constructor string hints.
+        ident = re.compile(r"[A-Za-z_][A-Za-z0-9_:]{5,}")
+        sid = {r: t for r, e, t in img.strings() if e == "ascii" and ident.fullmatch(t)}
+        fs: Dict[int, set] = defaultdict(set)
+        for h, x in zip(hits, rtg):
+            if x in sid:
+                fn = img.owner(h, True)
+                if fn:
+                    fs[fn[0]].add(x)
+        users = Counter(x for s in fs.values() for x in s)
+        for vi, fl in inst.items():
+            c = Counter(x for f in fl if len(fvts[f]) <= args.ctor_max for x in fs.get(f, ())
+                        if users[x] <= args.hint_max_funcs)
+            if c:
+                ctor_hint[vi] = sid[c.most_common(1)[0][0]]
+        named_h = [vi for vi in ctor_hint if rows[vi][2]]
+        agree = sum(1 for vi in named_h if any(tok.lower() in ctor_hint[vi].lower() for tok in
+                    re.findall(r"[A-Z][a-z]{3,}|[a-z]{4,}", rows[vi][2][0][2].replace("ptxu_", "").replace("ptxd_", ""))))
+        print(f"Constructor string hints: {len(ctor_hint):,} vtables; named with a hint {len(named_h):,}, "
+              f"hint shares a word with the name {agree:,}")
+        top = Counter(ctor_hint.values()).most_common(10)
+        print("  most common constructor hints: " + ", ".join(f"{s}x{c}" for s, c in top))
     pat = re.compile(args.grep) if args.grep else None
     sel = [r for r in labeled if pat is None or any(pat.search(s) for _, _, s in r[2])]
     if pat is not None:
@@ -842,11 +901,12 @@ def cmd_vtables(args: argparse.Namespace) -> int:
     out = ensure_out(args)
     path = os.path.join(out, "vtables_split.csv")
     write_csv(path, ["vtable_rva", "slots", "merged", "family_rva", "family_size",
-                     "accessor_index", "accessor_rva", "label", "family_labels", "hint", "hint_methods"],
+                     "accessor_index", "accessor_rva", "label", "family_labels", "hint", "hint_methods", "ctor_hint"],
               ((hx(v), n, merged(v), hx(vts[min(groups[fam_of[vi]])][0]), len(groups[fam_of[vi]]),
                 " ".join(str(k) for k, _, _ in lab), " ".join(hx(q) for _, q, _ in lab),
                 " ".join(s for _, _, s in lab), " ".join(sorted(set(fam_names.get(fam_of[vi], []))))[:200],
-                hint_of[vi][0] if vi in hint_of else "", hint_of[vi][1] if vi in hint_of else "")
+                hint_of[vi][0] if vi in hint_of else "", hint_of[vi][1] if vi in hint_of else "",
+                ctor_hint.get(vi, ""))
                for vi, (v, n, lab) in enumerate(rows)))
     print(f"Wrote {path}")
     return 0
@@ -1969,6 +2029,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Max vtables sharing a slot target for it to link a family (default 32)")
     p.add_argument("--hints", action="store_true",
                    help="Per-vtable string hint from identifier strings its slot methods reference (Hypothesis)")
+    p.add_argument("--ctors", action="store_true",
+                   help="Installer functions (RIP refs to vtable starts): co-install pairs vs families, constructor hints")
+    p.add_argument("--ctor-max", type=int, default=4,
+                   help="Ignore installers that reference more vtables than this (tables/registries; default 4)")
     p.add_argument("--hint-max-funcs", type=int, default=20,
                    help="Ignore hint strings referenced by more functions than this (default 20)")
     p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",

@@ -604,6 +604,15 @@ Every COL-less vtable is split as in §2.3. Each slot that points at a name-acce
   - **Agreement with names:** 16 named vtables have a hint, and 9 of those hints share a word with the name.
   - **File-device confirmation:** The file-device family gets independent support. Its methods reference the path prefixes `tcpip:`, `memory:`, `count:` and `growbuffer:`, and the `DStorage` vtable's methods reference the class name `fiDeviceDirectStorage`. That reference comes from `0x028C9460`, which starts right after the name leaf `0x028C9450`, and it is the only `fi*` class-name string in `.rdata`.
   - **Hypothesis:** The 81-slot family is RAGE's `fiDevice` hierarchy (`fiDeviceLocal`, `fiDeviceMemory`, `fiDeviceCount`, `fiDeviceGrowBuffer`, `fiDeviceTcpIp`, `fiDeviceDirectStorage`), with the device name at slot 62.
+- **Installers (`vtables --ctors`):** An installer is a function (`.pdata` or leaf) that RIP-references a vtable start.
+  - **Coverage:** 25,761 of 25,817 vtables have one. This follows almost by construction, since starts are defined by RIP references; the 56 without an installer are referenced from outside any function range. There are 43,515 installer functions in total.
+  - **Installers per vtable:** 11,231 vtables have 1, 11,079 have 2, and 3,451 have ≥ 3. **Hypothesis:** The common 2 is a constructor plus a destructor, since MSVC destructors re-install the class's own vtable.
+  - **Vtables per installer:** 35,896 installers touch 1 vtable, 5,171 touch 2, 1,056 touch 3, 384 touch 4, 178 touch 5, and 830 touch ≥ 6. The last group are probably registries or tables, and are ignored below (`--ctor-max 4`).
+- **Co-installed pairs as inheritance evidence:** An installer that touches 2–4 vtables gives 7,188 vtable pairs.
+  - **Agreement with shared slots:** 1,059 pairs (14.7%) are in the same shared-slot family, against 4 of 7,188 (0.1%) for seeded random pairs. That is about 150 times the control. Of the 2,181 pairs where both vtables are in a multi-vtable family, 1,059 agree.
+  - **Agreement with names:** All 15 pairs where both vtables are named share an accessor index.
+  - **Hypothesis:** A constructor installs its base vtable and then its own, after inlining, so co-installation is a second inheritance signal independent of shared slots. The non-agreeing pairs are either inheritance that shared slots miss (fully overriding classes, §4.10 above) or composition: a constructor that also constructs a member object. Co-installation is reported but not merged into the families, because of the composition risk.
+- **Constructor string hints:** Strings referenced by installers (same filter as `--hints`, installers with ≤ 4 vtables) label 139 vtables. Only 1 of the 5 named vtables with a constructor hint agrees with its name, so these hints are weak. The most common are `UNNAMED_CHARACTER` (6), `QR_CODE_TXD`, `atMemoryPool`, `americas` and `rockstar_message` (4 each).
 - **Hypothesis:** Shared-slot families are mostly correct where they link, but the purity test only covers the 39 families that hold a named vtable. Above cap 64, the largest family jumps to 837, which suggests that generic shared helpers start bridging unrelated hierarchies.
 
 ---
@@ -716,6 +725,11 @@ python -B tools/exe_addrmap.py vtables --hints --limit 0
 # -> vtables_split.csv hint column: 0x062FC550 DStorage | fiDeviceDirectStorage; 0x062FCF00 TcpIp | tcpip:; 0x062FDD70 Memory | memory:
 python -B tools/exe_addrmap.py strings --grep "^fiDevice|^fiPackfile|^fiStream"   # 1 match: 0x067835D6 fiDeviceDirectStorage
 python -B tools/exe_addrmap.py xref fiDeviceDirectStorage   # 1 hit 0x028C9503 in 0x028C9460-0x028C960C
+python -B tools/exe_addrmap.py vtables --ctors --limit 0
+# -> installers 25,761 of 25,817 (43,515 functions); per vtable 1:11,231 2:11,079 >=3:3,451
+# -> per installer 1:35,896 2:5,171 3:1,056 4:384 5:178 >=6:830
+# -> 7,188 co-installed pairs; same family 1,059 (14.7%); both multi 2,181; random control 4 (0.1%); named 15/15
+# -> constructor hints 139; named 5, agree 1; top UNNAMED_CHARACTER x6, QR_CODE_TXD x4, atMemoryPool x4, americas x4, rockstar_message x4
 python -B -m unittest tests.test_help   # --help for every tool without the game
 ```
 
@@ -741,7 +755,8 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 2. **Most pointer tables have no static owner.** Of 2,814 string pointer tables, 270 have a RIP-relative reference to their run start. Splitting runs at slot-kind changes (§2.5) was measured and does not fix this: the best result is 274 tables owned by either view. Splitting at every change *lowers* the count to 152, because most string slots are fields of mixed records. Of the 2,544 unowned tables, 70 are reached through a second DIR64 pointer and 80 through a RIP reference to a later slot. **Hypothesis:** The remaining ~2,400 are reached through a register base plus offset (for example a record inside a larger `.rdata` struct), which an addresses-only scan cannot see. Next steps: follow the DIR64 pointer to the 70 tables, and add a stride check that recognises record arrays (`{str, code}` repeating).
 3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**. `vtables` (§4.10) now splits the candidates into 25,817 vtables and labels 117 of them by name-accessor leaves. It also groups 10,702 of them into 1,795 shared-slot families. Most vtables still have no name. Next steps:
    - **Done:** Family spreading (227 labeled) and string hints (209 vtables, `--hints`) are in place. String hints are sparse, because this build references few plaintext strings.
-   - **Remaining source:** The vtable's constructors (`xref <vtable>`), and the strings *they* reference.
+   - **Constructors:** Tried, and weak (139 hints, `--ctors`). Co-installation is the stronger use of constructors: it is a second inheritance signal (14.7% agreement with shared-slot families, against a 0.1% control).
+   - **Next:** Merge co-installed pairs into the families only where both vtables also have compatible lengths (derived ≥ base). Measure the result with the same accessor-index purity check.
    Every such label stays a **Hypothesis:**.
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.

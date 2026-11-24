@@ -471,6 +471,10 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
             census = _magic_census(data, pay, e)
             print("    [detail] Nested #41 zlib streams by first 4 decoded bytes: "
                   + ", ".join(f"{k}={v:,}" for k, v in sorted(census.items())))
+            rsc_slots = sum(
+                1 for o in range(pay, e - 32, 0x1000) if data[o : o + 16] == Z16 and data[o + 16 : o + 32] != Z16
+            )
+            print(f"    [detail] Nested #41 4 KB slots with a 16-byte zeroed RSC placeholder: {rsc_slots:,}")
 
     # Optional: common.rpf Scaleform/Minimap shader list
     data.close()

@@ -218,16 +218,16 @@ Verified exact on `core_bvh4.rpf @ 0x011000` (`[141, 140, 141]`), `@ 0x012000` (
 
 ```powershell
 # Export a quantized rmcDrawable (.ydr) to .obj (validates AABB & meshlets)
-python tools/mesh_export.py ydr d:\Games\GTA6\levels.rpf --offset 0x01C5F17000 --out $env:TEMP\bridge_05_detail.obj
+python tools/mesh_export.py ydr d:\Games\GTA6\levels.rpf --offset 0x01C5F17000 --out
 
 # Export all drawables from a pgDictionary<rmcDrawable> (.ydd)
-python tools/mesh_export.py ydr d:\Games\GTA6\levels.rpf --offset 0x038C0D7000 --all --out $env:TEMP\ydd_water
+python tools/mesh_export.py ydr d:\Games\GTA6\levels.rpf --offset 0x038C0D7000 --all --out
 
 # Export a phBoundComposite / phBoundBVH (.ybn) collision mesh to .obj
-python tools/mesh_export.py ybn d:\Games\GTA6\levels.rpf --offset 0x08DD9E4000 --out $env:TEMP\collision_tile.obj
+python tools/mesh_export.py ybn d:\Games\GTA6\levels.rpf --offset 0x08DD9E4000 --out
 
 # Inspect & validate a raytracing BVH4 BLAS resource (and optionally export its AABB box)
-python tools/mesh_export.py bvh4 d:\Games\GTA6\pack\core_bvh4\core_bvh4.rpf --offset 0x00011000 --out $env:TEMP\bvh4_bounds.obj
+python tools/mesh_export.py bvh4 d:\Games\GTA6\pack\core_bvh4\core_bvh4.rpf --offset 0x00011000 --out
 
 # Scan an archive window for exportable offsets
 python tools/mesh_export.py scan d:\Games\GTA6\levels.rpf --kind ydr --offset-mb 7260 --max-mb 8 --limit 10

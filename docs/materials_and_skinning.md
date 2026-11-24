@@ -206,11 +206,11 @@ python -B tools/gltf_export.py verify-normals d:\Games\GTA6\levels.rpf --offset 
 python -B tools/gltf_export.py verify-normals d:\Games\GTA6\levels.rpf --offset 0x10D84D6000
 
 # Export validated glTF 2.0 (.glb or .gltf + .bin) for static, ped, and vehicle drawables
-python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x01C5F17000 --out $env:TEMP\bridge_05_detail.glb
-python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x01C6047000 --out $env:TEMP\bridge_07.gltf
-python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x038C0D7000 --all --out $env:TEMP\ydd_water
-python -B tools/gltf_export.py export d:\Games\GTA6\packs.rpf --offset 0x0047827000 --out $env:TEMP\ped_armor_8bone.glb
-python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --out $env:TEMP\zion2_vehicle.glb
+python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x01C5F17000
+python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x01C6047000 --out D:\GTA6-work\gltf_export\bridge_07.gltf
+python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x038C0D7000 --all
+python -B tools/gltf_export.py export d:\Games\GTA6\packs.rpf --offset 0x0047827000
+python -B tools/gltf_export.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000
 ```
 
 ### Verified glTF 2.0 Validation Metrics

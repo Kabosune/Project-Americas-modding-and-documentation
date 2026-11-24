@@ -153,9 +153,9 @@ python -B tools/scene_export.py link-stats d:\Games\GTA6\pack\shared_minigame000
 python -B tools/scene_export.py link-stats d:\Games\GTA6\levels.rpf --sample-regions 120
 
 # 4. Export a multi-entity .ymap block to a validated instanced glTF 2.0 .glb scene
-python -B tools/scene_export.py export-ymap d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf --ymap-offset 0x27521000 --out %TEMP%\ymap_scene.glb
-python -B tools/scene_export.py export-ymap d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf --ymap-offset 0x1EB71000 --world-coords --out %TEMP%\ymap_world.glb
+python -B tools/scene_export.py export-ymap d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf --ymap-offset 0x27521000
+python -B tools/scene_export.py export-ymap d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf --ymap-offset 0x1EB71000 --world-coords
 
 # 5. Export an MLO interior (resolved entities + portal quads + room AABB wireframes) to .glb
-python -B tools/scene_export.py export-mlo d:\Games\GTA6\levels.rpf --ytyp-offset 0x16B1C7000 --mlo-index 0 --geom-start 0x163000000 --geom-mb 40 --out %TEMP%\mlo_nb09.glb
+python -B tools/scene_export.py export-mlo d:\Games\GTA6\levels.rpf --ytyp-offset 0x16B1C7000 --mlo-index 0 --geom-start 0x163000000 --geom-mb 40
 ```

@@ -55,5 +55,5 @@ python tools/rpf9_shaders.py summary
 python tools/rpf9_shaders.py list --filter bvh --limit 30
 
 # Extract .dxbc files (can be disassembled with Microsoft dxc.exe -dumpbin)
-python tools/rpf9_shaders.py extract --filter bvh --out extracted_shaders
+python tools/rpf9_shaders.py extract --filter bvh
 ```

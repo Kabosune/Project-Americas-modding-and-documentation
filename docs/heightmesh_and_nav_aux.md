@@ -203,6 +203,6 @@ python -B tools/heightmesh_export.py poly-flags d:\Games\GTA6\navmeshes.rpf --sa
 python -B tools/heightmesh_export.py stats d:\Games\GTA6\navmeshes.rpf
 
 # Export .yhm surface quads + +0xB8 obstacle prisms + CNavMesh overlay to Wavefront .obj
-python -B tools/heightmesh_export.py export-obj d:\Games\GTA6\navmeshes.rpf --grid 254 269 --include-aux --overlay-navmesh -o $env:TEMP\tile_254_269.obj
-python -B tools/heightmesh_export.py export-obj d:\Games\GTA6\navmeshes.rpf --yhm-offset 0x17CDEA000 --nav-offset 0x06A709000 --overlay-navmesh -o $env:TEMP\hill.obj
+python -B tools/heightmesh_export.py export-obj d:\Games\GTA6\navmeshes.rpf --grid 254 269 --include-aux --overlay-navmesh
+python -B tools/heightmesh_export.py export-obj d:\Games\GTA6\navmeshes.rpf --yhm-offset 0x17CDEA000 --nav-offset 0x06A709000 --overlay-navmesh
 ```

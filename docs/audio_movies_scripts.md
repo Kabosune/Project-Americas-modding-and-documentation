@@ -41,7 +41,7 @@ Summary of unencrypted asset containers discovered inside the RPF9 archives with
 
 ```powershell
 python tools/movies_catalog.py "d:\Games\GTA6\movies.rpf" --list --limit 25
-python tools/movies_catalog.py "d:\Games\GTA6\movies.rpf" --extract "%TEMP%\bk2_out" --extract-limit 5
+python tools/movies_catalog.py "d:\Games\GTA6\movies.rpf" --extract --extract-limit 5
 ```
 
 ---
@@ -145,10 +145,10 @@ All **10** observed chunk tags:
 python tools/awc_inspect.py "d:\Games\GTA6\audio.rpf" --sample-regions 20 --limit 10
 
 # Export Codec 5 XMA2 as valid RIFF/WAVE (fmt 0x0166 XMA2WAVEFORMATEX + seek + data)
-python tools/awc_inspect.py "d:\Games\GTA6\audio.rpf" --offset 0x6A45B7000 --export-xma2 "%TEMP%\xma2_out"
+python tools/awc_inspect.py "d:\Games\GTA6\audio.rpf" --offset 0x6A45B7000 --export-xma2
 
 # Export Codec 11 Opus as standard Ogg Opus (.opus)
-python tools/awc_inspect.py "d:\Games\GTA6\audio.rpf" --offset 0x112DF8000 --export-opus "%TEMP%\opus_out"
+python tools/awc_inspect.py "d:\Games\GTA6\audio.rpf" --offset 0x112DF8000 --export-opus
 ```
 
 ---

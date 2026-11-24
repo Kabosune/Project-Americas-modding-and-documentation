@@ -216,8 +216,8 @@ In GTA VI (RAGE 9), vehicle handling and performance metadata are split across:
 ## 6. CLI Usage ([tools/vehicle_frag_analyzer.py](../tools/vehicle_frag_analyzer.py))
 
 ```powershell
-# 1. Decode CWGV shattermaps, verify byte-exactness, render ASCII silhouette, and export PGM to %TEMP%
-python -B tools/vehicle_frag_analyzer.py shattermap d:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --window windscreen --pgm-out "$env:TEMP\gta6_w4_veh_pgm"
+# 1. Decode CWGV shattermaps, verify byte-exactness, render ASCII silhouette, and export PGM to D:\GTA6-work
+python -B tools/vehicle_frag_analyzer.py shattermap d:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --window windscreen --pgm-out
 python -B tools/vehicle_frag_analyzer.py shattermap d:\Games\GTA6\levels.rpf --offset 0x1160AB9000 --window windscreen_lf
 python -B tools/vehicle_frag_analyzer.py shattermap d:\Games\GTA6\levels.rpf --offset 0x118A23F000 --no-ascii
 

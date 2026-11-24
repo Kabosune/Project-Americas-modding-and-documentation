@@ -97,17 +97,24 @@ In `master` builds (`__FINAL`), `parStructure`, `parMember`, and `parEnum` plain
 
 ## 5. RAGE 9 Subsystem Inventory (from `.rdata`)
 
-### Streaming Stores (37 `*Store` Identifiers)
-The `.rdata` string table enumerates 37 RAGE 9 streaming stores, highlighting major architectural additions over GTA V / RDR 2:
+### Streaming Stores (43 `*Store` names: 36 run starts + 7 tail-merged)
+The run-start store names lie between `.rdata` RVAs `0x06782070` (`FacialIdentityStore`) and `0x067822F8` (`CoverMetaDataStore`), mixed with a few other strings. Counting them needs two corrections over a plain `^…Store$` regex (all figures from §6 Verification):
+- **36 run-start store names.** The regex `^[A-Za-z0-9_]+Store$` over string-run starts matches **37** strings. One of them is `RemoveFromStore` (`0x0678220E`, 3 code references), which is not a store, so **36** remain.
+- **7 tail-merged names.** The linker stores a name that is a suffix of a longer one inside that longer string (see [exe_address_map.md](exe_address_map.md) §2.7). Code references **7** such store names at an offset into a run start, e.g. `DrawableStore` = `BvhDrawableStore`+3. They are marked † below.
+- **Total: 43** store names (36 + 7). 42 have a RIP-referencing name function and 38 a direct caller; `fwdbStore` is the only one with no RIP reference (its suffix `wdbStore` has one). Per-store addresses and the name-based extension pairing (**Hypothesis:**, 0 of 35 links have address evidence) are in [exe_address_map.md](exe_address_map.md) §4.8.
 
-| Subsystem | Streaming Stores |
-| :--- | :--- |
-| **Raytracing BVH4** | `BvhDrawableStore`, `BvhDwdStore`, `BvhFragmentStore` |
-| **Animation & Motion Matching** | `AnimStore`, `AnimSceneStore`, `AnimSceneDictionaryStore`, `AnimScriptDataStore`, `ClipStore`, `FrameFilterStore`, `JointLimitDictStore`, `MotionMatcherStore`, `PoseMatcherStore`, `RigStore`, `SecMotionStore`, `SecMotionAssetMapStore` |
-| **Next-Gen Facial Engine** | `FacialIdentityStore`, `FacialTangentSpaceLutStore`, `LegacyFaceEngineSetupStore` |
-| **GPU Compute Graphs** | `ComputeGraphStore`, `ComputeGraphConstantsStore`, `ComputeSchemeStore` |
-| **World / Map / Textures / VFX** | `MapDataStore`, `MapTypesStore`, `TxdStore`, `HeightMapStore`, `ImageMaskStore`, `PtFxAssetStore`, `CoverMetaDataStore`, `KitMetaDataStore`, `TextMetaDataStore` |
-| **Script / UI / Core** | `ScriptStore`, `ScaleformStore`, `NetworkDefStore`, `ExternalAllocationsStore`, `fwDummyStore`, `fwdbStore` |
+| Subsystem | Streaming Stores | Count |
+| :--- | :--- | ---: |
+| **Raytracing BVH4** | `BvhDrawableStore`, `BvhDwdStore`, `BvhFragmentStore` | 3 |
+| **Geometry (classic)** | `DrawableStore`† (`BvhDrawableStore`+3), `DwdStore`† (`BvhDwdStore`+3), `FragmentStore`† (`BvhFragmentStore`+3) | 3 |
+| **Animation & Motion Matching** | `AnimStore`, `AnimSceneStore`, `AnimSceneDictionaryStore`, `AnimScriptDataStore`, `ClipStore`, `FrameFilterStore`, `JointLimitDictStore`, `MotionMatcherStore`, `PoseMatcherStore`, `RigStore`, `SecMotionStore`, `SecMotionAssetMapStore`, `MotionStore`† (`SecMotionStore`+3) | 13 |
+| **Next-Gen Facial Engine** | `FacialIdentityStore`, `FacialTangentSpaceLutStore`, `LegacyFaceEngineSetupStore`, `FaceEngineSetupStore`† (`LegacyFaceEngineSetupStore`+6) | 4 |
+| **GPU Compute Graphs** | `ComputeGraphStore`, `ComputeGraphConstantsStore`, `ComputeSchemeStore` | 3 |
+| **World / Map / Textures / VFX** | `MapDataStore`, `MapTypesStore`, `TxdStore`, `HeightMapStore`, `ImageMaskStore`, `PtFxAssetStore`, `CoverMetaDataStore`, `KitMetaDataStore`, `TextMetaDataStore`, `MetaDataStore`† (`CoverMetaDataStore`+5) | 10 |
+| **Script / UI / Core** | `ScriptStore`, `ScaleformStore`, `NetworkDefStore`, `ExternalAllocationsStore`, `fwDummyStore`, `fwdbStore`, `wdbStore`† (`fwdbStore`+1) | 7 |
+| **Total** | 36 run starts + 7 tail-merged (†) | **43** |
+
+**Hypothesis:** `wdbStore` is a separate store name rather than code that only wants the tail of `fwdbStore`; the executable alone does not distinguish the two. The subsystem grouping above is by name only.
 
 ### Audio Sound Classes (49 `aud*Sound` Identifiers)
 49 `aud*` sound node classes survive in `.rdata`, including:
@@ -133,3 +140,28 @@ Strings in `.rdata` confirm RAGE 9's modern Scarlett rendering architecture:
 - **Scarlett Platform Extension:** `platform:/levels/%s/navmeshes/navmeshes_swaps.zmt` confirms that Xbox Series X|S (`Scarlett`) uses the `.z*` platform extension prefix (e.g. `#mt` → `.zmt`), extending the GTA V/RDR 2 console convention (`.x*` Xbox 360, `.y*` PC/Gen8, `.z*` Scarlett).
 - **Content Launch URIs:** `americas://Story000/startContent?MODE=Story000#Code`, `americas://Current/startContent?MODE=Current&NEWGAME#Code`.
 - **Notable Data Paths:** `common:/data/levels/americas/fallback_heightmap.dat`, `common:/data/ModelTagMappings.meta`, `common:/data/ai/vehicleAI/ParkingSplineData`, `common:/data/ai/weapons/fullbodyweaponanimcontrollerdata`, `common:/data/audio/speechevents.meta`, `platform:/data/heightmapStreaming`, `platform:/data/grassPivotPositionTables`, `platform:/data/ui/loose/map/data/fwuiAreaBlipStyle`.
+
+---
+
+## 6. Verification
+
+Commands for the §5 *Streaming Stores* figures (re-checked in T018). Other figures in this doc were not re-run by T018. Tool: [`tools/exe_addrmap.py`](../tools/exe_addrmap.py); `--out` only sets where the CSV goes.
+
+```powershell
+# 37 run-start strings matching *Store (36 stores + RemoveFromStore @ 0x0678220E, 3 hits); 38 RIP hits;
+# 1 target with no RIP hit (fwdbStore @ 0x067822AA); first 0x06782070 FacialIdentityStore, last 0x067822F8 CoverMetaDataStore
+python -B tools/exe_addrmap.py xref --regex "^[A-Za-z0-9_]+Store$" --starts-only --limit 100
+
+# Same regex including tail-merged targets: 44 targets (37 + 7 suffix names), 45 RIP hits, 1 target with no RIP hit
+python -B tools/exe_addrmap.py xref --regex "^[A-Za-z0-9_]+Store$" --limit 100
+
+# Store map: "Stores: 43  with name function: 42  with direct caller: 38";
+# "Extension links: 35 (addr 0, name/Hypothesis 35)". Tail-merge offsets = name_str minus the run start's name_str:
+# DrawableStore 0x06782287-0x06782284 = +3, DwdStore 0x067822A1-0x0678229E = +3, FragmentStore 0x067820D4-0x067820D1 = +3,
+# FaceEngineSetupStore 0x06782182-0x0678217C = +6, MetaDataStore 0x067822FD-0x067822F8 = +5, MotionStore 0x067821CA-0x067821C7 = +3,
+# wdbStore 0x067822AB-0x067822AA = +1
+python -B tools/exe_addrmap.py stores
+```
+
+## 7. Open questions
+- `wdbStore` (`fwdbStore`+1, `0x067822AB`) has its own name function (`0x05C7C920`) while `fwdbStore` has no RIP reference. Whether these are two stores or one store referenced by its suffix is open (see §5 **Hypothesis:**).

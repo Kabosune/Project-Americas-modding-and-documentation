@@ -24,7 +24,7 @@ Technical documentation + standalone Python inspection/extraction tools for the 
 | Task worktrees | `C:\dev\gta6-wt\<task-id>` | One per task, one agent per worktree. |
 | Scratch / exports | `D:\GTA6-work\<task-id>\` | All extracted/exported files go here. Never inside the repo. |
 
-Tools must accept `--game-dir` (default: env `GTA6_DIR`, else `D:\Games\GTA6`) and `--out` (default under `D:\GTA6-work`). Never hard-code other paths.
+Tools must accept `--game-dir` (default: env `GTA6_DIR`, else `D:\Games\GTA6`) and `--out` (default under `D:\GTA6-work`). Never hard-code other paths. Use `tools/gta6_paths.py` (`add_path_args`, `resolve_archive`, `ensure_out_dir`) for these defaults; don't re-implement them. `--out` is only needed on tools/subcommands that write files.
 
 ## Code conventions
 - Python 3.13, **stdlib only** unless a doc says otherwise. One script per topic in `tools/`, `argparse` subcommands (`scan`, `inspect`, `export`, `verify`, ...).
@@ -48,7 +48,7 @@ Tools must accept `--game-dir` (default: env `GTA6_DIR`, else `D:\Games\GTA6`) a
 The integrator may use a `-lead` ID (e.g. `claude-lead`, `agy-lead`).
 
 ### Hot files — workers never edit these
-`README.md`, `AGENTS.md`, `CLAUDE.md`, `tools/hash_resolver.py`, `docs/resolved_schemas.md`, `.gitignore`.
+`README.md`, `AGENTS.md`, `CLAUDE.md`, `tools/hash_resolver.py`, `tools/gta6_paths.py`, `docs/resolved_schemas.md`, `.gitignore`.
 Workers put proposed changes (README row, new hashes/names, schema additions) in their handoff. The integrator applies them.
 
 ### Worker loop

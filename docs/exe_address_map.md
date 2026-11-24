@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots [--split-vtables]`, `vtables`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots [--split-vtables]`, `vtables`, `globals`, `registrars`, `bounded`, `codechains`, `blockreaders`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -40,6 +40,7 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | Folded trivial-stub leaves in DIR64 slots (`0x4810`/`0x4380`/`0x4870`) | **175,224** slots | `callers` |
 | C++ dynamic initializer list (`.CRT$XCU`, iterated by `0x056A1D54`) | **1,114** slots at `0x0678F688`; 720 call `atexit`-like `0x055DCC0C` | `ptrrun --calls-to` |
 | Handlers stored into `.bss` tables by bulk loaders (≥ 100 each) | **19,863** exclusive of 20,641 (96%; control 51%) | `registrars` |
+| Dense loader blocks (≥ 64 targets) with a non-startup RIP reader | **131** of 224 (random same-size windows: 39–65); 221 of 224 writers link the shared head `0x0ABCE390`; the largest block has 0 readers | `blockreaders` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -542,10 +543,10 @@ This table joins each streaming store's name string, the function that reference
 | `SecMotionStore` | `0x067821C7` | `0x01DB51A0` | `0x05BAC0B0` | `zsm` | `0x0618DAA0` (32) | name | — |
 | `TextMetaDataStore` | `0x067822D5` | `0x05BBDB00` | `0x05BBDA30` | — | — | — | — |
 | `TxdStore` | `0x06782295` | `0x01DC8660` | `0x05BC3FC0` | `ztd` | `0x062FCD58` (5) | name | [materials_and_skinning.md](materials_and_skinning.md) |
-| `wdbStore` | `0x067822AB` (= `fwdbStore+2`) | `0x05C7C920` | `0x05C7C8C0` | — | — | — | — |
+| `wdbStore` | `0x067822AB` (= `fwdbStore+1`) | `0x05C7C920` | `0x05C7C8C0` | — | — | — | — |
 
 **Notes on specific links:**
-- **`AnimSceneStore` → `zas`:** `motion_matching_and_facial.md` writes this as `#asc`, but the registry only has `#as`/`zas`. The shorter form is what the executable registers.
+- **`AnimSceneStore` → `zas`:** The extension is `#as` (platform forms `zas`/`ias`). The registry at `0x0618D9A0` has `zas`, `ias` and `#as`, and no `#asc` (verified in T018).
 - **`ScaleformStore` → `gfx`:** `gfx` is a platform-neutral slot (Scaleform movie files), with no `z` form.
 - **`MotionStore`:** The `.motion` databases in [modding_vfs_architecture.md](modding_vfs_architecture.md) have no `z`-prefixed registry entry. **Hypothesis:** They are loaded by `MotionStore` under the plain `.motion` name.
 - **`FaceEngineSetupStore`:** It shares its name function `0x059A8680` with `LegacyFaceEngineSetupStore`, because that function references both the full string and its suffix.
@@ -726,7 +727,66 @@ Block ends are exclusive. Initializer slots come from `callers <loader> --leaf-s
 
 - **What these functions do:** They store the addresses of hundreds of `.pdata` functions into dense `.bss` blocks, at 8-byte steps (`0x05E15980`: 3,441 of its 3,477 `.data`/`.bss` targets are 8 bytes apart). Each of those functions is referenced nowhere else.
 - **Hypothesis:** These are the runtime registries. The script-native table is the most likely large one, alongside command, event and parser callback tables. The 19,863 exclusive handlers are more than a native count alone, so several registries are mixed in.
-- **Possible next steps:** Separating them would need the hash immediates, which this tool deliberately does not decode, or a link from each `.bss` block to its lookup function (`xref` on the block start).
+- **Possible next steps:** Separating them would need the hash immediates, which this tool deliberately does not decode, or a link from each `.bss` block to its lookup function. §4.12 tests the second route.
+
+### 4.12 Readers of the handler blocks (`blockreaders`)
+This section asks which code reads each dense block that the §4.11 loaders fill, and whether one of them is the script-native lookup table.
+
+**Method.**
+- **Loaders:** The same 74 functions as `registrars`: each `lea`s ≥ 100 distinct code addresses (`--leaf-sources e8,ptr`).
+- **Blocks:** Each loader's `.data`/`.bss` RIP targets are split into dense runs (neighbours ≤ `0x10` apart). Runs with ≥ 64 targets are kept, and overlapping runs of different loaders are merged. A block ends 8 bytes after its last target (exclusive).
+- **Readers:** Every RIP-relative operand that lands inside a block, whose owner (`.pdata` function or leaf) is neither a writer of that block nor an entry of the initializer list `0x0678F688`. These are the "non-initializer" users. `xref` on the block start is the special case `first_off = +0`.
+- **Access kind:** Each operand is classed as `lea`, `store`, `load` or indirect call from the opcode byte before its ModRM. Only the kind names are counted; no instruction is printed.
+- **Shared heads:** `.data`/`.bss` globals outside every block that ≥ 10 *startup* functions (loaders ∪ initializer-list entries) store to.
+- **Control:** For each block, a window of the same size and 8-byte alignment at a random `.data`/`.bss` offset that overlaps no block. Its readers are counted like a block's: any owner that is not an initializer-list entry. A window has no writer, so a loader that touches it counts as a reader, which can only raise the control (20 rounds, seed 17). The largest block gets its own 1,000-window control.
+
+**Totals.**
+- **Blocks:** 224, covering 405,027 bytes, from 224 per-loader runs (no two loaders share a block).
+- **Record shape:** In 210 of 224 blocks, the writer's stores split about evenly between offsets `+0` and `+8` (mod 16), each ≥ 10% of the writer's references. **Hypothesis:** The blocks are arrays of 16-byte, two-qword records rather than plain pointer arrays.
+- **Readers:** 131 of 224 blocks have ≥ 1 reader; 1,936 distinct reader functions in total. Only 28 blocks have a reader of the block start.
+- **Control:** Random same-size windows have ≥ 1 reader in 39–65 of 224 cases (mean 46.1 over 20 rounds), and the median window has 0 readers against 1 for the blocks. So blocks are read *more* often than the surrounding `.bss`, but most of their reads go to a few slots, not the start.
+- **Static pointers:** 201 blocks have a DIR64 slot pointing into them (6,682 slots in `.data`, 34 in `.rdata`).
+- **One shared head:** The writers of **221 of 224** blocks store to the same global, `0x0ABCE390`.
+  - **Who uses it:** 203 startup functions store to it (59 of them loaders). It has 1,755 RIP references: 888 stores, 867 loads, no `lea`.
+  - **Non-startup users:** Only two. `0x04065600` (207 B) loads it once and stores it once; it is called twice, both from `0x012D8800`, which has 6 callers. The leaf `0x05F36B00` (1,024 B) stores it once and has 1 caller (`0x0412E150`).
+  - **Second head:** `0x0ABCE170` is stored to by 29 startup functions, including the writers of 7 blocks. It has no non-startup user.
+- **Handlers:** The 74 loaders `lea` 20,241 distinct code addresses. `registrars`' 20,641 counts each loader separately, so addresses shared by two loaders are counted twice there. The median handler is 93 bytes and 20,148 make an `E8` call.
+  - **One common callee:** 16,255 of the handlers call `0x00C884B0`, which has 19,178 call sites (one per calling function) in the whole image. The next most shared callees are `0x003AA8F0` (15,729 handlers) and `0x004284E0` (11,491).
+  - **A shared global:** `0x00C884B0`, the head user `0x04065600` and its caller `0x012D8800` all RIP-reference the same `.bss` global `0x0ABCD240` (`xref`: 386 references from 264 functions).
+
+**Largest blocks** (by size; `st+0`/`st+8`/`lea+0` are writer references by kind and offset mod 16; readers as function count / reference count / distinct slots).
+
+| Block (end exclusive) | Bytes | Writer | Writer refs `st+0`/`st+8`/`lea+0` | Readers fns / refs / slots | Start readers | DIR64 in | Head | Top readers (refs) |
+| :--- | ---: | :--- | :--- | :--- | ---: | ---: | :--- | :--- |
+| `0x09DBE8D8`–`0x09DC23F8` | 15,136 | `0x05E15980` | 946 / 946 / 946 | 0 / 0 / 0 | 0 | 0 | `0x0ABCE390` | — |
+| `0x0ABC72E0`–`0x0ABCAA20` | 14,144 | `0x05E9D2A0` | 857 / 882 / 1 | 3 / 26 / 25 | 0 | 15 | none | `0x05710C90` (23), `0x04D1E220` (2), `0x0274EA70` (1) |
+| `0x098D2760`–`0x098D4650` | 7,920 | `0x01ED0060` | 492 / 495 / 194 | 22 / 62 / 4 | 0 | 225 | `0x0ABCE390`, `0x0ABCE170` | `0x00FB65A0` (11), `0x02779C30` (11), `0x0026A9E0` (2) |
+| `0x07BD29A0`–`0x07BD4830` | 7,824 | `0x02AB3D70` | 480 / 482 / 26 | 13 / 29 / 7 | 0 | 141 | `0x0ABCE390` | `0x02B068A0` (5), `0x02ABF550` (4), `0x05CED0F0` (4) |
+| `0x07C2BC38`–`0x07C2D9B0` | 7,544 | `0x01E2B0F0` | 472 / 471 / 450 | 1 / 7 / 1 | 0 | 21 | `0x0ABCE390` | `0x01894130` (7) |
+| `0x07BD6148`–`0x07BD7924` | 6,108 | `0x02AB3D70` | 376 / 376 / 69 | 46 / 123 / 14 | 10 | 253 | `0x0ABCE390` | `0x02B30300` (14), `0x01D1EA70` (7), `0x00410080` (6) |
+
+**Most-read blocks:**
+- **`0x0AB7ED28`** (552 B, writer `0x05B6FDC0`, no head): 518 reader functions and 1,089 references, all on 3 slots. **Hypothesis:** A few heavily used globals that happen to sit inside the block, not a table lookup.
+- **`0x07BC4FF8`** (472 B, writer `0x0298B0E0`, head `0x0ABCE390`): 108 functions, 372 references on 99 slots. Its start is read by `0x01E00D70` and `0x05963870`.
+- **Full lists:** `blockreaders.csv` (one row per block) and `blockreaders_readers.csv` (one row per block × reader).
+
+**The largest block, `0x09DBE8D8`.**
+- **No reader:** `xref 0x09DBE8D8` finds 2 hits, both in its writer `0x05E15980`. All 2,838 RIP references into the block come from the writer, and no DIR64 slot points into it.
+- **Shape:** The writer stores every one of the 946 records at `+0` and at `+8`, and takes each record's address once (`lea +0`). 946 × 16 = 15,136 bytes. It stores the head `0x0ABCE390` 3 times and loads it 2 times.
+  - **Hypothesis:** Each record is a node of a singly linked list, holding a link and a handler (which field is which was not checked). The writer chains the nodes and publishes the chain through `0x0ABCE390`.
+- **Handlers:** 1,619 loaded (median 93 B); 1,617 call `0x00C884B0`.
+
+**Which block does the native lookup read?**
+- **Not the largest block, as far as static references show.** It has no reader and no static pointer. Its only static path is the shared head `0x0ABCE390`, which the writers of 220 other blocks also use.
+- **"No readers" is not evidence by itself.** 415 of 1,000 random 15,136-byte windows outside the blocks also have 0 readers (median 1). So the largest block is not unusually unread, and the direct-reader test cannot single it out.
+- **One list, not 221 tables (Hypothesis):** The 221 linked blocks look like the node pools of a single registration list:
+  - **The walker:** `0x04065600` is the only non-startup code that loads the head.
+  - **The registrar:** Most handlers call `0x00C884B0`.
+  - **The link between them:** Both, and the walker's caller `0x012D8800`, reference the same global `0x0ABCD240`.
+  - **What that suggests:** A runtime pass (`0x012D8800` → `0x04065600`) walks the list and runs each node's handler, which registers itself with the object at `0x0ABCD240` through `0x00C884B0`.
+  - **Consequence for natives:** If script natives are registered this way, the dispatch lookup reads the heap structure behind `0x0ABCD240`, not any `.bss` block. Then no block in this table is "the native table".
+- **The three unlinked blocks** are `0x0ABC72E0` (writer `0x05E9D2A0`) and `0x0AB6C9E0` / `0x0AB7ED28` (writer `0x05B6FDC0`). They are read directly, by 3, 44 and 518 functions. Their handlers call different routines (`0x05E9D2A0`'s: `0x00EA9F40`, `0x05282AF0`, `0x01A1BBD0`).
+- **Status:** The hypothesis "the native lookup reads the largest block" is **not supported**. Which registry holds the natives stays open (§6 Q4).
 
 ---
 
@@ -876,6 +936,23 @@ python -B tools/exe_addrmap.py vtables --ctors --limit 0
 # -> per installer 1:35,896 2:5,171 3:1,056 4:384 5:178 >=6:830
 # -> 7,188 co-installed pairs; same family 1,059 (14.7%); both multi 2,181; random control 4 (0.1%); named 15/15
 # -> constructor hints 139; named 5, agree 1; top UNNAMED_CHARACTER x6, QR_CODE_TXD x4, atMemoryPool x4, americas x4, rockstar_message x4
+python -B tools/exe_addrmap.py blockreaders   # ~10 s; writes blockreaders.csv, blockreaders_readers.csv, blockreaders_heads.csv
+# -> 74 loaders; 1,113 init-list owners; 224 blocks from 224 per-loader blocks, 405,027 bytes
+# -> 131 of 224 with >= 1 reader; 28 with a start reader; 1,936 reader functions; DIR64 into 201 (.data 6,682 / .rdata 34); head-linked 221
+# -> 210 of 224 with writer stores split +0/+8; table 4.12 rows (largest 0x09DBE8D8: 2,838 writer refs, 0 readers, 0 DIR64, head store 3/load 2)
+# -> control (20 rounds, seed 17): 39-65 of 224 windows read (mean 46.1), median 0 vs 1; largest-size windows with 0 readers 415 of 1,000
+# -> handlers 20,241 distinct, median 93 B, 20,148 with E8; 0x00C884B0 called by 16,255 of them (19,178 sites image-wide)
+# -> heads: 0x0ABCE390 203 linkers (59 loaders), 221 blocks, 1,755 refs = 888 store + 867 load; others 0x04065600, 0x05F36B00; 0x0ABCE170 29 / 7 / 0
+python -B -c "import csv;r=list(csv.DictReader(open(r'D:\GTA6-work\exe_addrmap\blockreaders.csv')));print([(x['block_rva'],x['writers'],x['reader_funcs']) for x in r if not x['heads']])"
+# -> [('0x0ABC72E0', '0x05E9D2A0', '3'), ('0x0AB6C9E0', '0x05B6FDC0', '44'), ('0x0AB7ED28', '0x05B6FDC0', '518')]
+python -B tools/exe_addrmap.py xref 0x09DBE8D8   # 2 hits, both in 0x05E15980
+python -B tools/exe_addrmap.py xref 0x0ABCD240   # 386 hits in 264 functions
+python -B tools/exe_addrmap.py refs 0x04065600   # 0x0ABCD240 x2, 0x0ABCE390 x2, calls 0x04EC6720 / 0x04EC6670
+python -B tools/exe_addrmap.py refs 0x012D8800   # 0x0ABCD240; calls 0x04065600 twice
+python -B tools/exe_addrmap.py refs 0x00C884B0   # 0x0ABCD240
+python -B tools/exe_addrmap.py callers 0x04065600 --leaf-sources e8,ptr   # 2 sites, both in 0x012D8800
+python -B tools/exe_addrmap.py callers 0x012D8800 --leaf-sources e8,ptr   # 6 sites from 6 functions
+python -B tools/exe_addrmap.py callers 0x05F36B00 --leaf-sources e8,ptr   # leaf; 1 site in 0x0412E150
 python -B -m unittest tests.test_help   # --help for every tool without the game
 ```
 
@@ -906,7 +983,7 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
    - **Constructors:** Tried, and weak (139 hints, `--ctors`). Co-installation is the stronger use of constructors: it is a second inheritance signal (14.7% agreement with shared-slot families, against a 0.1% control).
    - **Next:** Merge co-installed pairs into the families only where both vtables also have compatible lengths (derived ≥ base). Measure the result with the same accessor-index purity check.
    Every such label stays a **Hypothesis:**.
-4. **The 2,231-slot pointer run: resolved.** It is not a script-native handler table. `ptrrun 0x0650A6F0` shows about 223 back-to-back vtables: 826 RIP references from 430 functions land inside the run, it has 223 split-vtable starts and a kind period of 10, and 653 of its slots hold the folded stub `0x00004380`. The next four largest runs look the same (§2.3). The script-native table is not a static array: `codechains` finds only 255 lone code slots image-wide. §4.11 finds runtime-built handler tables instead: 74 functions, mostly C++ initializers, store 19,863 exclusive handler addresses into dense `.bss` blocks. **Hypothesis:** The native table is one of those blocks. Confirming which one needs the lookup function that reads each block.
+4. **The 2,231-slot pointer run: resolved.** It is not a script-native handler table. `ptrrun 0x0650A6F0` shows about 223 back-to-back vtables: 826 RIP references from 430 functions land inside the run, it has 223 split-vtable starts and a kind period of 10, and 653 of its slots hold the folded stub `0x00004380`. The next four largest runs look the same (§2.3). The script-native table is not a static array: `codechains` finds only 255 lone code slots image-wide. §4.11 finds runtime-built handler tables instead: 74 functions, mostly C++ initializers, store 19,863 exclusive handler addresses into dense `.bss` blocks. `blockreaders` (§4.12) then looked for the readers of each block. The largest block (`0x09DBE8D8`) has none: its nodes are reached only through the head `0x0ABCE390`, which the writers of 221 of 224 blocks share. So the "largest block is the native table" hypothesis is not supported, and a zero-reader block is not unusual (415 of 1,000 random same-size windows). **Hypothesis:** The 221 linked blocks are one deferred-registration list, walked by `0x04065600` (called from `0x012D8800`), whose handlers register through `0x00C884B0` into the object at `0x0ABCD240`. If natives are registered this way, the lookup reads that heap structure, not a block. **Next:** Follow the non-startup readers of `0x0ABCD240` (264 functions), and the indirect calls out of `0x04065600`. Separating natives from other registrations would still need the hash immediates.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
 6. **Functions outside `.pdata`.** Resolved for both sample addresses.
    - **`0x04A24A14`:** It is in leaf `0x04A24A10`, which `0x04A248B0` calls.

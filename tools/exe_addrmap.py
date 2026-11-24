@@ -984,7 +984,8 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
               f"{len(r['rslots']):7,} {len(r['to_start']):8,}  " + " ".join(hx(w[0]) for w in sorted(r["writers"])))
     if args.control:
         # Control: same-size, same-alignment windows at random .data/.bss offsets that overlap no block.
-        # Readers counted exactly as for the blocks (owner not in the startup set = loaders + init list).
+        # Readers counted as for the blocks: owner not an initializer-list entry (a window has no writer, so
+        # loaders that touch it count as readers, which can only raise the control).
         rng = random.Random(args.seed)
         ends = [b[1] for b in blocks]
 
@@ -999,7 +1000,7 @@ def cmd_blockreaders(args: argparse.Namespace) -> int:
                     return a, a + size
 
         def n_readers(a: int, e: int) -> int:
-            return len({f for h, _ in refs_to(a, e) if (f := img.owner(h, True)) and f not in startup})
+            return len({f for h, _ in refs_to(a, e) if (f := img.owner(h, True)) and f not in init_fns})
 
         real_rd = sorted(len(r["readers"]) for r in summary)
         rounds = []

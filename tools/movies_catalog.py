@@ -14,6 +14,10 @@ import struct
 import time
 from collections import Counter
 
+import gta6_paths
+
+TOOL = "movies_catalog"
+
 
 HEADER_SIZE = 44  # 4-byte FourCC + 10 uint32 fields through num_audio_tracks
 CHUNK_SIZE = 16 * 1024 * 1024  # 16 MB streaming window
@@ -162,14 +166,31 @@ def summarize(archive_size: int, videos: list):
 
 def main():
     ap = argparse.ArgumentParser(description="Catalog all Bink 2 (KB2*) videos in GTA6 movies.rpf")
-    ap.add_argument("rpf", help="Path to movies.rpf")
+    ap.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("movies.rpf"))
+    gta6_paths.add_path_args(ap, TOOL, out_help="Base directory for bare --json/--csv/--extract")
     ap.add_argument("--list", action="store_true", help="Print per-video listing")
     ap.add_argument("--limit", type=int, default=25, help="Max videos to display with --list (0 = all)")
-    ap.add_argument("--json", dest="json_out", default="", help="Optional path to write JSON catalog")
-    ap.add_argument("--csv", dest="csv_out", default="", help="Optional path to write CSV catalog")
-    ap.add_argument("--extract", default="", help="Optional output folder to extract .bk2 files")
+    ap.add_argument("--json", dest="json_out", nargs="?", const="", default=None, metavar="PATH",
+                    help="Write JSON catalog to PATH (bare flag: <out>\\movies_catalog.json)")
+    ap.add_argument("--csv", dest="csv_out", nargs="?", const="", default=None, metavar="PATH",
+                    help="Write CSV catalog to PATH (bare flag: <out>\\movies_catalog.csv)")
+    ap.add_argument("--extract", nargs="?", const="", default=None, metavar="DIR",
+                    help="Extract .bk2 files to DIR (bare flag: <out>\\bk2)")
     ap.add_argument("--extract-limit", type=int, default=5, help="Max videos to extract with --extract (0 = all)")
     args = ap.parse_args()
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, "movies.rpf")
+    # Bare flags (const "") resolve under --out; omitted flags (None) disable that output.
+    if args.json_out == "":
+        args.json_out = os.path.join(args.out, "movies_catalog.json")
+    if args.csv_out == "":
+        args.csv_out = os.path.join(args.out, "movies_catalog.csv")
+    if args.extract == "":
+        args.extract = os.path.join(args.out, "bk2")
+    for p in (args.json_out, args.csv_out):
+        if p:
+            gta6_paths.ensure_parent_dir(p, args.game_dir)
+    if args.extract:
+        gta6_paths.check_out_path(args.extract, args.game_dir)
 
     t0 = time.perf_counter()
     archive_size, videos = scan_movies(args.rpf)

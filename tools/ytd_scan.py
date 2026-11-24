@@ -2,9 +2,9 @@ import argparse
 import os
 import struct
 import sys
-import zlib
 
 import gta6_paths
+import stream_scan
 
 TOOL = "ytd_scan"
 DEFAULT_REL = "textures.rpf"
@@ -68,15 +68,21 @@ def read_cstr(buf: bytes, off: int) -> str:
     return raw.decode("ascii")
 
 
-def _decompress_zlib_at(data: bytes, pos: int, limit: int):
+def _decompress_zlib_at(data, pos: int, limit: int):
+    """Inflate the zlib stream at data[pos:limit] (bytes or stream_scan.FileView).
+
+    The input is fed in small pieces, so only the stream itself is read, not all of
+    data[pos:limit]; results are identical to one decompress() call on that slice.
+    """
     if pos + 2 > limit or data[pos : pos + 2] != b"\x78\xda":
         return None, pos
-    dobj = zlib.decompressobj()
+    avail = max(0, min(limit, len(data)) - pos)
     try:
-        dec = dobj.decompress(data[pos:limit])
+        dec, eof, consumed = stream_scan.inflate(data, pos, limit - pos)
     except Exception:
         return None, pos
-    comp_len = (limit - pos) - len(dobj.unused_data)
+    unused = (avail - consumed) if eof else 0
+    comp_len = (limit - pos) - unused
     next_pos = (pos + comp_len + 15) & ~15
     return dec, next_pos
 
@@ -141,8 +147,11 @@ def parse_ytd_virt(virt: bytes):
     return textures
 
 
-def load_ytd_at(data: bytes, off: int, bound: int):
-    """Decompress a YTD's virtual segment (1+ chunks) and physical segment (1+ chunks)."""
+def load_ytd_at(data, off: int, bound: int):
+    """Decompress a YTD's virtual segment (1+ chunks) and physical segment (1+ chunks).
+
+    `data` is `bytes` or a `stream_scan.FileView`; only data[off:bound] is read.
+    """
     virt_chunk, pos = _decompress_zlib_at(data, off + 16, min(bound, off + 16 + 512 * 1024))
     if virt_chunk is None:
         return None, None, None
@@ -296,24 +305,49 @@ def build_dds_dx10_header(width: int, height: int, dxgi: int, mips: int = 1, arr
     return hdr + pf + caps_part + dx10
 
 
-def find_ytd_offsets(data: bytes):
-    offs = []
+_YTD_SIG = b"\x00" * 16 + b"\x78\xda"
+
+
+def iter_ytd_offsets(data):
+    """Yield 4 KiB-aligned YTD candidate offsets in `data` (bytes or stream_scan.FileView)."""
     for off in range(0x1000, len(data) - 0x20, 0x1000):
-        if data[off : off + 16] == b"\x00" * 16 and data[off + 16 : off + 18] == b"\x78\xda":
-            offs.append(off)
-    return offs
+        if data[off : off + 18] == _YTD_SIG:
+            yield off
+
+
+def find_ytd_offsets(data):
+    return list(iter_ytd_offsets(data))
+
+
+def iter_ytd_candidates(rpf_path: str, max_bytes: int):
+    """Yield (data, off, bound) for each YTD candidate in the first max_bytes of rpf_path (0 = all).
+
+    `data` is a bounded-memory FileView; `bound` is the next candidate offset (or the scan
+    end), exactly as when the whole range was read into memory. Candidate discovery uses its
+    own view so it does not evict the window that load_ytd_at() is reading from.
+    """
+    with stream_scan.FileView.open_path(rpf_path, max_bytes) as data, \
+            stream_scan.FileView.open_path(rpf_path, max_bytes) as cand_view:
+        it = iter_ytd_offsets(cand_view)
+        off = next(it, None)
+        while off is not None:
+            nxt = next(it, None)
+            yield data, off, (nxt if nxt is not None else len(data))
+            off = nxt
+
+
+def _scan_len(rpf_path: str, max_bytes: int) -> int:
+    size = os.path.getsize(rpf_path)
+    return min(size, max_bytes) if max_bytes > 0 else size
 
 
 def cmd_scan(args):
-    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else os.path.getsize(args.rpf)
-    with open(args.rpf, "rb") as f:
-        data = f.read(max_bytes)
+    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else 0
+    scan_len = _scan_len(args.rpf, max_bytes)
 
-    cand_offs = find_ytd_offsets(data)
     found_ytds = 0
     total_tex = 0
-    for idx, off in enumerate(cand_offs):
-        bound = cand_offs[idx + 1] if idx + 1 < len(cand_offs) else len(data)
+    for data, off, bound in iter_ytd_candidates(args.rpf, max_bytes):
         virt, phys, textures = load_ytd_at(data, off, bound)
         if not textures:
             continue
@@ -333,26 +367,25 @@ def cmd_scan(args):
             if len(textures) > 8:
                 print(f"    ... (+{len(textures)-8} more)")
 
-    print(f"\nScanned {len(data)/1024/1024:.1f} MB of {args.rpf}: found {found_ytds:,} YTD dictionaries ({total_tex:,} textures).")
+    print(f"\nScanned {scan_len/1024/1024:.1f} MB of {args.rpf}: found {found_ytds:,} YTD dictionaries ({total_tex:,} textures).")
 
 
 def cmd_extract_dds(args):
     os.makedirs(args.out, exist_ok=True)
-    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else os.path.getsize(args.rpf)
-    with open(args.rpf, "rb") as f:
-        data = f.read(max_bytes)
-
-    cand_offs = find_ytd_offsets(data)
+    max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else 0
     target_off = int(args.offset, 0) if args.offset else None
 
     ytds_done = 0
     tex_written = 0
-    for idx, off in enumerate(cand_offs):
+    for data, off, bound in iter_ytd_candidates(args.rpf, max_bytes):
         if target_off is not None and off != target_off:
+            if off > target_off:
+                break  # candidates ascend: the target is not a candidate
             continue
-        bound = cand_offs[idx + 1] if idx + 1 < len(cand_offs) else len(data)
         virt, phys, textures = load_ytd_at(data, off, bound)
         if not textures:
+            if target_off is not None:
+                break
             continue
         ytds_done += 1
         for t in textures:
@@ -385,7 +418,7 @@ def cmd_extract_dds(args):
                 wf.write(payload)
             tex_written += 1
 
-        if args.limit > 0 and ytds_done >= args.limit:
+        if target_off is not None or (args.limit > 0 and ytds_done >= args.limit):
             break
 
     print(f"Extracted {tex_written:,} DX10 .dds textures from {ytds_done:,} YTDs -> {args.out}")
@@ -436,7 +469,7 @@ def main():
                                      f"(default: {gta6_paths.default_out_dir(TOOL)}" + chr(92) + "<rpf name>)")
     p_ext.add_argument("--offset", default=None, help="Specific YTD offset (e.g. 0x2000)")
     p_ext.add_argument("--limit", type=int, default=5, help="Max YTD dictionaries to extract (0 = all)")
-    p_ext.add_argument("--max-mb", type=int, default=0, help="Max MB to read (0 = full file)")
+    p_ext.add_argument("--max-mb", type=int, default=0, help="Max MB to scan (0 = full file, streamed)")
     p_ext.add_argument("--filter", default=None, help="Only extract textures whose name contains this substring")
     p_ext.add_argument("--raw", action="store_true", help="Skip ADDR_SW_4KB_S deswizzling (write raw tiled bytes)")
     gta6_paths.add_game_dir_arg(p_ext, suppress=True)

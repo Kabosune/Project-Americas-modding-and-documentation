@@ -35,6 +35,9 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | `E9` jumps landing on a `.pdata` start (tail calls) | **68,525** (control: 49); 17,253 end their function | `leaves` |
 | Vtables split at RIP-referenced slots | **25,817** (10,824 were merged into a neighbour); 117 labeled by a name accessor | `vtables` |
 | Shared-slot vtable families (cap 32) | **1,795** covering 10,702 vtables; 0 accessor-index conflicts | `vtables` |
+| Families after merging equal-length co-installed pairs | **2,308** covering 12,558 vtables; 0 conflicts | `vtables --ctors --merge-ctors` |
+| Lone string slots in constant-stride struct arrays | **766** of 1,261 (98 chains; 64 reached via DIR64) | `strtables --periods` |
+| Folded trivial-stub leaves in DIR64 slots (`0x4810`/`0x4380`/`0x4870`) | **175,224** slots | `callers` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -89,7 +92,19 @@ Each entry is 12 bytes. 299,257 entries span RVA `0x00001000`..`0x05F3FBB0`.
 **RTTI-stripped classes:**
 - **Candidate count:** 14,903 `.rdata` vtable candidates have no COL. A candidate is a RIP-referenced, 8-aligned qword pointing into `.text`, whose previous qword does not.
 - **Slot counts:** Median 11 slots; 9,081 candidates have 10 or more.
-- **Hypothesis:** Most are vtables of RAGE game classes. The largest runs (up to 2,231 slots) are more likely flat function-pointer tables than vtables.
+- **Hypothesis:** Most are vtables of RAGE game classes.
+- **The largest runs are vtables too (`ptrrun`).** The five largest merged candidates (2,231, 2,095, 1,987, 1,963 and 1,691 slots) are back-to-back vtables, not flat handler tables. Each has many RIP references *inside* the run, almost all of them on split-vtable starts:
+
+| Run | Slots | Kinds (leaf / func) | Distinct targets | RIP refs inside (functions) | Split-vtable starts | Kind period |
+| :--- | ---: | :--- | ---: | :--- | ---: | ---: |
+| `0x0650A6F0` | 2,231 | 1,563 / 668 | 938 | 826 (430) | 223 | 10 |
+| `0x063EBC60` | 2,095 | 1,919 / 176 | 189 | 184 (184) | 175 | 12 |
+| `0x062102F0` | 1,987 | 1,456 / 531 | 176 | 15 (15) | 15 | — |
+| `0x063721F0` | 1,963 | 960 / 1,003 | 331 | 100 (87) | 50 | — |
+| `0x065BDCB0` | 1,691 | 965 / 726 | 557 | 323 (306) | 127 | 14 |
+
+- **Folded stubs:** Three 16-byte leaves at the start of `.text` dominate these runs, and vtables in general. `0x00004810` is held by 100,069 DIR64 slots, `0x00004380` by 54,468 and `0x00004870` by 20,687, about 29% of all 598,282 DIR64 slots. They reference nothing (`refs`) and have few `E8` callers (25, 66 and 2). **Hypothesis:** They are the linker's folded trivial virtuals (empty body, `return 0`, `return 1` or similar). Because they sit at many indices, the shared-slot families (§4.10) ignore them.
+- **Periods:** A period of 10, 12 or 14 in the leaf/func kind sequence means runs of equal-length sibling vtables.
 
 **Split vtables (`vtables`).**
 - **Why candidates merge:** A COL-less vtable has no COL pointer in front of it. Back-to-back vtables therefore read as one candidate under the rule "previous qword does not point into `.text`".
@@ -136,6 +151,25 @@ The relocation table is a list of blocks. Each block is `{u32 PageRVA, u32 Block
 
 - **Result:** Splitting does not materially raise the number of owned tables. The best case is 274 tables owned by either view, against 270 today. Run merging is therefore not the main reason tables lack an owner (§6 Q2).
 - **Where else the 2,544 unowned tables are reached from (`strtables`, contiguous runs):** 70 have a start that is itself a DIR64 target, so they are reached through a second pointer. 80 have a RIP reference on a later slot of the run, which suggests a mid-table base or an indexed record. The rest have no static reference to any slot.
+
+**Run shapes and struct arrays (`strtables --periods`).** Each table's contiguous run is classed by its slot-kind sequence. The kinds are `str`, `func` (`.pdata` begin), `leaf`, other `code`, `rdata`, `.data` and `.data(bss)`, with leaf sources `e8,ptr`. A run has a period `p` when `kind[i] == kind[i+p]` for ≥ 95% of positions.
+
+| Tables | Single-slot run | Period 1 (all one kind) | No period ≤ 16 | Period ≥ 2 with a string |
+| :--- | ---: | ---: | ---: | ---: |
+| Owned (270) | 91 | 39 | 140 | 0 |
+| Unowned (2,544) | 1,170 | 17 | 1,357 | 0 |
+
+- **No pointer-only record arrays:** No run repeats a mixed pattern such as `{str, func}`. **Hypothesis:** Name/handler records keep non-pointer fields between their pointers, so their pointers never form one contiguous run.
+- **Struct arrays:** Instead, the lone string slots (1-slot runs) line up at constant strides. 766 of the 1,261 lone slots (61%) form 98 chains of ≥ 3 at a stride of 16..0x100 bytes. The strides are `0xB0` (47 chains), `0x18` (43), `0x10` (4) and one each of `0x20`, `0x28`, `0x30` and `0x60`.
+- **How the chains are reached:** 64 of the 98 have a DIR64 pointer at or up to one stride before the head, so they are reached through another pointer, such as a class-info struct. Only 5 have a RIP reference there. This explains much of the "no static owner" result.
+- **`0x18` chains:** These hold ActionScript built-in names.
+  - `0x0672DD38` (76 entries): `SEMICOLON`, `SHIFT`, `SLASH`, `SPACE`, `STRING_BEGIN`, …
+  - `0x0672D258` (72 entries): `KEYNAME_BEGIN`, `KEYNAME_BREAK`, `KEYNAME_CLEARDISPLAY`, …
+  - `0x06745368` (28 entries): `PAD_BACK`, `PAD_START`, `PAD_A`, `PAD_B`, `PAD_X`, …
+  - `0x06728128`: `NEGATIVE_INFINITY`, `POSITIVE_INFINITY`, `MIN_VALUE`, `MAX_VALUE`
+  - `0x06729ED0`: `allowLoadBytesCodeExecution`, `applicationDomain`, `checkPolicyFile`, `securityDomain`
+  - **Hypothesis:** These are the Scaleform AS3 VM's built-in class trait tables (`Keyboard`, `GamePad`, `Number`, `LoaderContext`), with a 24-byte member record of a name pointer plus two other fields.
+- **`0xB0` chains:** These repeat one name, for example `afactor` × 3 at `0x0656BBA0` and `0x0656C120`. **Hypothesis:** They are arrays of 176-byte parameter descriptors.
 
 ### 2.6 Direct-call graph
 - **What counts as a call:** Every `E8` byte in `.text` whose `rel32` target (`site + 5 + rel32`) is *exactly* a `.pdata` function start.
@@ -612,6 +646,25 @@ Every COL-less vtable is split as in §2.3. Each slot that points at a name-acce
   - **Agreement with shared slots:** 1,059 pairs (14.7%) are in the same shared-slot family, against 4 of 7,188 (0.1%) for seeded random pairs. That is about 150 times the control. Of the 2,181 pairs where both vtables are in a multi-vtable family, 1,059 agree.
   - **Agreement with names:** All 15 pairs where both vtables are named share an accessor index.
   - **Hypothesis:** A constructor installs its base vtable and then its own, after inlining, so co-installation is a second inheritance signal independent of shared slots. The non-agreeing pairs are either inheritance that shared slots miss (fully overriding classes, §4.10 above) or composition: a constructor that also constructs a member object. Co-installation is reported but not merged into the families, because of the composition risk.
+- **Which co-installed pairs are related (`vtables --ctors --merge-ctors`):** The 7,188 distinct pairs are scored against shared-slot families. Only the 2,181 pairs whose two vtables are both in multi-vtable families can be scored, and 1,059 of those (48.6%) share a family.
+
+| Feature | Value | Pairs | Same family (scored) |
+| :--- | :--- | ---: | ---: |
+| Installers of the pair | 1 | 5,627 | 858 / 1,686 (51%) |
+| | ≥ 2 | 1,561 | 201 / 495 (41%) |
+| Install order vs length | equal length | 3,996 | 874 / 1,293 (68%) |
+| | first-installed longer | 2,007 | 117 / 607 (19%) |
+| | first-installed shorter | 1,185 | 68 / 281 (24%) |
+| `.rdata` distance | near (≤ 0x400) | 2,553 | 408 / 770 (53%) |
+| | mid (≤ 0x4000) | 1,317 | 259 / 427 (61%) |
+| | far | 3,318 | 392 / 984 (40%) |
+
+  - **Base-then-derived is not the pattern:** A base-then-derived constructor would install a shorter vtable first. Pairs with different lengths, in either order, agree only 19–24% of the time.
+  - **Equal length is the pattern:** Equal-length pairs agree 68% of the time. **Hypothesis:** Most functions that install two vtables are factories or `switch`-style creators that build one of several *sibling* classes, which share a base and a vtable length. They are not constructor chains.
+  - **Merged buckets:** Four buckets reach ≥ 80% precision on ≥ 20 scored pairs, and all four are equal-length: `inst=1/equal/near` 299/352 (85%), `inst=1/equal/mid` 159/192 (83%), `inst>=2/equal/far` 50/59 (85%) and `inst>=2/equal/mid` 45/52 (87%). Merging their 2,287 pairs joins 1,343 pairs of different families.
+  - **Result:** 2,308 families with ≥ 2 vtables, covering 12,558 vtables (up from 10,702), largest 194. There are still 0 accessor-index conflicts (0 of 38 families with a named member).
+  - **Effect on named families:** AI behaviours go from 15 families to 14, particles stay at 9, and the web-API family stays at 3. 235 vtables now share a family with a named one.
+  - **Caveat:** The buckets were chosen on the same pairs they are scored on. The accessor-index purity check is the independent test.
 - **Constructor string hints:** Strings referenced by installers (same filter as `--hints`, installers with ≤ 4 vtables) label 139 vtables. Only 1 of the 5 named vtables with a constructor hint agrees with its name, so these hints are weak. The most common are `UNNAMED_CHARACTER` (6), `QR_CODE_TXD`, `atMemoryPool`, `americas` and `rockstar_message` (4 each).
 - **Hypothesis:** Shared-slot families are mostly correct where they link, but the purity test only covers the 39 families that hold a named vtable. Above cap 64, the largest family jumps to 837, which suggests that generic shared helpers start bridging unrelated hierarchies.
 
@@ -725,6 +778,22 @@ python -B tools/exe_addrmap.py vtables --hints --limit 0
 # -> vtables_split.csv hint column: 0x062FC550 DStorage | fiDeviceDirectStorage; 0x062FCF00 TcpIp | tcpip:; 0x062FDD70 Memory | memory:
 python -B tools/exe_addrmap.py strings --grep "^fiDevice|^fiPackfile|^fiStream"   # 1 match: 0x067835D6 fiDeviceDirectStorage
 python -B tools/exe_addrmap.py xref fiDeviceDirectStorage   # 1 hit 0x028C9503 in 0x028C9460-0x028C960C
+python -B tools/exe_addrmap.py vtables --ctors --merge-ctors --limit 0
+# -> 7,188 pairs, scored 2,181, same 1,059 (48.6%); feature table in 4.10; 4 buckets >= 80%
+# -> merged 2,287 pairs (1,343 joins): 2,308 families, 12,558 vtables, largest 194; conflicts 0 of 38; AI 15 -> 14; 235 reached
+python -B tools/exe_addrmap.py ptrrun 0x0650A6F0   # 2,231 slots; leaf 1,563 func 668; 938 distinct; 0x00004380 x653; period 10; 826 refs/430 fns; 223 starts
+python -B tools/exe_addrmap.py ptrrun 0x063EBC60   # 2,095; 1,919/176; 189; 0x00004810 x1056; period 12; 184/184; 175
+python -B tools/exe_addrmap.py ptrrun 0x062102F0   # 1,987; 1,456/531; 176; period -; 15/15; 15
+python -B tools/exe_addrmap.py ptrrun 0x063721F0   # 1,963; 960/1,003; 331; period -; 100/87; 50
+python -B tools/exe_addrmap.py ptrrun 0x065BDCB0   # 1,691; 965/726; 557; period 14; 323/306; 127
+python -B tools/exe_addrmap.py callers 0x00004810 --leaf-sources e8,ptr --limit 0   # 16-byte leaf, 25 E8, 100,069 DIR64 slots
+python -B tools/exe_addrmap.py callers 0x00004380 --leaf-sources e8,ptr --limit 0   # 66 E8, 54,468 slots
+python -B tools/exe_addrmap.py callers 0x00004870 --leaf-sources e8,ptr --limit 0   # 2 E8, 20,687 slots
+python -B tools/exe_addrmap.py refs 0x00004810 --leaf-sources e8,ptr   # 0 RIP refs, 0 calls (same for 0x00004380, 0x00004870)
+python -B tools/exe_addrmap.py strtables --periods --limit 0
+# -> owned: no period 140, single 91, p=1 39; unowned: no period 1,357, single 1,170, p=1 17; no period>=2 records
+# -> 1,261 lone slots, 766 in 98 chains; head RIP 5, DIR64 64; strides 0xB0 x47, 0x18 x43, 0x10 x4, ...
+# -> longest 0x0672DD38 +0x18 x76, 0x0672D258 x72, 0x06745368 x28; sample chains 0x06728128, 0x06729ED0, 0x0656BBA0
 python -B tools/exe_addrmap.py vtables --ctors --limit 0
 # -> installers 25,761 of 25,817 (43,515 functions); per vtable 1:11,231 2:11,079 >=3:3,451
 # -> per installer 1:35,896 2:5,171 3:1,056 4:384 5:178 >=6:830
@@ -752,13 +821,15 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 ## 6. Open questions
 
 1. **Recall of the xref scan is unmeasured.** The opcode-shape filter rejects about 1.08M of the 2.42M candidate bytes. Some of those are real `[rip+disp32]` operands with uncommon opcodes (for example EVEX, `F6`/`F7` non-TEST forms, or 3DNow), so an `xref` with zero hits does not prove a string is unreferenced. Measuring recall would need an instruction-length decoder, which is out of scope for an addresses-only tool.
-2. **Most pointer tables have no static owner.** Of 2,814 string pointer tables, 270 have a RIP-relative reference to their run start. Splitting runs at slot-kind changes (§2.5) was measured and does not fix this: the best result is 274 tables owned by either view. Splitting at every change *lowers* the count to 152, because most string slots are fields of mixed records. Of the 2,544 unowned tables, 70 are reached through a second DIR64 pointer and 80 through a RIP reference to a later slot. **Hypothesis:** The remaining ~2,400 are reached through a register base plus offset (for example a record inside a larger `.rdata` struct), which an addresses-only scan cannot see. Next steps: follow the DIR64 pointer to the 70 tables, and add a stride check that recognises record arrays (`{str, code}` repeating).
+2. **Most pointer tables have no static owner.** Of 2,814 string pointer tables, 270 have a RIP-relative reference to their run start. Splitting runs at slot-kind changes (§2.5) was measured and does not fix this: the best result is 274 tables owned by either view. Splitting at every change *lowers* the count to 152, because most string slots are fields of mixed records. Of the 2,544 unowned tables, 70 are reached through a second DIR64 pointer and 80 through a RIP reference to a later slot. **Hypothesis:** The remaining ~2,400 are reached through a register base plus offset (for example a record inside a larger `.rdata` struct), which an addresses-only scan cannot see.
+   - **Stride check done (`strtables --periods`, §2.5):** No pointer-only `{str, code}` arrays exist. 766 lone string slots do form 98 constant-stride struct arrays, mostly Scaleform AS3 trait tables (`0x18`) and `0xB0` descriptors. 64 of those chains are reached through a DIR64 pointer.
+   - **Still open:** The 495 lone slots outside chains, and the 1,357 unowned multi-slot runs with no period.
 3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**. `vtables` (§4.10) now splits the candidates into 25,817 vtables and labels 117 of them by name-accessor leaves. It also groups 10,702 of them into 1,795 shared-slot families. Most vtables still have no name. Next steps:
    - **Done:** Family spreading (227 labeled) and string hints (209 vtables, `--hints`) are in place. String hints are sparse, because this build references few plaintext strings.
    - **Constructors:** Tried, and weak (139 hints, `--ctors`). Co-installation is the stronger use of constructors: it is a second inheritance signal (14.7% agreement with shared-slot families, against a 0.1% control).
    - **Next:** Merge co-installed pairs into the families only where both vtables also have compatible lengths (derived ≥ base). Measure the result with the same accessor-index purity check.
    Every such label stays a **Hypothesis:**.
-4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
+4. **The 2,231-slot pointer run: resolved.** It is not a script-native handler table. `ptrrun 0x0650A6F0` shows about 223 back-to-back vtables: 826 RIP references from 430 functions land inside the run, it has 223 split-vtable starts and a kind period of 10, and 653 of its slots hold the folded stub `0x00004380`. The next four largest runs look the same (§2.3). The script-native table is therefore still unlocated. **Hypothesis:** It is built at runtime by registration calls, not stored as a static `.rdata` array.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
 6. **Functions outside `.pdata`.** Resolved for both sample addresses.
    - **`0x04A24A14`:** It is in leaf `0x04A24A10`, which `0x04A248B0` calls.
@@ -771,4 +842,5 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
    - **Never-referenced starts:** A vtable whose start is never RIP-referenced stays merged into its neighbour. For example, `RawStreamer`'s 130-slot vtable `0x0631CDD0` holds its accessor at both 62 and 103.
    - **False splits:** Up to 2,476 short pieces may be false splits.
    - **Possible fix:** Constructors usually store the vtable through a register, so pairing each `lea` of a vtable with the function that does it (`xref`) could confirm the true starts.
-10. **Family grouping depends on `--cap`.** No conflicts were found at any cap, but the check only covers named families. The jump to an 837-vtable family at cap 256 is a sign of over-merging. A stronger check would require two shared slots per link, or compare slot-count compatibility (a derived class is never shorter than its base).
+10. **Co-installed pairs are siblings, not base/derived.** Install order vs length does not separate base from derived (19–24% agreement), but equal length does (68%). So the base→derived edges of the hierarchy are still unknown; only sibling groups are. Base classes could be found as the vtable whose slots are a prefix-subset of many family members' slots, apart from the overridden slots.
+11. **Family grouping depends on `--cap`.** No conflicts were found at any cap, but the check only covers named families. The jump to an 837-vtable family at cap 256 is a sign of over-merging. A stronger check would require two shared slots per link, or compare slot-count compatibility (a derived class is never shorter than its base).

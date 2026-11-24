@@ -1664,8 +1664,11 @@ def cmd_strtables(args: argparse.Namespace) -> int:
               f"{in_chain:,} in {len(chains):,} chains; chain head (or the bytes before it) RIP-referenced: {owned_c:,}, "
               f"DIR64-referenced: {via_ptr_c:,}")
         tgt_of = dict(zip(slots, ptargets))
+        longest = sorted(chains, key=len, reverse=True)[:3]
         for st_, _ in strides.most_common(2):
-            for c in [c for c in chains if c[1] - c[0] == st_][:2]:
+            for c in longest + [c for c in chains if c[1] - c[0] == st_ and c not in longest][:2]:
+                if c[1] - c[0] != st_:
+                    continue
                 print(f"    stride 0x{st_:X} chain {hx(c[0])} x{len(c)} ({img.section_of(c[0])}): "
                       + ", ".join(str(img.cstr_at(tgt_of[s_], 1))[:24] for s_ in c[:5]))
         print("  chain strides: " + ", ".join(f"0x{s_:X} x{c}" for s_, c in strides.most_common(8))

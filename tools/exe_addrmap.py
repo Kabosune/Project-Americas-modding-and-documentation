@@ -787,6 +787,48 @@ def cmd_vtables(args: argparse.Namespace) -> int:
         print(f"  name family slots {f[0]} idx {f[1]} ({len(fam[f])} named, e.g. {sorted(fam[f])[0]}): "
               f"shared-slot families {len(g)}, sizes {sizes_[:4]}")
     fam_of = {vi: find(vi) for vi in range(len(vts))}
+    # Spread names: every vtable in a shared-slot family that has a named member gets the family's names.
+    fam_names: Dict[int, List[str]] = defaultdict(list)
+    for vi in lab_fam:
+        fam_names[fam_of[vi]].append(rows[vi][2][0][2])
+    spread = [vi for vi in range(len(vts)) if not rows[vi][2] and fam_of[vi] in fam_names]
+    print(f"Family-spread labels: {len(spread):,} unnamed vtables share a family with a named one "
+          f"(total labeled {len(lab_fam) + len(spread):,})")
+    hint_of: Dict[int, Tuple[str, int]] = {}
+    if args.hints:
+        # String hints: identifier strings RIP-referenced by the vtable's slot methods (.pdata or leaf),
+        # ignoring strings used by more than --hint-max-funcs functions (logging/format noise).
+        hits, rtg = img.riprel_index()
+        ident = re.compile(r"[A-Za-z_][A-Za-z0-9_:]{5,}")
+        sid = {r: t for r, e, t in img.strings() if e == "ascii" and ident.fullmatch(t)}
+        fstr: Dict[int, set] = defaultdict(set)
+        for h, x in zip(hits, rtg):
+            if x in sid:
+                fn = img.owner(h, True)
+                if fn:
+                    fstr[fn[0]].add(x)
+        users = Counter(x for s in fstr.values() for x in s)
+        for vi, (v, n) in enumerate(vts):
+            c: Counter = Counter()
+            acc_slots = {q for _, q, _ in rows[vi][2]}
+            for k in range(n):
+                q = struct.unpack_from("<Q", data, rd.raw_ptr + (v + 8 * k - rd.vaddr))[0] - base
+                if q in acc_slots:
+                    continue  # exclude name accessors so hints are independent evidence
+                for x in fstr.get(q, ()):
+                    if users[x] <= args.hint_max_funcs:
+                        c[x] += 1
+            if c:
+                x, cnt = c.most_common(1)[0]
+                hint_of[vi] = (sid[x], cnt)
+        n_named_hint = sum(1 for vi in lab_fam if vi in hint_of)
+        ok = sum(1 for vi in lab_fam if vi in hint_of
+                 and any(tok.lower() in hint_of[vi][0].lower()
+                         for tok in re.findall(r"[A-Z][a-z]{3,}|[a-z]{4,}", rows[vi][2][0][2].replace("ptxu_", "").replace("ptxd_", ""))))
+        print(f"String hints (--hint-max-funcs {args.hint_max_funcs}): {len(hint_of):,} of {len(vts):,} vtables; "
+              f"named vtables with a hint {n_named_hint:,}, hint shares a word with the name {ok:,}")
+        multi_hint = sum(1 for h in hint_of.values() if h[1] >= 2)
+        print(f"  hints backed by >= 2 slot methods: {multi_hint:,}")
     pat = re.compile(args.grep) if args.grep else None
     sel = [r for r in labeled if pat is None or any(pat.search(s) for _, _, s in r[2])]
     if pat is not None:
@@ -800,10 +842,12 @@ def cmd_vtables(args: argparse.Namespace) -> int:
     out = ensure_out(args)
     path = os.path.join(out, "vtables_split.csv")
     write_csv(path, ["vtable_rva", "slots", "merged", "family_rva", "family_size",
-                     "accessor_index", "accessor_rva", "label"],
+                     "accessor_index", "accessor_rva", "label", "family_labels", "hint", "hint_methods"],
               ((hx(v), n, merged(v), hx(vts[min(groups[fam_of[vi]])][0]), len(groups[fam_of[vi]]),
                 " ".join(str(k) for k, _, _ in lab), " ".join(hx(q) for _, q, _ in lab),
-                " ".join(s for _, _, s in lab)) for vi, (v, n, lab) in enumerate(rows)))
+                " ".join(s for _, _, s in lab), " ".join(sorted(set(fam_names.get(fam_of[vi], []))))[:200],
+                hint_of[vi][0] if vi in hint_of else "", hint_of[vi][1] if vi in hint_of else "")
+               for vi, (v, n, lab) in enumerate(rows)))
     print(f"Wrote {path}")
     return 0
 
@@ -1923,6 +1967,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--max-size", type=int, default=16, help="Max leaf range size for a name accessor (default 16)")
     p.add_argument("--cap", type=int, default=32,
                    help="Max vtables sharing a slot target for it to link a family (default 32)")
+    p.add_argument("--hints", action="store_true",
+                   help="Per-vtable string hint from identifier strings its slot methods reference (Hypothesis)")
+    p.add_argument("--hint-max-funcs", type=int, default=20,
+                   help="Ignore hint strings referenced by more functions than this (default 20)")
     p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
                    help="Gap targets that define leaf starts (default e8,ptr)")
     p.add_argument("--limit", type=int, default=30, help="Rows printed")

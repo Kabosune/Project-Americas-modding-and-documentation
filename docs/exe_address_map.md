@@ -598,6 +598,12 @@ Every COL-less vtable is split as in §2.3. Each slot that points at a name-acce
 - **Definition:** A conflict is a family whose named members share no accessor index. There are none at any cap.
 - **Families with more than one name family (7):** In each, the members agree on the accessor index and the vtable lengths differ by one or two slots. That fits a derived class adding virtuals (`Event` 28/29, rules 70/71, web API 13/14, devices 81/130, …).
 - **What grouping misses:** Particle behaviours split into 9 families (largest 10) and AI behaviours into 15. Those classes override every non-stub method, so nothing inherited links them. Only names reunite them.
+- **Spreading names (`vtables`):** 110 unnamed vtables share a family with a named one, which raises the labeled total to 227. A spread label means "same base as X", not "is X" (**Hypothesis:**).
+- **String hints (`vtables --hints`):** For each vtable, the hint is the identifier string (≥ 6 characters, used by ≤ 20 functions) that its slot methods reference most often. Name-accessor slots are skipped, so the hint is independent evidence.
+  - **Coverage:** 209 of 25,817 vtables get a hint, and only 2 hints rest on ≥ 2 methods. Game code in this build references very few plaintext strings.
+  - **Agreement with names:** 16 named vtables have a hint, and 9 of those hints share a word with the name.
+  - **File-device confirmation:** The file-device family gets independent support. Its methods reference the path prefixes `tcpip:`, `memory:`, `count:` and `growbuffer:`, and the `DStorage` vtable's methods reference the class name `fiDeviceDirectStorage`. That reference comes from `0x028C9460`, which starts right after the name leaf `0x028C9450`, and it is the only `fi*` class-name string in `.rdata`.
+  - **Hypothesis:** The 81-slot family is RAGE's `fiDevice` hierarchy (`fiDeviceLocal`, `fiDeviceMemory`, `fiDeviceCount`, `fiDeviceGrowBuffer`, `fiDeviceTcpIp`, `fiDeviceDirectStorage`), with the device name at slot 62.
 - **Hypothesis:** Shared-slot families are mostly correct where they link, but the purity test only covers the 39 families that hold a named vtable. Above cap 64, the largest family jumps to 837, which suggests that generic shared helpers start bridging unrelated hierarchies.
 
 ---
@@ -705,6 +711,11 @@ python -B tools/exe_addrmap.py vtables --grep "^Event$" --limit 30        # 24 v
 python -B tools/exe_addrmap.py vtables --grep "^(Count|Local|Memory|TcpIp|GrowBuffer|DStorage|RawStreamer)$"   # 7, index 62x7, 81x6 130x1
 python -B tools/exe_addrmap.py vtables --grep "^(Gameplay|Transport|Vehicles|Weapons)$"   # 4, index 7, 15 slots; _common/ *info at 8/11
 python -B tools/exe_addrmap.py vslots "^ptxu_" --split-vtables --limit 0  # 27 candidates, index 5x27
+python -B tools/exe_addrmap.py vtables --hints --limit 0
+# -> family-spread 110 (total labeled 227); hints 209 of 25,817, 16 named with a hint, 9 share a word, 2 backed by >= 2 methods
+# -> vtables_split.csv hint column: 0x062FC550 DStorage | fiDeviceDirectStorage; 0x062FCF00 TcpIp | tcpip:; 0x062FDD70 Memory | memory:
+python -B tools/exe_addrmap.py strings --grep "^fiDevice|^fiPackfile|^fiStream"   # 1 match: 0x067835D6 fiDeviceDirectStorage
+python -B tools/exe_addrmap.py xref fiDeviceDirectStorage   # 1 hit 0x028C9503 in 0x028C9460-0x028C960C
 python -B -m unittest tests.test_help   # --help for every tool without the game
 ```
 
@@ -729,8 +740,8 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 1. **Recall of the xref scan is unmeasured.** The opcode-shape filter rejects about 1.08M of the 2.42M candidate bytes. Some of those are real `[rip+disp32]` operands with uncommon opcodes (for example EVEX, `F6`/`F7` non-TEST forms, or 3DNow), so an `xref` with zero hits does not prove a string is unreferenced. Measuring recall would need an instruction-length decoder, which is out of scope for an addresses-only tool.
 2. **Most pointer tables have no static owner.** Of 2,814 string pointer tables, 270 have a RIP-relative reference to their run start. Splitting runs at slot-kind changes (§2.5) was measured and does not fix this: the best result is 274 tables owned by either view. Splitting at every change *lowers* the count to 152, because most string slots are fields of mixed records. Of the 2,544 unowned tables, 70 are reached through a second DIR64 pointer and 80 through a RIP reference to a later slot. **Hypothesis:** The remaining ~2,400 are reached through a register base plus offset (for example a record inside a larger `.rdata` struct), which an addresses-only scan cannot see. Next steps: follow the DIR64 pointer to the 70 tables, and add a stride check that recognises record arrays (`{str, code}` repeating).
 3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**. `vtables` (§4.10) now splits the candidates into 25,817 vtables and labels 117 of them by name-accessor leaves. It also groups 10,702 of them into 1,795 shared-slot families. Most vtables still have no name. Next steps:
-   - **Spread labels to whole families:** 227 vtables share a family with a named one.
-   - **Use other evidence:** strings referenced by a vtable's larger methods (`refs` on each slot, as `globals` does for data), or the vtable's constructors (`xref <vtable>`).
+   - **Done:** Family spreading (227 labeled) and string hints (209 vtables, `--hints`) are in place. String hints are sparse, because this build references few plaintext strings.
+   - **Remaining source:** The vtable's constructors (`xref <vtable>`), and the strings *they* reference.
    Every such label stays a **Hypothesis:**.
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.

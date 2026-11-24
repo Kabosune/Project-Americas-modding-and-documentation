@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs]`, `strtables`, `stores`, `callers`, `callees`, `refs`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs]`, `strtables`, `stores`, `leaves`, `callers`, `callees`, `refs`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -27,6 +27,7 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | Direct `E8` calls landing on a `.pdata` function start | **788,339** to 167,264 distinct callees (control: 41) | `verify` |
 | String pointer tables (DIR64 runs holding ≥ 1 C-string) | **2,814** (3,642 string slots; 270 table starts RIP-referenced) | `strtables` |
 | Streaming stores (36 run starts + 7 tail-merged names) | **43**; 35 linked to a registry extension, all name-based (**Hypothesis:**) | `stores` |
+| Leaf-function starts (16-aligned `E8` targets in `.pdata` gaps) | **57,156** (26,256 with ≥ 2 call sites); est. noise ≤ 2.3% | `leaves` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -107,7 +108,16 @@ The relocation table is a list of blocks. Each block is `{u32 PageRVA, u32 Block
 ### 2.6 Direct-call graph
 - **What counts as a call:** Every `E8` byte in `.text` whose `rel32` target (`site + 5 + rel32`) is *exactly* a `.pdata` function start.
 - **Counts:** 788,339 of 1,680,834 `E8` bytes qualify. The control (`target + 5`) gives only 41 hits, so random bytes almost never pass this test.
-- **Scope:** All 788,339 sites except one lie inside a `.pdata` function. Calls to leaf functions without `.pdata` entries, and indirect calls (`FF /2`, used for vtables), are not included.
+- **Scope:** All 788,339 sites except one lie inside a `.pdata` function. Calls to leaf functions without `.pdata` entries (see §2.8) and indirect calls (`FF /2`, used for vtables) are not included.
+
+### 2.8 Leaf functions (no `.pdata` entry)
+- **Why they exist:** The x64 ABI lets a function omit its `RUNTIME_FUNCTION` entry if it neither allocates stack nor saves non-volatile registers. Those functions sit in the gaps between `.pdata` ranges. The gaps total 7,518,506 bytes, 7.5% of `.text`.
+- **How `leaves` finds them:** It takes every `E8` `rel32` target in `.text` that is not a `.pdata` start and sorts it by where it lands:
+  - **In a gap:** 58,426 targets, 97.8% of them 16-byte aligned. MSVC pads function starts to 16 bytes. A uniform random control (100,000 seeded positions) gives 6.1% aligned and 7.6% in gaps.
+  - **Inside a `.pdata` function:** 14,819 targets, 8.4% aligned, and none has a second call site. These are random `E8` bytes.
+- **Leaf list:** The 57,156 aligned gap targets are written to `leaves.csv` with their call counts and enclosing gap. 26,256 of them have ≥ 2 call sites (99.1% aligned).
+- **Noise bound:** 1,270 gap targets are unaligned. If the noise is uniform, at most 1,270 × 16/15 ≈ 1,355 gap targets (2.3%) are noise.
+- **Not covered:** A leaf reached only by a jump, a pointer or a tail call has no `E8` site, so the list is a lower bound.
 
 ### 2.7 Tail-merged strings
 - **What it is:** The linker merges a string with any longer string that ends in the same characters. Code that wants `CamMode` points 4 bytes into `PrevCamMode` (`0x06783783 + 4 = 0x06783787`).
@@ -438,6 +448,11 @@ python -B tools/exe_addrmap.py xref --regex "(?i)(nav|bound|bnd|path).*store$"  
 python -B tools/exe_addrmap.py xref DrawableStore --exact   # tail-merged 0x06782287 -> 0x01DC40C0 (same for DwdStore, FragmentStore, MotionStore, ...)
 python -B tools/exe_addrmap.py xref --regex "^z[a-z]{2,6}$" --abs --limit 0
 # -> 64 absolute-pointer hits in 2 tables (0x0618D9A0, 0x062FCD30), 0 z-extension RIP hits inside any store name function
+python -B tools/exe_addrmap.py leaves --at 0x04A24A14 0x04AD39F3
+# -> .pdata gaps 7,518,506 / 99,875,174 bytes (7.5%); 73,245 non-begin E8 targets
+# -> gap 58,426 (97.8% aligned), >=2 calls 26,484 (99.1%), >=5 calls 9,801 (99.0%); inside 14,819 (8.4%), >=2 calls 0
+# -> control 7.6% in gaps, 6.1% aligned; 1,270 unaligned gap targets -> noise <= 1,355 (2.3%); leaves.csv 57,156 rows
+# -> 0x04A24A14 in leaf 0x04A24A10 (+0x4); 0x04AD39F3 no E8-called leaf in its gap
 ```
 
 The slot statistics for RTTI-stripped vtables (median 11, 9,081 with ≥ 10, max 2,231) come from `rtti`'s output file:
@@ -463,5 +478,5 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**.
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
-6. **Functions outside `.pdata`.** For example, the hits at `0x04A24A14` and `0x04AD39F3` fall outside any `.pdata` range. These are leaf functions or cold-split blocks (`.text` tail fragments) with no unwind entry. Finding their start addresses would need a call-target scan.
+6. **Functions outside `.pdata`.** `leaves` (§2.8) now finds 57,156 leaf starts from `E8` targets. It places `0x04A24A14` in the leaf at `0x04A24A10`. `0x04AD39F3` has no `E8`-called leaf in its gap. **Hypothesis:** It is in a leaf reached only by a jump or a pointer, or in a cold-split fragment. Leaves are not yet in `callers` or `refs` (`parse_func_arg` resolves only `.pdata` ranges), so passing a leaf RVA to them fails.
 7. **No address evidence for store↔extension links.** None of the 35 links is backed by an address relationship: no store's name function or caller references its extension string. The registry is probably consumed by index or by hash elsewhere, so confirming a link would need a different kind of evidence, such as pairing each RPF9 entry's extension with the store that loads it in a format doc. Until then, every row in §4.8 stays **Hypothesis:**.

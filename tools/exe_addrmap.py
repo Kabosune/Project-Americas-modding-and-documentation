@@ -26,6 +26,7 @@ import bisect
 import csv
 import json
 import os
+import random
 import re
 import struct
 import sys
@@ -635,6 +636,77 @@ def cmd_callees(args: argparse.Namespace) -> int:
     return 0
 
 
+def leaf_targets(img: AddrImage) -> Tuple[Counter, Counter]:
+    """
+    E8 rel32 targets inside .text that are NOT a .pdata begin, split by where
+    they land: (gap_targets, inside_targets) as Counter(target_rva -> call count).
+    'gap' = between .pdata ranges (no unwind entry: leaf functions, which the
+    x64 ABI lets omit .pdata). 'inside' = mid-function, i.e. mostly noise.
+    """
+    b, e, _ = img.functions()
+    fb = set(b)
+    sec = img.section(".text")
+    t = img.data[sec.raw_ptr : sec.raw_ptr + min(sec.raw_size, sec.vsize)]
+    va, end = sec.vaddr, sec.vaddr + len(t)
+    unpack = struct.unpack_from
+    gap, inside = Counter(), Counter()
+    p = t.find(b"\xE8")
+    while 0 <= p <= len(t) - 5:
+        tgt = va + p + 5 + unpack("<i", t, p + 1)[0]
+        if va <= tgt < end and tgt not in fb:
+            i = bisect.bisect_right(b, tgt) - 1
+            (inside if i >= 0 and tgt < e[i] else gap)[tgt] += 1
+        p = t.find(b"\xE8", p + 1)
+    return gap, inside
+
+
+def cmd_leaves(args: argparse.Namespace) -> int:
+    img = load(args)
+    b, e, _ = img.functions()
+    gap, inside = leaf_targets(img)
+    sec = img.section(".text")
+    tlen = min(sec.raw_size, sec.vsize)
+    gap_bytes = sum(max(0, b[i + 1] - e[i]) for i in range(len(b) - 1))
+    print(f".text {tlen:,} bytes; .pdata gaps {gap_bytes:,} bytes ({100 * gap_bytes / tlen:.1f}%)")
+    print(f"E8 targets in .text, not a .pdata begin: {len(gap) + len(inside):,}")
+    print(f"{'where':8s} {'min_calls':>9s} {'targets':>8s} {'16-aligned':>10s} {'share':>6s}")
+    for name, d in (("gap", gap), ("inside", inside)):
+        for m in (1, 2, 5):
+            s = [k for k, v in d.items() if v >= m]
+            a = sum(1 for k in s if k % 16 == 0)
+            print(f"{name:8s} {m:>9d} {len(s):>8,} {a:>10,} {100 * a / max(1, len(s)):>5.1f}%")
+    # Control: uniform random .text positions (seeded) - expected 1/16 aligned, gap share = gap byte share.
+    rng = random.Random(0)
+    n = 100_000
+    pos = [sec.vaddr + rng.randrange(tlen) for _ in range(n)]
+    in_gap = sum(1 for x in pos if not ((i := bisect.bisect_right(b, x) - 1) >= 0 and x < e[i]))
+    print(f"control: {n:,} uniform .text positions -> {100 * in_gap / n:.1f}% in gaps, "
+          f"{100 * sum(1 for x in pos if x % 16 == 0) / n:.1f}% 16-aligned")
+    unal = sum(1 for k in gap if k % 16)
+    print(f"noise bound (gap): {unal:,} unaligned targets -> est. uniform noise <= "
+          f"{unal * 16 / 15:,.0f} ({100 * unal * 16 / 15 / max(1, len(gap)):.1f}%)")
+    leaves = sorted(k for k in gap if k % 16 == 0)
+    for q in args.at or []:
+        r = parse_rva(q, img.base)
+        if r is None:
+            print(f"--at {q}: bad RVA")
+            continue
+        fn = img.containing_function(r)
+        j = bisect.bisect_right(leaves, r) - 1
+        nb = leaves[j] if j >= 0 else None
+        # Leaf must sit in the same .pdata gap as r (no .pdata begin between them).
+        same = nb is not None and fn is None and bisect.bisect_right(b, nb) == bisect.bisect_right(b, r)
+        print(f"--at {hx(r)}: pdata={'%s-%s' % (hx(fn[0]), hx(fn[1])) if fn else '-'}  "
+              f"nearest_leaf_at_or_below={hx(nb) + (' (+0x%X, %d calls)' % (r - nb, gap[nb])) if same else '-'}")
+    out = ensure_out(args)
+    path = os.path.join(out, "leaves.csv")
+    nrow = write_csv(path, ["leaf_rva", "e8_calls", "gap_begin_rva", "gap_end_rva"],
+                     ((hx(k), gap[k], hx(e[i]) if (i := bisect.bisect_right(b, k) - 1) >= 0 else "",
+                       hx(b[i + 1]) if i + 1 < len(b) else "") for k in leaves))
+    print(f"Wrote {path} ({nrow:,} 16-aligned gap targets)")
+    return 0
+
+
 def cmd_refs(args: argparse.Namespace) -> int:
     """Everything one function references: strings, globals, functions, direct calls."""
     img = load(args)
@@ -1181,6 +1253,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("function", metavar="func", help="Hex RVA or VA of (or inside) a .pdata function")
         p.add_argument("--limit", type=int, default=40, help="Max rows printed")
         p.set_defaults(func=fn_)
+
+    p = sub.add_parser("leaves", parents=[common],
+                       help="E8 call targets in .pdata gaps (functions with no unwind entry) + precision checks")
+    p.add_argument("--at", nargs="*", help="Hex RVAs/VAs to locate (nearest leaf start in the same .pdata gap)")
+    p.set_defaults(func=cmd_leaves)
 
     p = sub.add_parser("verify", parents=[common], help="Precision checks for the RIP-relative heuristic")
     p.set_defaults(func=cmd_verify)

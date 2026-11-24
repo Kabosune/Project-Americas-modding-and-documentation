@@ -24,6 +24,15 @@ import time
 import zlib
 from collections import Counter
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "navmesh_export"
+DEFAULT_REL = "navmeshes.rpf"
+
 
 NAVMESH_VERSION_RAGE9 = 0x00010015
 TILE_SIZE_M = 128.0
@@ -769,37 +778,73 @@ def cmd_grid_stats(args):
         print(f"         |{wx0/1000:+.1f}km{' ' * max(1, args.cols - 14)}{wx1/1000:+.1f}km|")
 
 
+def default_export_path(args) -> str:
+    """D:\\GTA6-work\\navmesh_export\\<archive>_{<OFF>[_<OFF>...] | grid_GX_GY | rect_X0_Y0_X1_Y1 | global}.obj"""
+    parts = [os.path.splitext(os.path.basename(args.rpf))[0]]
+    if args.offset:
+        offs = [f"{int(o, 0):X}" for o in args.offset]
+        parts += offs if len(offs) <= 4 else [offs[0], f"n{len(offs)}"]
+    elif args.grid:
+        parts.append(f"grid_{args.grid[0]}_{args.grid[1]}")
+    elif args.grid_rect:
+        parts.append("rect_" + "_".join(str(v) for v in args.grid_rect))
+    elif args.global_mesh:
+        parts.append("global")
+    if args.no_water:
+        parts.append("nowater")
+    return os.path.join(gta6_paths.default_out_dir(TOOL), "_".join(parts) + ".obj")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, export-obj --out, read-only guard."""
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
+    if args.cmd == "export-obj":
+        if not (args.offset or args.grid or args.grid_rect or args.global_mesh):
+            return  # cmd_export_obj reports the missing selector
+        if not args.out:
+            args.out = default_export_path(args)
+        gta6_paths.ensure_parent_dir(args.out, args.game_dir)
+
+
 def main():
     ap = argparse.ArgumentParser(description="RAGE 9 CNavMesh (0x00010015) Inspector, Grid Surveyor & OBJ Exporter")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "navmeshes.rpf")
 
     p_ins = sub.add_parser("inspect", help="Inspect a CNavMesh tile in detail")
-    p_ins.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_ins.add_argument("rpf", nargs="?", help=rpf_help)
     p_ins.add_argument("--offset", help="File offset in hex or decimal (e.g. 0x03C097000)")
     p_ins.add_argument("--grid", nargs=2, type=int, metavar=("GX", "GY"), help="World grid coordinates (0..511)")
     p_ins.add_argument("--global-mesh", action="store_true", help="Inspect the global flags=0x45 navmesh")
     p_ins.add_argument("--build-id", help="Optional build_id filter (e.g. 0x09090516)")
     p_ins.add_argument("--limit", type=int, default=8, help="Max sample polys/links to print")
+    gta6_paths.add_game_dir_arg(p_ins, suppress=True)
     p_ins.set_defaults(func=cmd_inspect)
 
     p_exp = sub.add_parser("export-obj", help="Export one or more CNavMesh tiles to world-space Wavefront .obj")
-    p_exp.add_argument("rpf", help="Path to navmeshes.rpf")
-    p_exp.add_argument("-o", "--out", required=True, help="Output .obj path")
+    p_exp.add_argument("rpf", nargs="?", help=rpf_help)
+    p_exp.add_argument("-o", "--out", default=None, metavar="PATH",
+                       help="Output .obj path (default: "
+                            + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSETS|grid_GX_GY|rect_...|global>.obj") + ")")
     p_exp.add_argument("--offset", nargs="+", help="One or more file offsets (e.g. 0x03C097000)")
     p_exp.add_argument("--grid", nargs=2, type=int, metavar=("GX", "GY"), help="Single world grid tile")
     p_exp.add_argument("--grid-rect", nargs=4, type=int, metavar=("X0", "Y0", "X1", "Y1"), help="Grid rectangle inclusive")
     p_exp.add_argument("--global-mesh", action="store_true", help="Export the global flags=0x45 navmesh")
     p_exp.add_argument("--build-id", help="Optional build_id filter (default 0x09090516 for rect)")
     p_exp.add_argument("--no-water", action="store_true", help="Exclude water polygons (flags0 & 0x80)")
+    gta6_paths.add_game_dir_arg(p_exp, suppress=True)
     p_exp.set_defaults(func=cmd_export_obj)
 
     p_gs = sub.add_parser("grid-stats", help="Scan full navmeshes.rpf and print grid statistics + ASCII minimap")
-    p_gs.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_gs.add_argument("rpf", nargs="?", help=rpf_help)
     p_gs.add_argument("--cols", type=int, default=68, help="ASCII map width in columns")
     p_gs.add_argument("--rows", type=int, default=36, help="ASCII map height in rows")
+    gta6_paths.add_game_dir_arg(p_gs, suppress=True)
     p_gs.set_defaults(func=cmd_grid_stats)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

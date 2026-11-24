@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs]`, `strtables`, `callers`, `callees`, `refs`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -23,6 +23,9 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | RIP-referenced vtable candidates without RTTI | **14,903** | `rtti` |
 | RIP-relative operands indexed | **1,343,433** (1,216,309 inside a `.pdata` function) | `verify` |
 | Distinct `.data`/`.bss` targets | **229,987** | `globals` |
+| `.reloc` DIR64 absolute pointers (target in image) | **598,282** (160,693 on a function start) | `verify` |
+| Direct `E8` calls landing on a `.pdata` function start | **788,339** to 167,264 distinct callees (control: 41) | `verify` |
+| String pointer tables (DIR64 runs holding ≥ 1 C-string) | **2,814** (3,642 string slots; 270 table starts RIP-referenced) | `strtables` |
 
 ---
 
@@ -81,6 +84,34 @@ Each entry is 12 bytes. 299,257 entries span RVA `0x00001000`..`0x05F3FBB0`.
 ### 2.4 RIP-relative operand index
 `xref`, `globals` and `rtti` share one index of `[rip+disp32]` operands in `.text`.
 
+### 2.5 `.reloc` absolute pointers (`IMAGE_DIRECTORY_ENTRY_BASERELOC`)
+The relocation table is a list of blocks. Each block is `{u32 PageRVA, u32 BlockSize, u16 entries[]}`, and each entry is `type << 12 | page_offset`. Type `10` (`IMAGE_REL_BASED_DIR64`) marks a qword that holds an absolute VA. Subtracting `0x140000000` gives the pointer's target RVA.
+
+| Slot section | DIR64 slots | | Target section | Pointers |
+| :--- | ---: | :--- | :--- | ---: |
+| `.rdata` | 539,979 | | `.text` | 529,045 |
+| `.data` | 58,301 | | `.data` | 38,266 |
+| `.tls` | 2 | | `.rdata` | 18,486 |
+| | | | `.data(bss)` | 12,483 |
+
+**What the `.text` pointers are:**
+- **Function starts:** 160,693 of the 529,045 `.text` pointers land exactly on a `.pdata` function start. These are vtable slots and callback/handler tables.
+- **Hypothesis:** The rest point at leaf functions with no unwind data, or at cold-split code.
+
+**Pointer tables:**
+- **Definition:** A pointer table is a run of contiguous 8-byte DIR64 slots. `pointer_run_start` walks backwards to the first slot of the run.
+- **Caution:** Adjacent tables with no gap between them merge into one run. `strtables` therefore also reports `str_span`, the first and last slot index that holds a string.
+
+### 2.6 Direct-call graph
+- **What counts as a call:** Every `E8` byte in `.text` whose `rel32` target (`site + 5 + rel32`) is *exactly* a `.pdata` function start.
+- **Counts:** 788,339 of 1,680,834 `E8` bytes qualify. The control (`target + 5`) gives only 41 hits, so random bytes almost never pass this test.
+- **Scope:** All 788,339 sites except one lie inside a `.pdata` function. Calls to leaf functions without `.pdata` entries, and indirect calls (`FF /2`, used for vtables), are not included.
+
+### 2.7 Tail-merged strings
+- **What it is:** The linker merges a string with any longer string that ends in the same characters. Code that wants `CamMode` points 4 bytes into `PrevCamMode` (`0x06783783 + 4 = 0x06783787`).
+- **Size of the effect:** `verify` finds 7,060 distinct `.rdata` targets (RIP or absolute) holding a printable NUL-terminated C-string. Of these, 5,720 start a string run and 1,340 point inside a run or at a string shorter than 4 characters.
+- **How the tool handles it:** `xref` and `refs` read the C-string at the exact target address, so suffix references are matched and labeled. These rows are tagged `string+`. Use `--starts-only` to turn this off.
+
 ---
 
 ## 3. Method
@@ -114,6 +145,22 @@ Each entry is 12 bytes. 299,257 entries span RVA `0x00001000`..`0x05F3FBB0`.
 | Targets exactly on an `.rdata` string start | **12,940** | control `target+5`: 3,426 |
 
 The control for string starts is high because strings are densely packed: `target+5` often lands on the start of the next string.
+
+**Absolute-pointer xrefs (`xref --abs`).**
+1. The tool finds every DIR64 slot holding the target.
+2. It maps each slot to its table start.
+3. It looks up the table start in the RIP-relative index, giving the functions that use the table. A string reached as `table[i]` is attributed to whoever loads `&table`.
+4. The result is reported as `(target, slot, table, index, functions)`.
+
+**Call-graph commands.**
+- **`callers <rva>`:** Lists three kinds of reference to a function:
+  - `E8` call sites, with the calling function
+  - RIP-relative address-taken references (`lea`)
+  - DIR64 pointer slots (vtables, callback tables)
+- **`callees <rva>`:** Lists the `E8` calls made inside a function.
+- **`refs <rva>`:** Lists everything a function references: strings (including `string+`), globals, function addresses and direct calls.
+
+All three accept any address inside a function. Results are addresses only.
 
 **`globals` labels.**
 - **How they're picked:** Each global is labeled with the identifier-like `.rdata` string (6+ characters, containing a 4+ letter word) that is co-referenced most often by the functions touching that global.
@@ -209,7 +256,51 @@ Only RVAs are shown. Full tables are in `D:\GTA6-work\exe_addrmap\xref_*.csv`. `
 
 **Hypothesis:** Each store is set up by its own static-initialiser or constructor. **24** of the 38 hit functions are exactly `0xA7` bytes, and all 24 sit in `0x05B40DF0`–`0x05CF1850`. That is consistent with one templated store constructor (`fwAssetStore<T>`-style) instantiated per type. The 14 functions of other sizes include 3 at `0xD2` (`AnimSceneDictionaryStore`, `SecMotionStore`, `TxdStore`), possibly a second template variant. The others are large functions that only mention the name: `AnimSceneStore` `0x3EDE`, `KitMetaDataStore` `0x3AB8`, `CoverMetaDataStore` `0x14C9`, and the 3 `RemoveFromStore` hits.
 
-### 4.5 Most-referenced globals (`globals --limit 10`)
+### 4.5 String pointer tables (`strtables --limit 15`)
+2,814 tables, of which 47 hold 4 or more strings. A `-` in the users column means the table has no RIP-relative reference to its start; it is probably reached through an offset or another pointer.
+
+| Table RVA | Strings | Slot span | Used by (func begin) | First entries |
+| :--- | ---: | :--- | :--- | :--- |
+| `0x0618D9A0` | 81 | 13..163 | `0x01169110`, `0x055073D0` | `zpmd`, `zmap`, `ztyp`, `zldb`, … |
+| `0x06470920` | 38 | 0..37 | `0x00CC5B40` | `ped_standard`, `ped_standard_secmo`, `ped_standard_muv`, … |
+| `0x0656A500` | 36 | 18..55 | `0x0403A7B0`, `0x057F75C0` | `alphatex`, `backColor`, `boundColor`, `cmatadd` |
+| `0x0631E3D0` | 32 | 6..37 | `0x02A94CB0` | `L_H_S`, `R_H_S`, `L_H_L`, … |
+| `0x063DD5C0` | 25 | 0..24 | `0x01116B90` | `Cascade`, `Misc`, `Cascade CB`, `Misc CB` |
+| `0x0631E070` | 17 | 0..16 | `0x05BFCEF0` | `SPOKEN`, `SHOUTED`, `MEGAPHONE`, `FRONTEND` |
+| `0x06598988` | 16 | 0..15 | `0x00B5A4C0` | `scaleform_shaders_base`, `…base1`, `…base2`, `…base3` |
+| `0x066825B0` | 16 | 0..15 | - | `GolfCourse`, `Grassfield`, `Scrub`, `Meadow` |
+| `0x062FCD30` | 15 | 14..56 | `0x04EBBC60` | `zdatb`, `zbdr`, `zbdd`, `zbft`, `zvert` |
+| `0x062E7210` | 13 | 0..14 | `0x02228290` | `NOTHING`, `BUILDING`, `VEHICLE`, `OBJECT`, … |
+
+**Resource-extension registry (`0x0618D9A0`).**
+- **Contents:** The table holds 27 resource-type suffixes, each repeated with three platform prefixes, in this order:
+  - `z` (Scarlett): `zpmd zmap ztyp zldb znvs zscript zascript zsma iasf zlfc zasd zfbs zcps ztsl zmmd zfid zmsk zhdat znmd zsmm zascd zsmam zldbmt znmd zkit zcgc zcov`
+  - `i`: `ipmd imap ityp …`
+  - `#`: `#pmd #map #typ …`
+- **Oddities:** `iasf` appears in all three rows, and `nmd` appears twice per row.
+- **Use:** Table slot 0 holds a pointer to `0x01169110`, which in turn RIP-references the table.
+- **Hypothesis:** `0x01169110` is the registry's static initialiser.
+- **Hypothesis:** `i` is a second console platform, since GTA V and RDR 2 used `x`/`y` and `#` is the platform-neutral form.
+
+**Bounds registry (`0x062FCD30`).** `zdatb zbdr zbdd zbft zvert` (plus `i…` and `#…` forms) follow the same pattern.
+
+**Entity-type table (`0x062E7210`).** Its string `NOTHING` is used by `0x02228290`.
+- **Hypothesis:** This is the `eEntityType` enum-to-name table.
+
+### 4.6 Call-graph samples
+Each chain step is an `E8` call taken from `callers` or `callees`.
+
+| Chain | Command |
+| :--- | :--- |
+| `0x04A247E0` → (`0x04A2484C`) → `0x04A248B0` (world-limits check, §4.1) → callees `0x052DBAB0`, `0x0550F720` | `callers 0x04A248B0`; `callees 0x04A248B0` |
+| `0x05C57F90` → (`0x05C57F94`) → `0x01E77C40` (references all 48 `aud*Sound` class names) | `callers 0x01E77C40`; `xref --regex "^aud[A-Z][A-Za-z]+Sound$"` |
+| `0x05BA6960` → (`0x05BA6964`) → `0x05BA6990` (`FacialIdentityStore`, §4.4) | `callers 0x05BA6990` |
+
+**Hypothesis:** `0x01E77C40` (`0x47F` bytes) is the `audSound` type-name registry. It references all 48 class names, and its only caller is a 27-byte thunk at `0x05C57F90`.
+
+**Hypothesis:** `0x0262D810` serialises or debug-prints a camera-mode record. `refs` shows it touching seven field names in order: `TriggerType`, `PrevCamMode`, `CamMode`, `CamFlg`, `GenFlg`, `Preset` and `VehName`. Four of these are tail-merged references (`string+`).
+
+### 4.7 Most-referenced globals (`globals --limit 10`)
 
 | RVA | Section | Refs | Functions | Co-referenced string (weak hint) |
 | :--- | :--- | ---: | ---: | :--- |
@@ -249,8 +340,21 @@ python -B tools/exe_addrmap.py xref --regex "[Cc]amera|focusPed|CamFlg|PrevCamMo
 python -B tools/exe_addrmap.py xref --regex "[Ww]eather|[Tt]imecycle|TimeOfDay|[Cc]lock"   # 5 targets, 6 hits
 python -B tools/exe_addrmap.py xref --regex "FirstPerson|[Ff]irst.?[Pp]erson|[Aa]im[A-Z_]|ADS"   # 1 target, 2 hits
 python -B tools/exe_addrmap.py xref --regex "^[A-Za-z0-9_]+Store$"   # 37 targets, 38 hits
-python -B tools/exe_addrmap.py globals --limit 10   # 229,987 distinct .data/.bss targets; table 4.5
+python -B tools/exe_addrmap.py globals --limit 10   # 229,987 distinct .data/.bss targets; table 4.7
 python -B tools/exe_addrmap.py index   # full CSV of all 1,343,433 operands
+# verify (cont.) -> 598,282 DIR64 slots (.rdata 539,979 / .data 58,301 / .tls 2; targets .text 529,045 ...),
+#   160,693 on a function begin; 7,060 C-string targets (5,720 run start / 1,340 inside or short);
+#   1,680,834 E8 bytes, 788,339 on a function begin (control 41), 167,264 distinct callees
+python -B tools/exe_addrmap.py strtables --limit 15   # 2,814 tables, 3,642 string slots, 270 RIP-referenced, 47 with >= 4; table 4.5
+python -B tools/exe_addrmap.py strtables --grep "^(zpmd|zdatb)$"   # both registries; CSV lists all 81 + 15 entries
+python -B tools/exe_addrmap.py xref 0x062E7210   # entity-type table -> 0x02228290
+python -B tools/exe_addrmap.py callers 0x01169110   # 0 calls, 1 DIR64 slot at 0x0618D9A0 index 0
+python -B tools/exe_addrmap.py callers 0x04A248B0   # 1 call site 0x04A2484C in 0x04A247E0
+python -B tools/exe_addrmap.py callees 0x04A248B0   # 0x052DBAB0, 0x0550F720
+python -B tools/exe_addrmap.py callers 0x01E77C40   # 1 call site 0x05C57F94 in 0x05C57F90
+python -B tools/exe_addrmap.py callers 0x05BA6990   # 1 call site 0x05BA6964 in 0x05BA6960
+python -B tools/exe_addrmap.py refs 0x0262D810   # 14 RIP refs, 1 call; 7 field names incl. 4 string+
+python -B tools/exe_addrmap.py xref CamMode --exact   # tail-merged: 0x06783787 = PrevCamMode+4, 2 hits
 ```
 
 The slot statistics for RTTI-stripped vtables (median 11, 9,081 with ≥ 10, max 2,231) come from `rtti`'s output file:
@@ -272,7 +376,8 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 ## 6. Open questions
 
 1. **Recall of the xref scan is unmeasured.** The opcode-shape filter rejects about 1.08M of the 2.42M candidate bytes. Some of those are real `[rip+disp32]` operands with uncommon opcodes (for example EVEX, `F6`/`F7` non-TEST forms, or 3DNow), so an `xref` with zero hits does not prove a string is unreferenced. Measuring recall would need an instruction-length decoder, which is out of scope for an addresses-only tool.
-2. **Pointer-table references are missed.** Strings and functions reached only through absolute pointers in `.data`/`.rdata` tables (common for `parStructure` and native-command tables) have no RIP hit. A follow-up could scan `.reloc` `DIR64` entries for absolute pointers to a target.
+2. **Pointer tables are covered by `--abs`, but the table owner can be missed.** Of 2,814 string pointer tables, only 270 have a RIP-relative reference to their run start. The other tables are either merged with a neighbouring run (so the computed start is not the real one), indexed from a mid-table base, or reached through a second pointer. A table-boundary heuristic, such as splitting runs where the target section changes, would raise that number.
 3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**.
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
-5. **Functions outside `.pdata`.** For example, the hits at `0x04A24A14` and `0x04AD39F3` fall outside any `.pdata` range. These are leaf functions or cold-split blocks (`.text` tail fragments) with no unwind entry. Finding their start addresses would need a call-target scan.
+5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
+6. **Functions outside `.pdata`.** For example, the hits at `0x04A24A14` and `0x04AD39F3` fall outside any `.pdata` range. These are leaf functions or cold-split blocks (`.text` tail fragments) with no unwind entry. Finding their start addresses would need a call-target scan.

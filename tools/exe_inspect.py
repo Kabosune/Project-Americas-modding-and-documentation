@@ -22,6 +22,15 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "exe_inspect"
+DEFAULT_EXE = "game_scarlett_master.exe"
+
 
 SCARLETT_KEY_DLLS = {
     "d3d12_xs.dll",
@@ -476,38 +485,60 @@ def cmd_harvest_strings(args: argparse.Namespace) -> int:
     return 0
 
 
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill path defaults after parsing: exe under --game-dir, bare harvest-strings --out, read-only guard."""
+    args.exe = gta6_paths.resolve_archive(args.exe, args.game_dir, DEFAULT_EXE)
+    out = getattr(args, "out", None)
+    if out is None:
+        return
+    if out == "":  # bare --out
+        stem = os.path.splitext(os.path.basename(args.exe))[0]
+        args.out = os.path.join(gta6_paths.default_out_dir(TOOL), f"{stem}_tokens.txt")
+    gta6_paths.ensure_parent_dir(args.out, args.game_dir)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Inspect GTA VI (Scarlett) game_scarlett_master.exe PE metadata, imports, RTTI, and RAGE 9 subsystems."
     )
+    gta6_paths.add_game_dir_arg(parser)
     sub = parser.add_subparsers(dest="cmd", required=True)
+    exe_help = gta6_paths.archive_help(DEFAULT_EXE, "game_scarlett_master.exe")
 
     p_sum = sub.add_parser("summary", help="Show PE header, sections, PDB path, .xbld toolchain, and counts.")
-    p_sum.add_argument("exe", help="Path to game_scarlett_master.exe")
+    p_sum.add_argument("exe", nargs="?", help=exe_help)
+    gta6_paths.add_game_dir_arg(p_sum, suppress=True)
     p_sum.set_defaults(func=cmd_summary)
 
     p_imp = sub.add_parser("imports", help="List imported DLLs and functions.")
-    p_imp.add_argument("exe", help="Path to game_scarlett_master.exe")
+    p_imp.add_argument("exe", nargs="?", help=exe_help)
     p_imp.add_argument("--dll", help="Substring filter for DLL name")
     p_imp.add_argument("--scarlett-only", action="store_true", help="Show only key Scarlett/GDK/middleware DLLs")
+    gta6_paths.add_game_dir_arg(p_imp, suppress=True)
     p_imp.set_defaults(func=cmd_imports)
 
     p_rtti = sub.add_parser("rtti", help="Scan MSVC RTTI TypeDescriptors and namespace distribution.")
-    p_rtti.add_argument("exe", help="Path to game_scarlett_master.exe")
+    p_rtti.add_argument("exe", nargs="?", help=exe_help)
     p_rtti.add_argument("--list", action="store_true", help="Print all TypeDescriptor symbols")
+    gta6_paths.add_game_dir_arg(p_rtti, suppress=True)
     p_rtti.set_defaults(func=cmd_rtti)
 
     p_sub = sub.add_parser("subsystems", help="Survey RAGE 9 streaming stores, audio classes, VFS paths, and shader families.")
-    p_sub.add_argument("exe", help="Path to game_scarlett_master.exe")
+    p_sub.add_argument("exe", nargs="?", help=exe_help)
     p_sub.add_argument("--json", action="store_true", help="Output as JSON")
+    gta6_paths.add_game_dir_arg(p_sub, suppress=True)
     p_sub.set_defaults(func=cmd_subsystems)
 
     p_harv = sub.add_parser("harvest-strings", help="Harvest unique .rdata identifier tokens for hash resolution.")
-    p_harv.add_argument("exe", help="Path to game_scarlett_master.exe")
-    p_harv.add_argument("--out", help="Optional output path (e.g. in %%TEMP%%)")
+    p_harv.add_argument("exe", nargs="?", help=exe_help)
+    p_harv.add_argument("--out", nargs="?", const="", default=None, metavar="PATH",
+                        help="Also write the sorted token list to PATH (bare flag: "
+                             + gta6_paths.default_out_dir(TOOL, "<exe>_tokens.txt") + ")")
+    gta6_paths.add_game_dir_arg(p_harv, suppress=True)
     p_harv.set_defaults(func=cmd_harvest_strings)
 
     args = parser.parse_args(argv)
+    resolve_paths(args)
     return args.func(args)
 
 

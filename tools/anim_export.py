@@ -21,8 +21,17 @@ import json
 import math
 import os
 import struct
+import sys
 import zlib
 from collections import Counter
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "anim_export"
 
 
 # ---------------------------------------------------------------------------
@@ -1444,14 +1453,47 @@ def cmd_export(args):
     print("No matching resource found.")
 
 
+def _default_rel(args) -> str:
+    """Default archive for an omitted positional: audio.rpf in --mode audio, else anim.rpf."""
+    return "audio.rpf" if getattr(args, "mode", "auto") == "audio" else "anim.rpf"
+
+
+def default_export_path(args) -> str:
+    """D:\\GTA6-work\\anim_export\\<archive>_<OFFSET>[_s<stream>|_a<index>].<fmt>"""
+    stem = os.path.splitext(os.path.basename(args.rpf))[0]
+    name = f"{stem}_{int(args.offset, 0):X}"
+    if "audio" in stem.lower() or args.mode == "audio":
+        name += f"_s{args.stream}"
+    elif args.anim_name:
+        name += "_" + "".join(c if c.isalnum() or c in "-_." else "_" for c in args.anim_name)
+    else:
+        name += f"_a{args.anim_index}"
+    ext = args.format if args.format != "auto" else "glb"
+    return os.path.join(gta6_paths.default_out_dir(TOOL), f"{name}.{ext}")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, export --out, read-only guard."""
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, _default_rel(args))
+    if args.cmd == "export":
+        if args.skeleton_rpf:
+            args.skeleton_rpf = gta6_paths.resolve_archive(args.skeleton_rpf, gd, "packs.rpf")
+        if not args.out:
+            args.out = default_export_path(args)
+        gta6_paths.check_out_path(args.out, gd)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Decode, verify, and export RAGE 9 crBlockStream animations (including bucket[10] DPCM curves)"
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    rpf_help = "Path to anim.rpf or audio.rpf (default: <game-dir>\\anim.rpf, or audio.rpf with --mode audio)"
 
     p_ver = sub.add_parser("verify", help="Verify bucket[10] framing, continuity, and bounds across anim.rpf / audio.rpf")
-    p_ver.add_argument("rpf", help="Path to anim.rpf or audio.rpf")
+    p_ver.add_argument("rpf", nargs="?", help=rpf_help)
     p_ver.add_argument("--mode", choices=["auto", "anim", "audio"], default="auto")
     p_ver.add_argument("--offset", default="", help="Verify exact RSC or AWC offset (hex/dec)")
     p_ver.add_argument("--stream", type=int, default=-1, help="Filter AWC stream index (-1 = all)")
@@ -1461,20 +1503,22 @@ def main():
     p_ver.add_argument("--sample-mb", type=int, default=2)
     p_ver.add_argument("--limit", type=int, default=50, help="Max YCD / AWC-0x5C payloads to verify")
     p_ver.add_argument("--per-awc", type=int, default=16, help="Max 0x5C streams per AWC container")
+    gta6_paths.add_game_dir_arg(p_ver, suppress=True)
     p_ver.set_defaults(func=cmd_verify)
 
     p_ins = sub.add_parser("inspect", help="Inspect a single animation's bucket[10] channels and decoded samples")
-    p_ins.add_argument("rpf", help="Path to anim.rpf or audio.rpf")
+    p_ins.add_argument("rpf", nargs="?", help=rpf_help)
     p_ins.add_argument("--mode", choices=["auto", "anim", "audio"], default="auto")
     p_ins.add_argument("--offset", required=True, help="Exact RSC or AWC offset (hex/dec)")
     p_ins.add_argument("--stream", type=int, default=0, help="AWC stream index (audio mode)")
     p_ins.add_argument("--anim-index", type=int, default=0, help="Animation index within YCD")
     p_ins.add_argument("--channels", type=int, default=8, help="Max bucket[10] channels to print")
     p_ins.add_argument("--frames", type=int, default=8, help="Decoded sample frames to print per channel")
+    gta6_paths.add_game_dir_arg(p_ins, suppress=True)
     p_ins.set_defaults(func=cmd_inspect)
 
     p_exp = sub.add_parser("export", help="Export decoded multi-frame animation to .glb, .bvh, or .json")
-    p_exp.add_argument("rpf", help="Path to anim.rpf or audio.rpf")
+    p_exp.add_argument("rpf", nargs="?", help=rpf_help)
     p_exp.add_argument("--mode", choices=["auto", "anim", "audio"], default="auto")
     p_exp.add_argument("--offset", required=True, help="Exact RSC or AWC offset (hex/dec)")
     p_exp.add_argument("--stream", type=int, default=0, help="AWC stream index (audio mode)")
@@ -1483,10 +1527,15 @@ def main():
     p_exp.add_argument("--skeleton-rpf", default="", help="Optional RPF containing crSkeletonData")
     p_exp.add_argument("--skeleton-offset", default="", help="Optional RSC offset of crSkeletonData")
     p_exp.add_argument("--format", choices=["auto", "glb", "bvh", "json"], default="auto")
-    p_exp.add_argument("-o", "--out", required=True, help="Output file path (.glb, .bvh, or .json)")
+    p_exp.add_argument(
+        "-o", "--out", default=None, metavar="PATH",
+        help="Output file path (.glb, .bvh, or .json) (default: "
+             + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>_<s|a><n>.<fmt>") + ")")
+    gta6_paths.add_game_dir_arg(p_exp, suppress=True)
     p_exp.set_defaults(func=cmd_export)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

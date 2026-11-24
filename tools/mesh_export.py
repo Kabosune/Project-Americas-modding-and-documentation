@@ -3,7 +3,7 @@
 mesh_export.py - RAGE 9 3D Geometry, Physics Bounds & RT BVH4 Inspector / OBJ Exporter
 
 Standalone Python 3 (stdlib-only) CLI for inspecting and exporting RAGE 9 geometry from
-unencrypted RPF9-embedded RSC resources in d:\\Games\\GTA6:
+unencrypted RPF9-embedded RSC resources in the game dir (--game-dir; default env GTA6_DIR, else D:\\Games\\GTA6):
   - ydr  : Inspect / export rmcDrawable (.ydr) or pgDictionary<rmcDrawable> (.ydd) from levels.rpf
   - ybn  : Inspect / export phBoundComposite / phBoundBVH (.ybn) collision meshes from levels.rpf
   - bvh4 : Inspect / validate rage::rtBvh4Resource (0x81020006) BLAS topology & export AABB/OBB box
@@ -17,6 +17,16 @@ import re
 import struct
 import sys
 import zlib
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "mesh_export"
+DEFAULT_REL = "levels.rpf"
+BVH4_DEFAULT_REL = os.path.join("pack", "core_bvh4", "core_bvh4.rpf")
 
 
 # ---------------------------------------------------------------------------
@@ -961,40 +971,86 @@ def cmd_scan(args):
                         break
 
 
+def default_export_path(args) -> str:
+    """Bare --out target: D:\\GTA6-work\\mesh_export\\<archive>_<OFFSET>[_i<n>|_bounds].obj
+    (ydr --all: the directory <archive>_<OFFSET>)."""
+    name = f"{os.path.splitext(os.path.basename(args.rpf))[0]}_{parse_int(args.offset):X}"
+    if args.cmd == "ydr":
+        if args.all:
+            return os.path.join(gta6_paths.default_out_dir(TOOL), name)
+        if args.index:
+            name += f"_i{args.index}"
+    elif args.cmd == "bvh4":
+        name += "_bounds"
+    return os.path.join(gta6_paths.default_out_dir(TOOL), f"{name}.obj")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, bare --out, read-only guard.
+
+    Without --out, ydr/ybn/bvh4 only inspect (unchanged); a bare --out writes to default_export_path().
+    """
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, BVH4_DEFAULT_REL if args.cmd == "bvh4" else DEFAULT_REL)
+    out = getattr(args, "out", None)
+    if out is None:
+        return
+    if out == "":  # bare --out
+        args.out = default_export_path(args)
+        if args.cmd == "ydr" and args.all:  # keep directory semantics for a single-drawable .ydd
+            gta6_paths.ensure_out_dir(args.out, gd)
+    gta6_paths.check_out_path(args.out, gd)
+
+
+def _add_out(p, what: str) -> None:
+    p.add_argument("--out", nargs="?", const="", default=None, metavar="PATH",
+                   help=f"{what}; omit to only inspect (bare flag: "
+                        + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>.obj") + ")")
+
+
 def main():
     ap = argparse.ArgumentParser(description="RAGE 9 3D Geometry, Physics Bounds & RT BVH4 Inspector / OBJ Exporter")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    levels_help = gta6_paths.archive_help(DEFAULT_REL, "levels.rpf")
 
     p_ydr = sub.add_parser("ydr", help="Inspect/export rmcDrawable (.ydr) or pgDictionary<rmcDrawable> (.ydd)")
-    p_ydr.add_argument("rpf", help="Path to levels.rpf")
+    p_ydr.add_argument("rpf", nargs="?", help=levels_help)
     p_ydr.add_argument("--offset", required=True, help="Resource byte offset in RPF (hex 0x... or decimal)")
     p_ydr.add_argument("--lod", type=int, default=0, help="LOD level to decode (default: 0)")
     p_ydr.add_argument("--index", type=int, default=0, help="Drawable index inside .ydd (default: 0)")
     p_ydr.add_argument("--all", action="store_true", help="Export all drawables in a .ydd to --out directory")
-    p_ydr.add_argument("--out", help="Output .obj file path (or directory for .ydd --all)")
+    _add_out(p_ydr, "Output .obj file path (or directory for .ydd --all)")
+    gta6_paths.add_game_dir_arg(p_ydr, suppress=True)
     p_ydr.set_defaults(func=cmd_ydr)
 
     p_ybn = sub.add_parser("ybn", help="Inspect/export phBoundComposite / phBoundBVH (.ybn)")
-    p_ybn.add_argument("rpf", help="Path to levels.rpf")
+    p_ybn.add_argument("rpf", nargs="?", help=levels_help)
     p_ybn.add_argument("--offset", required=True, help="Resource byte offset in RPF (hex 0x... or decimal)")
-    p_ybn.add_argument("--out", help="Output .obj file path")
+    _add_out(p_ybn, "Output .obj file path")
+    gta6_paths.add_game_dir_arg(p_ybn, suppress=True)
     p_ybn.set_defaults(func=cmd_ybn)
 
     p_bvh = sub.add_parser("bvh4", help="Inspect/validate rage::rtBvh4Resource (0x81020006) & export AABB box")
-    p_bvh.add_argument("rpf", help="Path to core_bvh4.rpf or shared_minigame000_bvh4.rpf")
+    p_bvh.add_argument("rpf", nargs="?",
+                       help="Path to core_bvh4.rpf or shared_minigame000_bvh4.rpf (default: <game-dir>\\"
+                            + BVH4_DEFAULT_REL + ")")
     p_bvh.add_argument("--offset", required=True, help="Resource byte offset in RPF (hex 0x... or decimal)")
-    p_bvh.add_argument("--out", help="Optional output .obj file path for BLAS AABB bounding volume")
+    _add_out(p_bvh, "Optional output .obj file path for BLAS AABB bounding volume")
+    gta6_paths.add_game_dir_arg(p_bvh, suppress=True)
     p_bvh.set_defaults(func=cmd_bvh4)
 
     p_scan = sub.add_parser("scan", help="Scan an RPF9 window for exportable YDR/YDD/YBN/BVH4 offsets")
-    p_scan.add_argument("rpf", help="Path to RPF9 archive")
+    p_scan.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive"))
     p_scan.add_argument("--kind", choices=["all", "ydr", "ydd", "ybn", "bvh4"], default="all")
     p_scan.add_argument("--offset-mb", type=int, default=0, help="Start offset in MB")
     p_scan.add_argument("--max-mb", type=int, default=16, help="Window length in MB")
     p_scan.add_argument("--limit", type=int, default=15, help="Max results to print")
+    gta6_paths.add_game_dir_arg(p_scan, suppress=True)
     p_scan.set_defaults(func=cmd_scan)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

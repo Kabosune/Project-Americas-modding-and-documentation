@@ -33,6 +33,9 @@ if _THIS_DIR not in sys.path:
 
 import anim_export as ae  # noqa: E402
 import gltf_export as ge  # noqa: E402
+import gta6_paths  # noqa: E402
+
+TOOL = "rig_anim_export"
 
 
 # ---------------------------------------------------------------------------
@@ -1171,15 +1174,58 @@ def cmd_find_matches(args):
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+def default_combine_path(args) -> str:
+    """D:\\GTA6-work\\rig_anim_export\\<mesh archive>_<MESHOFF>[_i<n>][_a<ANIMOFF>][_f<FACIALOFF>s<n>].glb"""
+    name = f"{os.path.splitext(os.path.basename(args.mesh_rpf))[0]}_{ge.parse_int(args.mesh_offset):X}"
+    if args.mesh_index:
+        name += f"_i{args.mesh_index}"
+    if args.anim_offset:
+        name += f"_a{ge.parse_int(args.anim_offset):X}" + ("" if args.all_anims else f"i{args.anim_index}")
+    if args.facial_offset:
+        name += f"_f{ge.parse_int(args.facial_offset):X}s{args.facial_stream}"
+    return os.path.join(gta6_paths.default_out_dir(TOOL), f"{name}.glb")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archives under --game-dir, combine --out, read-only guard.
+
+    An archive option left out while its --*-offset is given defaults to the archive the docs use:
+    mesh/skeleton -> packs.rpf, anim -> anim.rpf, facial -> audio.rpf.
+    """
+    gd = args.game_dir
+
+    def arch(path, default_rel, needed=True):
+        return gta6_paths.resolve_archive(path, gd, default_rel) if (path or needed) else path
+
+    if args.cmd == "combine":
+        args.mesh_rpf = arch(args.mesh_rpf, "packs.rpf")
+        args.skeleton_rpf = arch(args.skeleton_rpf, "packs.rpf", bool(args.skeleton_offset))
+        args.anim_rpf = arch(args.anim_rpf, "anim.rpf", bool(args.anim_offset))
+        args.facial_rpf = arch(args.facial_rpf, "audio.rpf", bool(args.facial_offset))
+        if not args.out:
+            args.out = default_combine_path(args)
+        gta6_paths.check_out_path(args.out, gd)
+        return
+    default_rel = "audio.rpf" if getattr(args, "mode", "anim") == "audio" else "anim.rpf"
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, default_rel)
+    if args.cmd == "resolve-tracks":
+        args.skeleton_rpf = arch(args.skeleton_rpf, "packs.rpf", bool(args.skeleton_offset))
+    elif args.cmd == "find-matches":
+        args.skeleton_rpf = arch(args.skeleton_rpf, "packs.rpf")
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="RAGE 9 Unified Rigged-Animation (.glb) Assembler, crTags/crProperties Decoder & Track Matcher"
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    rpf_help = "Path to anim.rpf or audio.rpf (default: <game-dir>\\anim.rpf, or audio.rpf with --mode audio)"
 
     # combine
     pc = sub.add_parser("combine", help="Combine skinned mesh + skeleton + body/facial clips into validated .glb")
-    pc.add_argument("--mesh-rpf", required=True, help="RPF containing skinned .ydr/.ydd/.yft mesh")
+    pc.add_argument("--mesh-rpf", default="",
+                    help="RPF containing skinned .ydr/.ydd/.yft mesh (default: <game-dir>\\packs.rpf)")
     pc.add_argument("--mesh-offset", required=True, help="RSC offset of mesh resource (hex/dec)")
     pc.add_argument("--mesh-index", type=int, default=0, help="Drawable index inside .ydd (default 0)")
     pc.add_argument("--lod", type=int, default=0, help="LOD level (default 0)")
@@ -1195,12 +1241,15 @@ def main():
     pc.add_argument("--additive", action="store_true", help="Treat bone tracks as additive deltas (default: absolute)")
     pc.add_argument("--no-colors", action="store_true", help="Omit COLOR_0 vertex colors")
     pc.add_argument("--no-lbs-verify", action="store_true", help="Skip CPU LBS skinned vertex verification")
-    pc.add_argument("-o", "--out", required=True, help="Output .glb path")
+    pc.add_argument("-o", "--out", default=None, metavar="PATH",
+                    help="Output .glb path (default: "
+                         + gta6_paths.default_out_dir(TOOL, "<mesh archive>_<MESHOFF>[_a<ANIMOFF>][_f<FACIALOFF>].glb") + ")")
+    gta6_paths.add_game_dir_arg(pc, suppress=True)
     pc.set_defaults(func=cmd_combine)
 
     # inspect-tags
     pt = sub.add_parser("inspect-tags", help="Decode and dump crClip crProperties & crTags timelines")
-    pt.add_argument("rpf", help="Path to anim.rpf or audio.rpf")
+    pt.add_argument("rpf", nargs="?", help=rpf_help)
     pt.add_argument("--offset", required=True, help="Exact RSC (.ycd) or AWC offset (hex/dec)")
     pt.add_argument("--mode", choices=["auto", "anim", "audio"], default="auto")
     pt.add_argument("--stream", type=int, default=0, help="AWC stream index in audio mode (-1 = all)")
@@ -1208,11 +1257,12 @@ def main():
     pt.add_argument("--max-tags", type=int, default=32, help="Max tags to print per clip")
     pt.add_argument("--max-attrs", type=int, default=12, help="Max attributes to print per prop/tag")
     pt.add_argument("--json", action="store_true", help="Emit structured JSON instead of text")
+    gta6_paths.add_game_dir_arg(pt, suppress=True)
     pt.set_defaults(func=cmd_inspect_tags)
 
     # resolve-tracks
     pr = sub.add_parser("resolve-tracks", help="Report resolved vs unnamed crAnimation track type & bone hashes")
-    pr.add_argument("rpf", help="Path to anim.rpf or audio.rpf")
+    pr.add_argument("rpf", nargs="?", help=rpf_help)
     pr.add_argument("--mode", choices=["auto", "anim", "audio"], default="auto")
     pr.add_argument("--offset", default="", help="Inspect single RSC or AWC offset")
     pr.add_argument("--stream", type=int, default=-1, help="Filter AWC stream index (-1 = all)")
@@ -1224,12 +1274,14 @@ def main():
     pr.add_argument("--per-awc", type=int, default=4)
     pr.add_argument("--skeleton-rpf", default="", help="Optional skeleton RPF for bone name resolution")
     pr.add_argument("--skeleton-offset", default="", help="Optional skeleton RSC offset")
+    gta6_paths.add_game_dir_arg(pr, suppress=True)
     pr.set_defaults(func=cmd_resolve_tracks)
 
     # find-matches
     pf = sub.add_parser("find-matches", help="Find and rank anim.rpf clips matching a given crSkeletonData")
-    pf.add_argument("rpf", help="Path to anim.rpf")
-    pf.add_argument("--skeleton-rpf", required=True, help="RPF containing target crSkeletonData")
+    pf.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("anim.rpf", "anim.rpf"))
+    pf.add_argument("--skeleton-rpf", default="",
+                    help="RPF containing target crSkeletonData (default: <game-dir>\\packs.rpf)")
     pf.add_argument("--skeleton-offset", required=True, help="RSC offset of target crSkeletonData")
     pf.add_argument("--offset-mb", type=int, default=0)
     pf.add_argument("--max-mb", type=int, default=16)
@@ -1238,9 +1290,11 @@ def main():
     pf.add_argument("--limit", type=int, default=100, help="Max YCDs to scan")
     pf.add_argument("--min-bones", type=int, default=5, help="Minimum matched bone tracks")
     pf.add_argument("--top", type=int, default=15, help="Top matches to display")
+    gta6_paths.add_game_dir_arg(pf, suppress=True)
     pf.set_defaults(func=cmd_find_matches)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

@@ -38,6 +38,8 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | Families after merging equal-length co-installed pairs | **2,308** covering 12,558 vtables; 0 conflicts | `vtables --ctors --merge-ctors` |
 | Lone string slots in constant-stride struct arrays | **766** of 1,261 (98 chains; 64 reached via DIR64) | `strtables --periods` |
 | Folded trivial-stub leaves in DIR64 slots (`0x4810`/`0x4380`/`0x4870`) | **175,224** slots | `callers` |
+| C++ dynamic initializer list (`.CRT$XCU`, iterated by `0x056A1D54`) | **1,114** slots at `0x0678F688`; 720 call `atexit`-like `0x055DCC0C` | `ptrrun --calls-to` |
+| Handlers stored into `.bss` tables by bulk loaders (≥ 100 each) | **19,863** exclusive of 20,641 (96%; control 51%) | `registrars` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -688,6 +690,44 @@ Every COL-less vtable is split as in §2.3. Each slot that points at a name-acce
 - **Constructor string hints:** Strings referenced by installers (same filter as `--hints`, installers with ≤ 4 vtables) label 139 vtables. Only 1 of the 5 named vtables with a constructor hint agrees with its name, so these hints are weak. The most common are `UNNAMED_CHARACTER` (6), `QR_CODE_TXD`, `atMemoryPool`, `americas` and `rockstar_message` (4 each).
 - **Hypothesis:** Shared-slot families are mostly correct where they link, but the purity test only covers the 39 families that hold a named vtable. Above cap 64, the largest family jumps to 837, which suggests that generic shared helpers start bridging unrelated hierarchies.
 
+### 4.11 Startup code and runtime-built handler tables (`registrars`, `bounded`, `codechains`)
+This section looks for where the engine registers handlers, such as script natives, commands and factories. It also maps the CRT startup lists that run that code.
+
+**C++ dynamic initializers.**
+- **The list:** `ptrrun 0x0678F688 --calls-to 0x055DCC0C` shows a 1,114-slot `.rdata` run of code pointers (728 leaves, 385 `.pdata` functions, 1 other code).
+  - **Contents:** 1,113 distinct targets, 952 of 1,113 consecutive pairs ascending, and no RIP reference to its first slot or to anything inside.
+  - **The iterator:** One function, `0x056A1D54`–`0x056A1EC5`, RIP-references both the qword *before* the run (`0x0678F680`) and the end (`0x06791958`). That is the `_initterm(__xc_a, __xc_z)` pattern: the null sentinels have no relocation, so they are not part of the DIR64 run.
+  - **Hypothesis:** `0x0678F688` is `.CRT$XCU`, the per-translation-unit C++ dynamic initializers. The same iterator also bounds the 3-slot run `0x067919F0`, which is probably a second CRT list (`bounded`).
+- **`atexit`:** `0x055DCC0C` (23 bytes) is called from 6,270 `E8` sites in 1,057 functions, plus 579 `E9` tail jumps. 720 of the 1,113 initializers call or tail-jump to it, against 1,558 callers in the whole image.
+  - **Hypothesis:** `0x055DCC0C` is `atexit` (or `_onexit`). Initializers of globals with non-trivial destructors register the destructor there. This is why it tops the naive "one callee, many code addresses" ranking.
+- **Bounded tables:** `bounded` scans all 65,718 DIR64 runs for tables whose start−8 and end are referenced by the same function. It finds 43. Apart from the two CRT lists, they are small `.data` arrays iterated by `0x05E9D2A0` (20,355 bytes) and `0x05EA23C0`. One false positive is a vtable whose neighbours happen to be referenced together: `0x066503A0`, 165 slots, which contains the folded stubs.
+
+**No static native table.**
+- **What a static table would look like:** A static `{u64 hash, handler}` array would put one relocated code pointer every `0x10` bytes, with the hash qwords unrelocated.
+- **What `codechains` finds:** Only 255 lone code-pointer slots (1-slot runs) exist in the whole image. They form just 5 constant-stride chains of ≥ 8, the longest being 32 records (`0x066237B8`, stride `0x10`).
+- **Conclusion:** No static native table exists in this file. This agrees with §2.3, where the five largest runs turned out to be vtables.
+
+**Runtime-built handler tables.**
+- **How they were found:** `registrars` ranks functions by the number of *distinct code addresses* they load with `lea`.
+- **Counts:** 74 functions load ≥ 100, 8 load ≥ 500, and 1 loads ≥ 1,000.
+- **Exclusive addresses:** Across the 74, 20,641 addresses are loaded, and 19,863 (96%) are *exclusive*: no other function loads them, nothing calls them with `E8`, and no DIR64 slot holds them. The control (functions loading < 100) has 68,400 loaded and 35,202 (51%) exclusive.
+- **Who the loaders are:** 59 of the 74 are entries of the initializer table above. 7 make no `E8` call at all.
+
+| Loader | Size | Code addresses (exclusive) | `E8` calls | Densest `.bss` block written | Initializer slot |
+| :--- | ---: | ---: | ---: | :--- | :--- |
+| `0x05E15980` | 47,898 | 1,619 (1,618) | 1 (to `0x055DCC0C`) | `0x09DBE8D8`–`0x09DC23F8`, 1,892 targets | 209 |
+| `0x05F1C8E0` (leaf) | 31,840 | 977 (971) | 0 | `0x09E31308`–`0x09E321C8`, 452 targets | 221 |
+| `0x05C287E0` | 29,929 | 897 (892) | 37 | `0x09AA1050`–`0x09AA1950`, 284 targets | 194 |
+| `0x02AB3D70` | 46,353 | 864 (855) | 256 | `0x07BD29A0`–`0x07BD4830`, 963 targets | 63 |
+| `0x05EE3850` (leaf) | 24,816 | 860 (857) | 0 | `0x08F00B30`–`0x08F01DD0`, 596 targets | 122 |
+| `0x05F2C920` (leaf) | 18,272 | 482 (479) | 0 | `0x09FE7EE0`–`0x09FE9128`, 568 targets | 245 |
+
+Block ends are exclusive. Initializer slots come from `callers <loader> --leaf-sources e8,ptr`. The leaf rows need `e8,ptr`: with `e8` only, those addresses resolve to a different, enclosing leaf.
+
+- **What these functions do:** They store the addresses of hundreds of `.pdata` functions into dense `.bss` blocks, at 8-byte steps (`0x05E15980`: 3,441 of its 3,477 `.data`/`.bss` targets are 8 bytes apart). Each of those functions is referenced nowhere else.
+- **Hypothesis:** These are the runtime registries. The script-native table is the most likely large one, alongside command, event and parser callback tables. The 19,863 exclusive handlers are more than a native count alone, so several registries are mixed in.
+- **Possible next steps:** Separating them would need the hash immediates, which this tool deliberately does not decode, or a link from each `.bss` block to its lookup function (`xref` on the block start).
+
 ---
 
 ## 5. Verification
@@ -818,6 +858,19 @@ python -B tools/exe_addrmap.py vtables --hierarchy --hier-probe 0x0673CB10 0x062
 # -> 869 families >= 3; 32,197 edges; rooted 51; chain 1:679 2:125 3:33 4:10 5:7 >=6:15; named check 1/1
 # -> consensus: 393 of 869 full match; overridden median 67% (41% / 83%); probe rows = table 4.10
 python -B tools/exe_addrmap.py vtables --hierarchy --base-min 0.8 --limit 0   # 14,064 edges; rooted 22; chain 1:769 2:76 3:13 4:4 5:2 >=6:5
+python -B tools/exe_addrmap.py ptrrun 0x0678F688 --calls-to 0x055DCC0C
+# -> 1,114 slots (leaf 728, func 385, code 1); 1,113 distinct; 952/1,113 ascending; 0 refs to start/inside
+# -> start-8 and end both referenced by 0x056A1D54-0x056A1EC5; 720 of 1,113 targets call/jump to 0x055DCC0C (1,558 callers)
+python -B tools/exe_addrmap.py callers 0x055DCC0C --leaf-sources e8,ptr --limit 0   # 23 B; 6,270 E8 from 1,057 fns; 579 E9
+python -B tools/exe_addrmap.py xref 0x0678F680   # 1 hit in 0x056A1D54 (same for 0x06791958)
+python -B tools/exe_addrmap.py bounded   # 65,718 runs, 43 bounded; 0x0678F688 + 0x067919F0 (0x056A1D54); 0x066503A0 (vtable); .data 0x05E9D2A0 / 0x05EA23C0
+python -B tools/exe_addrmap.py codechains   # 255 lone code slots; 5 chains (118 slots), longest 0x066237B8 stride 0x10 x32
+python -B tools/exe_addrmap.py registrars --init-table --limit 25
+# -> 283,324 functions with E8; score >= 50: 55, >= 200: 2, max 300; 15 routines, top 0x055DCC0C (19 registrars, 2,269 / 6,270 sites)
+# -> loaders >= 100 code addresses 74, >= 500 8, >= 1000 1; 20,641 loaded, 19,863 exclusive (96%), 7 with no E8;
+#    control < 100: 68,400 / 35,202 (51%); 59 of 74 in the initializer table; table 4.11 rows
+python -B tools/exe_addrmap.py callers 0x05E15980   # ptr slot 0x0678FD10 = 0x0678F688 index 209 (0x05C287E0: index 194)
+python -B tools/exe_addrmap.py callers 0x02AB3D70 --leaf-sources e8,ptr   # index 63 (0x05F1C8E0: 221, 0x05EE3850: 122, 0x05F2C920: 245)
 python -B tools/exe_addrmap.py vtables --ctors --limit 0
 # -> installers 25,761 of 25,817 (43,515 functions); per vtable 1:11,231 2:11,079 >=3:3,451
 # -> per installer 1:35,896 2:5,171 3:1,056 4:384 5:178 >=6:830
@@ -853,7 +906,7 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
    - **Constructors:** Tried, and weak (139 hints, `--ctors`). Co-installation is the stronger use of constructors: it is a second inheritance signal (14.7% agreement with shared-slot families, against a 0.1% control).
    - **Next:** Merge co-installed pairs into the families only where both vtables also have compatible lengths (derived ≥ base). Measure the result with the same accessor-index purity check.
    Every such label stays a **Hypothesis:**.
-4. **The 2,231-slot pointer run: resolved.** It is not a script-native handler table. `ptrrun 0x0650A6F0` shows about 223 back-to-back vtables: 826 RIP references from 430 functions land inside the run, it has 223 split-vtable starts and a kind period of 10, and 653 of its slots hold the folded stub `0x00004380`. The next four largest runs look the same (§2.3). The script-native table is therefore still unlocated. **Hypothesis:** It is built at runtime by registration calls, not stored as a static `.rdata` array.
+4. **The 2,231-slot pointer run: resolved.** It is not a script-native handler table. `ptrrun 0x0650A6F0` shows about 223 back-to-back vtables: 826 RIP references from 430 functions land inside the run, it has 223 split-vtable starts and a kind period of 10, and 653 of its slots hold the folded stub `0x00004380`. The next four largest runs look the same (§2.3). The script-native table is not a static array: `codechains` finds only 255 lone code slots image-wide. §4.11 finds runtime-built handler tables instead: 74 functions, mostly C++ initializers, store 19,863 exclusive handler addresses into dense `.bss` blocks. **Hypothesis:** The native table is one of those blocks. Confirming which one needs the lookup function that reads each block.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
 6. **Functions outside `.pdata`.** Resolved for both sample addresses.
    - **`0x04A24A14`:** It is in leaf `0x04A24A10`, which `0x04A248B0` calls.

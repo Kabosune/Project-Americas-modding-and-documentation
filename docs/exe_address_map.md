@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots [--split-vtables]`, `vtables`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -33,6 +33,8 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | 16-aligned DIR64 targets in `.pdata` gaps (pointer-reached code) | **45,446** of 45,453 (44,196 not an `E8` leaf start) | `leaves` |
 | Leaf starts, all sources (`e8`+`e9`+`ptr`+`rip`, 16-aligned) | **142,432** (101,352 with `e8,ptr`) | `leaves --leaf-sources` |
 | `E9` jumps landing on a `.pdata` start (tail calls) | **68,525** (control: 49); 17,253 end their function | `leaves` |
+| Vtables split at RIP-referenced slots | **25,817** (10,824 were merged into a neighbour); 117 labeled by a name accessor | `vtables` |
+| Shared-slot vtable families (cap 32) | **1,795** covering 10,702 vtables; 0 accessor-index conflicts | `vtables` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -88,6 +90,14 @@ Each entry is 12 bytes. 299,257 entries span RVA `0x00001000`..`0x05F3FBB0`.
 - **Candidate count:** 14,903 `.rdata` vtable candidates have no COL. A candidate is a RIP-referenced, 8-aligned qword pointing into `.text`, whose previous qword does not.
 - **Slot counts:** Median 11 slots; 9,081 candidates have 10 or more.
 - **Hypothesis:** Most are vtables of RAGE game classes. The largest runs (up to 2,231 slots) are more likely flat function-pointer tables than vtables.
+
+**Split vtables (`vtables`).**
+- **Why candidates merge:** A COL-less vtable has no COL pointer in front of it. Back-to-back vtables therefore read as one candidate under the rule "previous qword does not point into `.text`".
+- **The split rule:** `split_vtables` starts a vtable at *every* RIP-referenced, 8-aligned `.rdata` qword that points into `.text`, since constructors load each vtable's own start. A vtable ends at the next start or at the first qword that does not point into `.text`.
+- **Counts:** This gives 25,817 vtables, against 14,993 merged candidates (both counts include the COL vtables). 10,824 of the starts sit directly after another code pointer, so they were merged before.
+- **Slot counts:** Median 9 slots; 11,776 have ≥ 10; maximum 530.
+- **Possible false splits:** 700 vtables have 1 slot and 2,723 have 2. 2,476 pieces of 1–2 slots are directly followed by another start. That is an upper bound on false splits from a RIP reference into the middle of a vtable. **Hypothesis:** Most are real small classes, such as interfaces with only a virtual destructor.
+- **Validation:** The named families of §4.9 come out with one fixed accessor slot each (§4.10): `ptxu_`/`ptxd_` 30/30 at index 5 of 20-slot vtables, and AI behaviours 15/15 at index 10 of 12-slot vtables.
 
 ### 2.4 RIP-relative operand index
 `xref`, `globals` and `rtti` share one index of `[rip+disp32]` operands in `.text`.
@@ -252,6 +262,13 @@ All three accept any address inside a `.pdata` function or an `E8`-called leaf r
    2. Finds the DIR64 slots that hold each owner's start, and maps each slot to its index inside the enclosing RIP-referenced vtable candidate (`count_anonymous_vtables`, §2.3).
    3. Reports the most common difference between indices in one candidate.
    - **Why the stride matters:** A candidate stops only where the previous qword does not point into `.text`. Back-to-back vtables therefore merge into one candidate, and the stride is the vtable length. `index mod stride` is then the slot within each vtable.
+   - **`--split-vtables`:** Indexes into the split vtables of step 7 instead. For example, `vslots "^ptxu_" --split-vtables` gives 27 vtables, all at index 5.
+7. **`vtables`:**
+   1. `split_vtables` (§2.3).
+   2. `name_accessors`: leaf ranges ≤ `--max-size` with exactly one RIP operand that points at an identifier C-string.
+   3. Each vtable slot is read, and slots holding an accessor become labels.
+   4. Families are built with union-find over slot targets that occur at a single index in 2..`--cap` vtables.
+   5. Output is `vtables_split.csv`: vtable RVA, slots, merged flag, family RVA (lowest member) and size, accessor indices/RVAs and labels.
 
 **`globals` labels.**
 - **How they're picked:** Each global is labeled with the identifier-like `.rdata` string (6+ characters, containing a 4+ letter word) that is co-referenced most often by the functions touching that global.
@@ -536,6 +553,53 @@ Some classes return their type name from a tiny virtual method that has no `.pda
 - **Stream backends:** `TcpIp`, `GrowBuffer`, `DStorage` and `RawStreamer` are all at index 62 of their own candidates.
   - **Hypothesis:** These are file-device / stream-backend classes that share a base vtable, with the name accessor at slot 62.
 
+The indices above are positions inside *merged* candidates. §4.10 replaces them with per-vtable indices.
+
+### 4.10 Vtable families (`vtables`)
+Every COL-less vtable is split as in §2.3. Each slot that points at a name-accessor leaf labels the vtable. A name accessor is a leaf range (sources `e8,ptr`) of ≤ 16 bytes with exactly one RIP operand, and that operand points at an identifier C-string of ≥ 3 characters.
+
+**Labels.**
+- **Accessors found:** 105 name-accessor leaves, 96 of them in a vtable slot.
+- **Labeled vtables:** 117 of 25,817 (11 have more than one accessor).
+- **Sensitivity:** Labeling barely depends on the settings. It gives 117–119 vtables for `--leaf-sources e8,ptr`/`all` with `--max-size` 16, 32 or 128. `e8` alone labels 0, because every accessor is pointer-reached.
+- **Hypothesis:** Most classes in this build carry no plaintext name, which is why only 0.5% of vtables get a label.
+
+**Name families: same vtable length, same accessor slot.** Families with ≥ 2 vtables:
+
+| Slots | Accessor index | Vtables | Names (accessor leaf) | Hypothesis |
+| ---: | ---: | ---: | :--- | :--- |
+| 20 | 5 | 30 | 27 `ptxu_*`, `ptxd_Model`/`Sprite`/`Trail` | Particle behaviour base class with a name getter at slot 5 |
+| 29 / 28 | 25 | 20 / 6 | `Event` (one shared leaf `0x04D413E0` in all 24 named vtables at index 25), plus `NetStatusEvent`, `TimerEvent` | Event class hierarchy; most subclasses inherit the base name getter |
+| 12 | 10 | 16 | `Scenario`, `InteriorCover`, `Hide`, …, `GameShapeEscape` (`0x06402350`…`0x06402840`), `Cower`, `Traffic` | Ped behaviour / flee-context classes |
+| 13 / 14 | 3 | 8 / 5 | `Base`, `GetTitle`, `GetMember`, `PostMember`, `DeleteMember`, `GetGlobal`, `GetSimpleHosted`, `PostSimpleHosted`, `UNKNOWN` | Web-API request classes (method + resource kind) |
+| 81 | 62 | 6 | `DStorage`, `TcpIp`, `Local`, `Memory`, `Count`, `GrowBuffer` (+ `RawStreamer`, 130 slots, also index 62) | File-device family (`fiDevice`-style) |
+| 70 | 68 | 5 | `bindParam`, `earlyParam`, `penaltyParam`, `resetParam` (+ type name at 69) | Configurable rule classes |
+| 15 | 7 | 4 | `Gameplay`, `Transport`, `Vehicles`, `Weapons` (+ shared `_common` at 8, `*info` at 11) | Data-category descriptors |
+| 5 | 4 | 3 | `NAME_NOT_AVAILABLE` (shared leaf) | — |
+| 7 | 4 | 2 | `CircularZone`, `RectangularZone` | Zone shapes |
+| 8 | 1 | 2 | `StatUpdate`, `gtri` | — |
+
+**Grouping by shared slots (no strings needed).**
+- **Rule:** Two vtables are linked when they hold the same function at the same index. That is how an inherited, non-overridden virtual looks.
+- **Identical-code folding:** The linker folds identical stubs (`return 0`, empty bodies) into one function shared by unrelated classes. A slot target therefore links only if two things hold:
+  - it occurs at a single index across all vtables;
+  - at most `--cap` vtables hold it (default 32).
+- **Inputs:** There are 93,040 distinct slot targets. 90,813 of them occur at a single index, and 9,611 qualify as links.
+- **Result (cap 32):** 1,795 families with ≥ 2 vtables, covering 10,702 of the 25,817 vtables. The largest have 177, 150, 140, 113 and 102 vtables.
+
+| `--cap` | Families (≥ 2) | Vtables covered | Largest | Accessor-index conflicts | Vtables in a family with a named member |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 2,138 | 7,934 | 57 | 0 of 51 | 172 |
+| 32 | 1,795 | 10,702 | 177 | 0 of 39 | 227 |
+| 64 | 1,593 | 12,339 | 242 | 0 of 39 | 333 |
+| 256 | 1,373 | 14,746 | 837 | 0 of 39 | 512 |
+
+**Purity check against the name labels.**
+- **Definition:** A conflict is a family whose named members share no accessor index. There are none at any cap.
+- **Families with more than one name family (7):** In each, the members agree on the accessor index and the vtable lengths differ by one or two slots. That fits a derived class adding virtuals (`Event` 28/29, rules 70/71, web API 13/14, devices 81/130, …).
+- **What grouping misses:** Particle behaviours split into 9 families (largest 10) and AI behaviours into 15. Those classes override every non-stub method, so nothing inherited links them. Only names reunite them.
+- **Hypothesis:** Shared-slot families are mostly correct where they link, but the purity test only covers the 39 families that hold a named vtable. Above cap 64, the largest family jumps to 837, which suggests that generic shared helpers start bridging unrelated hierarchies.
+
 ---
 
 ## 5. Verification
@@ -626,6 +690,21 @@ python -B tools/exe_addrmap.py vslots "^ptxd_"   # 3 leaves in 0x066D16F8 idx 26
 python -B tools/exe_addrmap.py vslots "^[A-Za-z_][A-Za-z0-9_:]{3,}$" --leaf-only --limit 200
 # -> 12,578 strings, 1,875 owners (144 leaves), 161 leaf rows, 98 owners in a vtable; sizes 16x114 48x12 32x12 64x9;
 #    90 16-byte one-string vtable leaves; family rows in 4.9 (0x064022F0, 0x063C8Fxx, 0x0639xxxx, index 62 backends)
+python -B tools/exe_addrmap.py vtables --limit 0
+# -> 14,993 merged candidates; 25,817 split vtables, 10,824 merged; median 9, >= 10 11,776, max 530; 1-slot 700, 2-slot 2,723; 2,476 tiny pieces
+# -> 105 accessors, 96 in a slot; 117 labeled (11 multi); 12 name families / 107 vtables (table 4.10)
+# -> 93,040 slot targets, 90,813 single-index, 9,611 links; 1,795 families / 10,702 vtables, largest 177; 0 of 39 conflicts; 227 reached
+python -B tools/exe_addrmap.py vtables --cap 8 --limit 0     # 2,138 / 7,934, largest 57; 0 of 51; 172
+python -B tools/exe_addrmap.py vtables --cap 64 --limit 0    # 1,593 / 12,339, largest 242; 0 of 39; 333
+python -B tools/exe_addrmap.py vtables --cap 256 --limit 0   # 1,373 / 14,746, largest 837; 0 of 39; 512
+python -B tools/exe_addrmap.py vtables --leaf-sources all --limit 0       # 107 accessors, 119 labeled
+python -B tools/exe_addrmap.py vtables --leaf-sources e8 --limit 0        # 5 accessors, 0 labeled
+python -B tools/exe_addrmap.py vtables --max-size 128 --limit 0           # 113 accessors, 118 labeled
+python -B tools/exe_addrmap.py vtables --grep "^ptxu_" --limit 30         # 27 vtables, index 5x27, slots 20x27
+python -B tools/exe_addrmap.py vtables --grep "^Event$" --limit 30        # 24 vtables, index 25x24 (leaf 0x04D413E0), slots 29x18 28x6
+python -B tools/exe_addrmap.py vtables --grep "^(Count|Local|Memory|TcpIp|GrowBuffer|DStorage|RawStreamer)$"   # 7, index 62x7, 81x6 130x1
+python -B tools/exe_addrmap.py vtables --grep "^(Gameplay|Transport|Vehicles|Weapons)$"   # 4, index 7, 15 slots; _common/ *info at 8/11
+python -B tools/exe_addrmap.py vslots "^ptxu_" --split-vtables --limit 0  # 27 candidates, index 5x27
 python -B -m unittest tests.test_help   # --help for every tool without the game
 ```
 
@@ -649,7 +728,10 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 
 1. **Recall of the xref scan is unmeasured.** The opcode-shape filter rejects about 1.08M of the 2.42M candidate bytes. Some of those are real `[rip+disp32]` operands with uncommon opcodes (for example EVEX, `F6`/`F7` non-TEST forms, or 3DNow), so an `xref` with zero hits does not prove a string is unreferenced. Measuring recall would need an instruction-length decoder, which is out of scope for an addresses-only tool.
 2. **Most pointer tables have no static owner.** Of 2,814 string pointer tables, 270 have a RIP-relative reference to their run start. Splitting runs at slot-kind changes (§2.5) was measured and does not fix this: the best result is 274 tables owned by either view. Splitting at every change *lowers* the count to 152, because most string slots are fields of mixed records. Of the 2,544 unowned tables, 70 are reached through a second DIR64 pointer and 80 through a RIP reference to a later slot. **Hypothesis:** The remaining ~2,400 are reached through a register base plus offset (for example a record inside a larger `.rdata` struct), which an addresses-only scan cannot see. Next steps: follow the DIR64 pointer to the 70 tables, and add a stride check that recognises record arrays (`{str, code}` repeating).
-3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**. `vslots` (§4.9) starts on this from the string side. 90 name-accessor leaves already label vtables in the particle, AI-behaviour, zone and stream-backend families. A next step is to run `vslots` over all 14.9k candidates and label each one by its accessor leaf.
+3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**. `vtables` (§4.10) now splits the candidates into 25,817 vtables and labels 117 of them by name-accessor leaves. It also groups 10,702 of them into 1,795 shared-slot families. Most vtables still have no name. Next steps:
+   - **Spread labels to whole families:** 227 vtables share a family with a named one.
+   - **Use other evidence:** strings referenced by a vtable's larger methods (`refs` on each slot, as `globals` does for data), or the vtable's constructors (`xref <vtable>`).
+   Every such label stays a **Hypothesis:**.
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
 6. **Functions outside `.pdata`.** Resolved for both sample addresses.
@@ -659,4 +741,8 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
    - **Still open, default source:** `e8,ptr` is not the default, so that the earlier counts stay reproducible. **Hypothesis:** It is the better default. Making it the default would change the §2.8 `e8` numbers, so that is a separate decision for the integrator.
 7. **No address evidence for store↔extension links.** None of the 35 links is backed by an address relationship: no store's name function or caller references its extension string. The registry is probably consumed by index or by hash elsewhere, so confirming a link would need a different kind of evidence, such as pairing each RPF9 entry's extension with the store that loads it in a format doc. Until then, every row in §4.8 stays **Hypothesis:**.
 8. **Tail jumps are only in `callers`.** `E9` jumps onto function starts are listed as `jmp` rows, but `callees` and `--with-leaves` count `E8` only. Only 17,253 of the 68,525 jump sites end their function. The rest are not verified as tail calls: they could be jumps into a function's first block from a cold fragment.
-9. **Vtable candidates merge back-to-back vtables.** `vslots` recovers the vtable length as the most common index stride, but the slot offset within it (for example 5 vs 6 for the particle families) depends on where the merged candidate starts. Splitting candidates at RIP-referenced slots, since constructors load each vtable's own start, would give true per-vtable indices.
+9. **Vtable boundaries.** Splitting at RIP-referenced slots (§2.3) fixes the merged-candidate offsets: the particle families now sit at index 5 in all 30 vtables. Two problems remain:
+   - **Never-referenced starts:** A vtable whose start is never RIP-referenced stays merged into its neighbour. For example, `RawStreamer`'s 130-slot vtable `0x0631CDD0` holds its accessor at both 62 and 103.
+   - **False splits:** Up to 2,476 short pieces may be false splits.
+   - **Possible fix:** Constructors usually store the vtable through a register, so pairing each `lea` of a vtable with the function that does it (`xref`) could confirm the true starts.
+10. **Family grouping depends on `--cap`.** No conflicts were found at any cap, but the check only covers named families. The jump to an 837-vtable family at cap 256 is a sign of over-merging. A stronger check would require two shared slots per link, or compare slot-count compatibility (a derived class is never shorter than its base).

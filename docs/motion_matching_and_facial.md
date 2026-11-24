@@ -12,7 +12,7 @@ Cross-referencing `.rdata` extension registrations (`.zmmd`/`.zpmd`/`.zfid`/`.zj
 
 | Streaming Store | Extension | Container / Format | Verified Archive Region | Empirical Count |
 | :--- | :---: | :--- | :--- | ---: |
-| **`AnimSceneStore` / `AnimSceneDictionaryStore`** | `#asc` / `#ascd` | RSC-wrapped `0DRPz` (`PRD0` v122; roots `0x1EBDDB5B` / `0x233FA41B`) | `anim.rpf @ 0x000014000..0x01AD58FFF` | `6,201+` sampled (`~429 MiB`) |
+| **`AnimSceneStore` / `AnimSceneDictionaryStore`** | `#as` / `#ascd` | RSC-wrapped `0DRPz` (`PRD0` v122; roots `0x1EBDDB5B` / `0x233FA41B`) | `anim.rpf @ 0x000014000..0x01AD58FFF` | `6,201+` sampled (`~429 MiB`) |
 | **`FrameFilterStore`** | `#fd` / `.zfd` | `pgDictionary<crFrameFilter>` (`.iff`) | `anim.rpf @ 0x01AD59000..0x01AD68FFF` | **`7`** dicts (**`306`** filters) |
 | **`ClipStore`** | `#cd` / `.zcd` | `crClipDictionary` (+ `mega_*` megadicts) | `anim.rpf @ 0x01AD94000..0x1018BCFFF` | *(see [anim_skeletons_clips.md](anim_skeletons_clips.md))* |
 | **`JointLimitDictStore`** | `#jd` / `.zjd` | `pgDictionary<crJointData>` | `anim.rpf @ 0x0F9D00000..0x0F9D02FFF` | **`3`** dicts (**`14`** sets / **`180`** limits) |
@@ -21,11 +21,17 @@ Cross-referencing `.rdata` extension registrations (`.zmmd`/`.zpmd`/`.zfid`/`.zj
 | **`PoseMatcherStore`** | `#pmd` / `.zpmd` | `atMap` dictionary of `.pmdb` | `anim.rpf @ 0x105AF5000` | **`1`** database (`standard_poses@male`) |
 | **`RigStore`** | `#rd` / `.zrd` | `atMap` dictionary of `RIG\x02` + `RIG0` graphs | `anim.rpf @ 0x105AF8000..0x10608B000` | **`4`** dicts (**`3,897 / 3,897`** `RIG0`) |
 | **`crRigSetManager`** | `RBF0` | Multi-chunk zlib `RBF0` (`rage__crRigSetManager`) | `anim.rpf @ 0x106B5F000` | **`1,126`** rigsets / **`3,669`** rig paths |
-| **`ComputeGraphStore`** | RSC | `0PDP00DD` bytecode + scratch/param/const sizes | `packs.rpf @ 0x00008000..0x00010000` | **`9`** compute graphs |
-| **`ComputeGraphConstantsStore` / GPU LUTs** | RSC | `0PP0DD0D` + `0x60000000` physical `float16` buffer | `packs.rpf @ 0x00011000..0x0026E000`+ | **`68`** in header region |
+| **`ComputeGraphStore`** | `#cg` (Hypothesis) / RSC | `0PDP00DD` bytecode + scratch/param/const sizes | `packs.rpf @ 0x00008000..0x00010000` | **`9`** compute graphs |
+| **`ComputeGraphConstantsStore` / GPU LUTs** | `#cgc` (Hypothesis) / RSC | `0PP0DD0D` + `0x60000000` physical `float16` buffer | `packs.rpf @ 0x00011000..0x0026E000`+ | **`68`** in header region |
 | **Virtual LUT / Index Tables** | RSC | `0P0PDDDD` (`71–206 KiB` virtual tables) | `packs.rpf @ 0x00061000..0x000B9000` | **`25`** tables |
-| **Facial DOF Setup (`FacialIdentity` / `LegacyFaceEngine`)** | `#fid` / RSC | `0PDDPDPD` `FacialTranslation` (`0x364D3BDB`) map | `packs.rpf @ 0x002D8000..0x00304000` | **`45`** setups (`74` or `107` DOFs) |
+| **Facial DOF Setup (`FacialIdentity` / `LegacyFaceEngine`)** | `#fid` or `#lfc` (Hypothesis) / RSC | `0PDDPDPD` `FacialTranslation` (`0x364D3BDB`) map | `packs.rpf @ 0x002D8000..0x00304000` | **`45`** setups (`74` or `107` DOFs) |
 | **`SecMotion` Hair Bound Modifiers** | `RBF0` | `RBF0` (`rage__crsmHairBoundModifierDatabase`) | `packs.rpf @ 0x11DFD8200` | Verified (`215 B` uncomp) |
+
+**Extension column (checked in T018, commands in §7.1):**
+- **`AnimSceneStore` is `#as`, not `#asc`.** The extension registry at `.rdata` `0x0618D9A0` holds `zas`/`ias`/`#as` (slots 31/83/135) and `zascd`/`iascd`/`#ascd` (52/104/156, `AnimSceneDictionaryStore`). No `.rdata` string is `#asc`, `zasc` or `iasc`; the only strings containing `#asc`/`zasc`/`iasc` are `#ascript`/`zascript`/`iascript` (slots 138/34/86). The registry also has `#asd`/`zasd` (slots 144/40), which `exe_address_map.md` §4.8 pairs with `AnimScriptDataStore`.
+- **Other extensions in this table are all in the registry** as both `z` and `#` forms: `fd`, `cd`, `jd`, `mmd`, `pmd`, `rd`, `fid`, `lfc`, `cg`, `cgc`, `as`, `ascd` (24 strings, plus `tsl`, `asd` and `ascript` checked by the same command).
+- **The store↔extension pairing itself is name-based.** `exe_addrmap.py stores` finds **0 of 35** links where the store's name function or its caller references the extension string. Every pairing in this column is therefore **Hypothesis:** by RAGE suffix convention (`FrameFilterStore`→`fd`, `RigStore`→`rd`, …), even where the extension string is verified. `ComputeGraphStore`→`#cg`, `ComputeGraphConstantsStore`→`#cgc` and `LegacyFaceEngineSetupStore`→`#lfc` come from that table; which of `#fid`/`#lfc` the `0PDDPDPD` facial setups use is not known.
+- **No archive-side confirmation.** RPF9 TOCs are encrypted ([rpf9.md](rpf9.md)), so entry names and extensions cannot be listed. A raw byte scan of `anim.rpf` and `common.rpf` finds **0** `<name>.{#,z,i}as[c|cd|d|cript]` tokens. The **267** unencrypted XML chunks `rpf9_scan.py xml` extracts from `common.rpf` contain **0** such tokens; they name **30** distinct `platform:/anim/animscenes/*.rpf` archives, without per-file extensions.
 
 > [!NOTE]
 > **RAGE 9 `atString` Small String Optimization (SSO):** Across `MotionMatcherStore`, `JointLimitDictStore`, and `crClipDictionary`, 16-byte `atString` slots store heap strings as `{ptr64 str, uint16 len, uint16 cap}` when length ≥ 16, or inline ASCII bytes with byte `+0x0F == (0x80 | len)` (e.g. `b"mech_loco@male\x00\x8e"`, `b"amb_approach\x00\x00\x00\x8c"`) or inline null-terminated ASCII (`"dog"`, `"horse"`, `"dead"`) for short names.
@@ -198,4 +204,32 @@ python -B tools/motion_facial_inspect.py joint-limits d:\Games\GTA6\anim.rpf --j
 # 5. Inspect packs.rpf Facial DOF setups (with live audio.rpf 0x5C cross-link), ComputeGraphs, Float16 LUTs & SecMotion
 python -B tools/motion_facial_inspect.py facial-compute d:\Games\GTA6\packs.rpf --limit 4 --cross-link-awc d:\Games\GTA6\audio.rpf
 python -B tools/motion_facial_inspect.py facial-compute d:\Games\GTA6\packs.rpf --secmotion-rbf 0x11DFD8200
+```
+
+### 7.1 Store ↔ extension checks (T018)
+
+Re-runnable checks for the §1 *Extension column* note. `--out` only sets where CSVs go; scratch goes under `D:\GTA6-work\T018`.
+
+```powershell
+# a) #asc / zasc / iasc are absent; only *ascript contains them -> 3 matches: zascript 0x06779E1E, iascript 0x06779E27, #ascript 0x06779E30
+python -B tools/exe_addrmap.py strings --grep '[#zi]asc($|[^d])' --case --min-len 3 --limit 50
+
+# b) the anim-scene family in the registry -> 9 targets, all in table 0x0618D9A0:
+#    zas 31, ias 83, #as 135; zasd 40, iasd 92, #asd 144; zascd 52, iascd 104, #ascd 156 (0 RIP hits)
+python -B tools/exe_addrmap.py xref --regex "^[#zi]asc?d?$" --abs --limit 50
+
+# c) every z/# extension used in §1 (+ tsl, asd, ascript) -> 30 targets = 15 x {z,#}, all in table 0x0618D9A0; no "zasc"/"#asc"
+python -B tools/exe_addrmap.py xref --regex "^[#z](as|asc|ascd|asd|ascript|fd|cd|jd|mmd|pmd|rd|cg|cgc|fid|lfc|tsl)$" --abs --limit 100
+
+# d) store -> extension pairing: "Extension links: 35 (addr 0, name/Hypothesis 35)";
+#    AnimSceneStore zas (idx 31), AnimSceneDictionaryStore zascd (52), ComputeGraphStore zcg (39),
+#    ComputeGraphConstantsStore zcgc (58), FacialIdentityStore zfid (47), LegacyFaceEngineSetupStore zlfc (38)
+python -B tools/exe_addrmap.py stores
+
+# e) archive side: raw byte scan (mmap, not read into memory) -> anim.rpf {} and common.rpf {}
+python -B -c "import mmap,re,collections;[print(fn,dict(collections.Counter(x.group(0) for x in re.finditer(rb'[A-Za-z0-9_@]\.[#zi]as(?:cd|c|d|cript)?(?![a-z])',mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ))))) for fn in [r'D:\Games\GTA6\anim.rpf',r'D:\Games\GTA6\common.rpf'] for f in [open(fn,'rb')]]"
+
+# f) unencrypted common.rpf XMLs -> "Extracted 267 XML chunks"; then: files 267, animscene mounts 30, ext tokens 0
+python -B tools/rpf9_scan.py xml D:\Games\GTA6\common.rpf --out D:\GTA6-work\T018\common_xml --limit 100000 --max-mb 0
+python -B -c "import pathlib,re;fs=[f for f in pathlib.Path(r'D:\GTA6-work\T018\common_xml').rglob('*') if f.is_file()];b=[f.read_bytes() for f in fs];print('files',len(fs),'animscene mounts',len(set(m for t in b for m in re.findall(rb'platform:/anim/animscenes/[^<\x22\s]+',t))),'ext tokens',sum(len(re.findall(rb'\.[#zi]as(?:cd|c|d)?(?![a-z])',t)) for t in b))"
 ```

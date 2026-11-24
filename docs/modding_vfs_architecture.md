@@ -4,7 +4,7 @@
 
 This doc maps GTA VI's (Xbox Series X|S / RAGE 9) virtual filesystem mounts, GDK chunk and pack layout, `CDataFileMgr` content change sets, and the **43 streaming `*Store` names** (36 run-start strings + 7 tail-merged). It cross-references `game_scarlett_master.exe` against `common.rpf`, three small pack archives, and the headers of all 22 top-level and pack RPF9 archives. Every figure comes from a command in §6 Verification.
 
-> **Tool:** [`tools/vfs_map.py`](../tools/vfs_map.py) (`mounts`, `dlc-tree`, `datafile-types`, `stores-crossref`, `mod-check`). It reuses `doc_verify_rpf9.py` for the streamed, UTF-8-BOM-aware zlib XML scan and `exe_addrmap.py` for the store list. See also [world_and_mounts.md](world_and_mounts.md), [rpf9.md](rpf9.md) and [executable_scarlett.md](executable_scarlett.md) §5.
+> **Tool:** [`tools/vfs_map.py`](../tools/vfs_map.py) (`mounts`, `dlc-tree`, `datafile-types`, `stores-crossref`, `mod-check`). It reuses `doc_verify_rpf9.py` for the streamed, UTF-8-BOM-aware zlib XML scan, `exe_inspect.py` (`analyze_subsystems()`) for the exe VFS paths and non-VFS URIs, and `exe_addrmap.py` for the store list. See also [world_and_mounts.md](world_and_mounts.md), [rpf9.md](rpf9.md) and [executable_scarlett.md](executable_scarlett.md) §5.
 
 **XML scan scope.** By default `mounts`, `datafile-types` and `mod-check` scan four archives for intact, unencrypted zlib streams that decode to XML: `common.rpf`, `pack/core_licenses/core_licenses_data.rpf`, `pack/story000_bvh4/story000_bvh4.rpf` and `pack/core_restofworld001/core_restofworld001.rpf`. That gives **351 XML streams, 52 of them UTF-8-BOM-prefixed**. [world_and_mounts.md](world_and_mounts.md) uses the same scan without `core_restofworld001.rpf` (115 / 1,063 / 2,934). `--rpf` reproduces that set exactly (§6).
 
@@ -12,7 +12,7 @@ This doc maps GTA VI's (Xbox Series X|S / RAGE 9) virtual filesystem mounts, GDK
 
 ## 1. VFS Mount Prefixes & Scarlett `.z*` Extension
 
-The exe's `.rdata` holds **65 VFS paths**. The four-archive XML scan holds **2,937 distinct `<filename>` entries** (2,937 entries in total, so no repeats).
+The exe's `.rdata` holds **64 VFS paths**. The mount pattern also matches **1 non-VFS URI**, `ms-windows-store://offerwallet`. It matches only through the `store:/` tail of its scheme, so `exe_inspect.classify_vfs_candidate` lists it under `non_vfs_uris` and not under `vfs_paths` (T023). `vfs_map.py mounts` prints both lists. The four-archive XML scan holds **2,937 distinct `<filename>` entries** (2,937 entries in total, so no repeats).
 
 | Mount prefix | EXE `.rdata` paths | Distinct XML `<filename>`s | Role (**Hypothesis:**, from the name and example paths) |
 | :--- | :-: | :-: | :--- |
@@ -25,9 +25,10 @@ The exe's `.rdata` holds **65 VFS paths**. The four-archive XML scan holds **2,9
 | `%s_platform:/` | 1 | 0 | Per-pack platform mount template (e.g. `story000_platform:/`) |
 | `commoncrc:/` | 1 | 0 | Integrity-checked common mount (`commoncrc:/data/visualsettings`) |
 | `extra:/` | 1 | 0 | Add-on / extra-content mount root |
-| `ms-windows-store://` | 1 | 0 | Store URI (`ms-windows-store://offerwallet`) |
+| `ms-windows-store://` (not a VFS mount) | 0 (+1 non-VFS URI) | 0 | Microsoft Store protocol URI (`ms-windows-store://offerwallet`), not a game mount. Not part of the 64 |
+| **Total** | **64** (+1 non-VFS URI) | **2,937** | |
 
-`–` means not counted: the exe's VFS filter only matches `name:/` paths. XML prefixes are lower-cased: 2 of the 31 `common:/` entries are spelled `COMMON:/`. The tool prints the `americas` and `ms-windows-store` prefixes as `americas:/` and `ms-windows-store:/` because it splits on `:/`.
+`–` means not counted: the exe's VFS filter only matches `name:/` paths. XML prefixes are lower-cased: 2 of the 31 `common:/` entries are spelled `COMMON:/`. The tool prints the `americas` prefix as `americas:/` because it splits on `:/`. It prints the non-VFS URI in full on its own line (`EXE non-VFS URIs matched by the mount pattern: 1`), not in the prefix counts.
 
 - **Scarlett platform extension:** the exe has exactly one `.z*` path, `platform:/levels/%s/navmeshes/navmeshes_swaps.zmt`. **Hypothesis:** `.z*` is the Scarlett resource prefix, continuing the earlier RAGE convention (`.x*` Xbox 360, `.y*` PC / Gen8). That earlier convention is outside knowledge and was not checked here.
 - **Direct EXE ↔ XML path overlap:** 2 exe paths occur as substrings of XML filenames: `common:/data` and `common:/data/ai/pedmotiondata`.
@@ -123,11 +124,17 @@ The `RPF_FILE` per-archive split comes from `doc_verify_rpf9.py zlib-scan` (§6)
 Run from the repo root with the game at `D:\Games\GTA6` (or `--game-dir` / env `GTA6_DIR`). `vfs_map.py` is read-only. Only `stores-crossref` writes files, as CSVs under `--out` (default `D:\GTA6-work\vfs_map`). The `.txt` outputs for T019 are in `D:\GTA6-work\T019\`.
 
 ```powershell
-# §1: "EXE VFS paths: 65", prefixes common:/ 36, platform:/ 17, americas:/ 7, %s_common:/ 1, %s_platform:/ 1,
-#     commoncrc:/ 1, extra:/ 1, ms-windows-store:/ 1; "Unencrypted zlib XMLs counted: 351 across 4 archives (UTF-8 BOM: 52)";
+# §1: "EXE VFS paths (`game_scarlett_master.exe`): 64", prefixes common:/ 36, platform:/ 17, americas:/ 7,
+#     %s_common:/ 1, %s_platform:/ 1, commoncrc:/ 1, extra:/ 1 (no ms-windows-store:/);
+#     "EXE non-VFS URIs matched by the mount pattern: 1" / "- ms-windows-store://offerwallet"; "Unencrypted zlib XMLs counted: 351 across 4 archives (UTF-8 BOM: 52)";
 #     "XML `<filename>` entries: 2937 total (2937 distinct, ...)"; prefixes platform:/ 2295, $(common)/ 524, $(target)/ 87,
 #     common:/ 31; "Cross-referenced EXE paths appearing in XMLs: 2"; one `.z*` path (navmeshes_swaps.zmt)
 python -B tools/vfs_map.py mounts
+
+# §1 / §6 note: same split from exe_inspect itself: "Streaming *Store names (43: 36 run starts + 7 tail-merged)",
+#     "VFS Mount Paths (64)", "by prefix: common:/ 36, platform:/ 17, americas:// 7, %s_common:/ 1, %s_platform:/ 1,
+#     commoncrc:/ 1, extra:/ 1", "Non-VFS URIs matched by the mount pattern (1)" / "ms-windows-store://offerwallet"
+python -B tools/exe_inspect.py subsystems
 
 # §1: exact exe strings for the americas:// (7), ms-windows-store, commoncrc, dlclist, gameconfig, ModelTagMappings, extra:/ rows
 python -B tools/exe_addrmap.py strings --grep "americas:/|navmeshes_swaps|ms-windows-store" --out D:\GTA6-work\T019\addrmap
@@ -152,6 +159,12 @@ python -B tools/doc_verify_rpf9.py zlib-scan common.rpf pack/story000_bvh4/story
 # Same four archives as vfs_map: 351 XMLs, "117 distinct, 1066 entries", 2937 filenames, ContentChangeSetDef 28 (--top 200),
 #     RPF_FILE 65, prefixes "common:/ x29, COMMON:/ x2"; the per-archive line for core_restofworld001.rpf shows "<fileType> entries=3"
 python -B tools/doc_verify_rpf9.py zlib-scan common.rpf pack/core_licenses/core_licenses_data.rpf pack/story000_bvh4/story000_bvh4.rpf pack/core_restofworld001/core_restofworld001.rpf --top 200
+# §3 RPF_FILE per archive, one archive per run: common.rpf 3, story000_bvh4.rpf 60, core_licenses_data.rpf 1,
+#     core_restofworld001.rpf 1 (plus TILED_TEXTURE_FILE 1, TILED_TEXTURE_DUPE_FILE 1)
+python -B tools/doc_verify_rpf9.py zlib-scan common.rpf --top 200
+python -B tools/doc_verify_rpf9.py zlib-scan pack/story000_bvh4/story000_bvh4.rpf --top 200
+python -B tools/doc_verify_rpf9.py zlib-scan pack/core_licenses/core_licenses_data.rpf --top 200
+python -B tools/doc_verify_rpf9.py zlib-scan pack/core_restofworld001/core_restofworld001.rpf --top 200
 
 # §3 old figures: 299 XMLs (0 BOM), 14 ContentChangeSetDef, "109 unique, 233 total entries", PERMANENT_ITYP_FILE 86,
 #     PROP_CONTAINER_FILE 25; mounts: 1065 filenames, platform:/ 1030, common:/ 31
@@ -171,11 +184,19 @@ python -B tools/exe_addrmap.py stores
 #     PERMANENT_ITYP_FILE 248, PROP_CONTAINER_FILE 25)
 python -B tools/vfs_map.py mod-check
 
-# Offline tests (no game needed): BOM + plain XML both found, 43 = 36 + 7 store table, tail-merge suffixes
+# Offline tests (no game needed): BOM + plain XML both found, 43 = 36 + 7 store table, tail-merge suffixes,
+#     `mounts` prints the VFS paths and the non-VFS URIs as separate lists (fake exe, synthetic RPF); "Ran 9 tests ... OK"
 python -B -m unittest tests.test_vfs_map
+
+# Earlier VFS figure (note below): pre-T023 tools (commit 43cc74c) print "EXE VFS paths (`game_scarlett_master.exe`): 65"
+#     with "'ms-windows-store:/': 1" in the prefixes
+git archive -o D:\GTA6-work\T025\pre_t023.tar 43cc74c tools
+New-Item -ItemType Directory -Force D:\GTA6-work\T025\pre_t023 | Out-Null
+tar -xf D:\GTA6-work\T025\pre_t023.tar -C D:\GTA6-work\T025\pre_t023
+python -B D:\GTA6-work\T025\pre_t023\tools\vfs_map.py mounts
 ```
 
-The old 37-name list came from `exe_inspect.Pe64Image.analyze_subsystems()["streaming_stores"]`, which is a plain `…Store` filter over `.rdata` string runs. That filter includes `RemoveFromStore` and cannot see tail-merged names. `stores-crossref` no longer uses it.
+**Earlier store and VFS figures.** Before T019 the store list came from `exe_inspect.Pe64Image.analyze_subsystems()["streaming_stores"]`. That was a plain `…Store` filter over `.rdata` string runs, so it gave 37 names: it included `RemoveFromStore` and missed the tail-merged names. Since T023 the same key returns the 43 names, using the `exe_addrmap` selection (`exe_inspect.py subsystems` above). `stores-crossref` still reads `exe_addrmap.py stores` directly. Before T023 `analyze_subsystems()["vfs_paths"]` also held `ms-windows-store://offerwallet`, so `mounts` printed `EXE VFS paths: 65` with a `ms-windows-store:/ 1` prefix.
 
 ## 7. Open questions
 - What `$(common)/` and `$(target)/` expand to in pack content XMLs. They presumably map to the `%s_common:/` and `%s_platform:/` mounts, but this is not verified.

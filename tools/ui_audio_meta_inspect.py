@@ -81,10 +81,150 @@ AUDIO_NESTED0_LABELS: Dict[int, Tuple[str, str]] = {
 
 
 # ---------------------------------------------------------------------------
+# Bounded-memory file view (local chunked reader; no whole-file reads)
+# ---------------------------------------------------------------------------
+
+class ChunkedFile:
+    """Read-only, bytes-like view of a file that keeps one bounded read window in memory.
+
+    Supports the subset of the ``bytes`` API the scanners below use: ``len()``, ``[a:b]``
+    slicing (step 1), ``[i]`` indexing and ``find(sub, start, end)``. ``find`` scans window
+    by window and carries ``len(sub) - 1`` bytes of overlap across each window border, so a
+    match that straddles a border is still found; results equal ``bytes.find`` on the whole
+    file. Memory is bounded by ``window`` plus whatever slices the caller asks for.
+    """
+
+    DEFAULT_WINDOW = 8 << 20  # 8 MiB
+
+    def __init__(self, path: str, window: int = DEFAULT_WINDOW) -> None:
+        self._f = open(path, "rb")
+        self._size = os.fstat(self._f.fileno()).st_size
+        self._window = max(1, int(window))
+        self._wstart = 0
+        self._wbuf = b""
+
+    def close(self) -> None:
+        self._f.close()
+        self._wbuf = b""
+
+    def __enter__(self) -> "ChunkedFile":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def __len__(self) -> int:
+        return self._size
+
+    def _pread(self, off: int, n: int) -> bytes:
+        self._f.seek(off)
+        return self._f.read(n)
+
+    def _load(self, off: int, need: int = 0) -> None:
+        self._wstart = off
+        self._wbuf = self._pread(off, max(self._window, need))
+
+    def _get(self, a: int, b: int) -> bytes:
+        if b <= a:
+            return b""
+        ws = self._wstart
+        if ws <= a and b <= ws + len(self._wbuf):
+            return self._wbuf[a - ws : b - ws]
+        if b - a > self._window:  # larger than the window: read it directly, don't cache
+            return self._pread(a, b - a)
+        self._load(a)
+        return self._wbuf[: b - a]
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            a, b, step = key.indices(self._size)
+            if step != 1:
+                raise ValueError("ChunkedFile slices must have step 1")
+            return self._get(a, max(a, b))
+        i = key + self._size if key < 0 else key
+        if not 0 <= i < self._size:
+            raise IndexError("ChunkedFile index out of range")
+        return self._get(i, i + 1)[0]
+
+    def find(self, sub: bytes, start: Optional[int] = 0, end: Optional[int] = None) -> int:
+        n = self._size
+        a, b, _ = slice(start, end).indices(n)
+        m = len(sub)
+        if m == 0:
+            return a if a <= b else -1
+        pos = a
+        while pos + m <= b:
+            ws = self._wstart
+            if not (ws <= pos and pos + m <= ws + len(self._wbuf)):
+                self._load(pos, m)
+                ws = pos
+            lim = min(b, ws + len(self._wbuf))
+            i = self._wbuf.find(sub, pos - ws, lim - ws)
+            if i != -1:
+                return ws + i
+            if lim >= b:
+                return -1
+            pos = lim - m + 1  # overlap: a match may start in the last m-1 bytes of this window
+        return -1
+
+
+def iter_zlib_streams(buf, start: int = 0, end: Optional[int] = None):
+    """Yield (rel_off, comp_size, decompressed) for each valid zlib stream in buf[start:end].
+
+    Same scan as ``script_inspect.scan_zlib_streams(buf[start:end])`` (256 KB decode window
+    clipped at ``end``), but works on a ``ChunkedFile`` and yields lazily instead of holding
+    every decompressed stream in memory.
+    """
+    if end is None:
+        end = len(buf)
+    pos = start
+    while pos < end:
+        idx = buf.find(b"\x78\xda", pos, end)
+        if idx == -1:
+            break
+        try:
+            d = zlib.decompressobj()
+            window = buf[idx : min(end, idx + 262144)]
+            out = d.decompress(window)
+            consumed = len(window) - len(d.unused_data)
+            if d.eof and len(out) > 0:
+                yield idx - start, consumed, out
+                pos = idx + consumed
+                continue
+        except Exception:
+            pass
+        pos = idx + 2
+
+
+def first_zlib_stream(buf, start: int = 0, end: Optional[int] = None):
+    """First item of ``iter_zlib_streams`` (or None) without decoding the rest of the slice."""
+    return next(iter_zlib_streams(buf, start, end), None)
+
+
+def count_psin_starts(buf, start: int, end: int, keep: int) -> Tuple[int, int]:
+    """Count PSIN-led zlib streams (= PSO files) in buf[start:end].
+
+    Returns (total, cut): ``script_inspect.reassemble_psos(buf[start:cut], start)`` yields
+    exactly the first ``min(total, keep)`` PSOs that ``reassemble_psos(buf[start:end])`` would,
+    because each PSO ends where the next PSIN stream begins.
+    """
+    total = 0
+    cut = end
+    keep = max(0, keep)
+    for rel, _csz, out in iter_zlib_streams(buf, start, end):
+        if out[:4] == b"PSIN":
+            total += 1
+            if total == keep + 1:
+                cut = start + rel
+    return total, cut
+
+
+# ---------------------------------------------------------------------------
 # Shared RPF9 & Zlib Chunk Reassembly Helpers
 # ---------------------------------------------------------------------------
 
-def find_rpf9_headers(data: bytes) -> List[Tuple[int, Tuple[int, ...]]]:
+def find_rpf9_headers(data) -> List[Tuple[int, Tuple[int, ...]]]:
+    """All 4 KB-aligned ``9FPR`` headers in ``data`` (``bytes`` or ``ChunkedFile``)."""
     out: List[Tuple[int, Tuple[int, ...]]] = []
     pos = 0
     n = len(data)
@@ -93,7 +233,7 @@ def find_rpf9_headers(data: bytes) -> List[Tuple[int, Tuple[int, ...]]]:
         if idx == -1:
             break
         if idx % 0x1000 == 0 and idx + 0x40 <= n:
-            out.append((idx, struct.unpack_from("<12I", data, idx)))
+            out.append((idx, struct.unpack("<12I", data[idx : idx + 0x30])))
         pos = idx + 4
     return out
 
@@ -210,6 +350,35 @@ def _scan_rbf0_slice(data: bytes, start: int, end: int) -> Tuple[int, Counter, L
     return cnt, roots, samples
 
 
+DETAIL_SAMPLES = 8  # --detail: RBF0 samples printed per nested archive
+DETAIL_TOKENS = 16  # --detail: identifier tokens printed per sample
+
+_TOKEN_RE = re.compile(rb"[A-Za-z_][A-Za-z0-9_:/.-]{2,80}")
+
+
+def _rbf0_tokens(data, z: int, limit: int) -> List[str]:
+    """Distinct identifier tokens (first-seen order) from the zlib chunk at ``z`` (64 KB window)."""
+    try:
+        out = zlib.decompressobj().decompress(data[z : min(limit, z + 65536)])
+    except Exception:
+        return []
+    seen: List[str] = []
+    for m in _TOKEN_RE.findall(out[4:]):
+        t = m.decode("ascii")
+        if t not in seen:
+            seen.append(t)
+    return seen
+
+
+def _magic_census(data, start: int, end: int) -> Counter:
+    """Count zlib streams in data[start:end] by first 4 decoded bytes (0DRP / PSIN / RBF0 / other)."""
+    c: Counter = Counter()
+    for _rel, _csz, out in iter_zlib_streams(data, start, end):
+        m = out[:4]
+        c[m.decode("ascii") if m in (b"0DRP", b"PSIN", b"RBF0") else "other"] += 1
+    return c
+
+
 def cmd_ui_scan(args: argparse.Namespace) -> int:
     print(f"=== GTA VI (RAGE 9) UI / fwui / ui/loose Scanner ===")
     if args.exe and os.path.isfile(args.exe):
@@ -220,9 +389,11 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
             print(f"    - {p}")
         print(f"  Scaleform / GFx / SWF references ({len(info['scaleform'])}):")
         print(f"    {', '.join(info['scaleform'][:12])}" + (f" (+{len(info['scaleform'])-12} more)" if len(info["scaleform"]) > 12 else ""))
+        if args.detail:
+            for p in info["scaleform"]:
+                print(f"      * {p}")
 
-    with open(args.data_rpf, "rb") as f:
-        data = f.read()
+    data = ChunkedFile(args.data_rpf)  # streamed: bounded window, never the whole archive
     rpfs = find_rpf9_headers(data)
     print(f"\n[data.rpf] {args.data_rpf} ({len(data):,} B, {len(rpfs)} RPF9 headers)")
 
@@ -240,11 +411,15 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
         if idx >= len(rpfs):
             continue
         s, pay, e, h = _slice(idx)
-        cnt, roots, _ = _scan_rbf0_slice(data, pay, e)
+        cnt, roots, samples = _scan_rbf0_slice(data, pay, e)
         print(f"\n  Nested #{idx} @ 0x{s:08X}..0x{e:08X} ({(e-s)/1024/1024:.2f} MB, entries={h[9]:,}) — {label}")
         print(f"    RBF0 files: {cnt:,} across {len(roots)} root type(s)")
         for rt, c in roots.most_common(15):
             print(f"      {rt:40s}: {c:4d}")
+        if args.detail:
+            print(f"    [detail] first {min(len(samples), DETAIL_SAMPLES)} RBF0 samples (offset, root, tokens):")
+            for off, rt, _toks in samples[:DETAIL_SAMPLES]:
+                print(f"      @ 0x{off:08X}  {rt}  {_rbf0_tokens(data, off, e)[:DETAIL_TOKENS]}")
 
     # Nested #41: ui/loose contiguous block (0x1C270000..0x1C360000)
     if len(rpfs) > 41:
@@ -256,6 +431,11 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
         print(f"    ui/loose RBF0 files in 0x{ui_start:08X}..0x{ui_end:08X}: {rcnt}")
         for off, rt, toks in rsamples:
             print(f"      @ 0x{off:08X}  RBF0  {rt:38s}  {toks}")
+        if args.detail:
+            for off, rt, _toks in rsamples:
+                blob, zc, rc = reassemble_chunked_zlib_slice(data[off:ui_end])
+                print(f"      [detail] @ 0x{off:08X}  decomp={len(blob):,} B ({zc}z+{rc}r)  "
+                      f"tokens={_rbf0_tokens(data, off, ui_end)[:DETAIL_TOKENS]}")
 
         # Reassemble UI-related PSIN PSOs in the same block
         buf = data[ui_start:ui_end]
@@ -283,13 +463,26 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
         for off, ns, ne, rh, strs in pso_hits:
             if strs:
                 print(f"      @ 0x{off:08X}  PSIN  root=0x{rh:08X}  structs={ns:3d} enums={ne:2d}  strs({len(strs)})={strs[:5]}")
+        if args.detail:
+            print(f"    [detail] all {len(pso_hits)} ui/loose PSIN PSOs:")
+            for off, ns, ne, rh, strs in pso_hits:
+                print(f"      @ 0x{off:08X}  PSIN  root=0x{rh:08X}  structs={ns:3d} enums={ne:2d}  "
+                      f"strs({len(strs)})={strs[:DETAIL_TOKENS]}")
+            census = _magic_census(data, pay, e)
+            print("    [detail] Nested #41 zlib streams by first 4 decoded bytes: "
+                  + ", ".join(f"{k}={v:,}" for k, v in sorted(census.items())))
+            rsc_slots = sum(
+                1 for o in range(pay, e - 32, 0x1000) if data[o : o + 16] == Z16 and data[o + 16 : o + 32] != Z16
+            )
+            print(f"    [detail] Nested #41 4 KB slots with a 16-byte zeroed RSC placeholder: {rsc_slots:,}")
 
     # Optional: common.rpf Scaleform/Minimap shader list
+    data.close()
     if args.common_rpf and os.path.isfile(args.common_rpf):
-        with open(args.common_rpf, "rb") as f:
-            cdata = f.read()
+        cdata = ChunkedFile(args.common_rpf)
         sf_fx = set()
         mm_fx = set()
+        hit_offs: List[int] = []
         pos = 0
         while pos < len(cdata):
             z = cdata.find(b"\x78\xda", pos)
@@ -298,21 +491,30 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
             pos = z + 2
             try:
                 out = zlib.decompressobj().decompress(cdata[z : min(len(cdata), z + 131072)])
+                hit = False
                 for m in re.findall(rb"scaleform_shaders_[A-Za-z0-9_]+\.fx", out):
                     sf_fx.add(m.decode("ascii"))
+                    hit = True
                 for m in re.findall(rb"minimap[A-Za-z0-9_]*\.(?:fx|sps)", out):
                     mm_fx.add(m.decode("ascii"))
+                    hit = True
+                if hit:
+                    hit_offs.append(z)
             except Exception:
                 pass
+        cdata.close()
         print(f"\n[common.rpf] Scaleform/Minimap shader declarations:")
         print(f"  scaleform_shaders_*.fx ({len(sf_fx)}): {', '.join(sorted(sf_fx)[:8])}" + (" ..." if len(sf_fx) > 8 else ""))
         print(f"  minimap*.fx/.sps       ({len(mm_fx)}): {', '.join(sorted(mm_fx))}")
+        if args.detail:
+            print(f"  [detail] scaleform_shaders_*.fx: {', '.join(sorted(sf_fx))}")
+            print(f"  [detail] zlib streams declaring them ({len(hit_offs)}): "
+                  + ", ".join(f"0x{o:08X}" for o in hit_offs))
 
     # Optional: textures.rpf UI blip/overlay texture dictionaries
     if args.textures_rpf and os.path.isfile(args.textures_rpf):
         print(f"\n[textures.rpf] UI Area-Blip & Overlay Texture Dictionaries:")
-        with open(args.textures_rpf, "rb") as f:
-            tdata = f.read()
+        tdata = ChunkedFile(args.textures_rpf)
         trpfs = find_rpf9_headers(tdata)
         for tidx, (ts, th) in enumerate(trpfs[1:], 1):
             pay = rpf9_payload_start(ts, th)
@@ -325,6 +527,7 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
                         print(f"  Nested #{tidx:2d} @ 0x{ts:08X} (entries={th[9]}): {toks[:6]}")
                 except Exception:
                     pass
+        tdata.close()
     return 0
 
 
@@ -333,8 +536,7 @@ def cmd_ui_scan(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_scaleform_scan(args: argparse.Namespace) -> int:
-    with open(args.data_rpf, "rb") as f:
-        data = f.read()
+    data = ChunkedFile(args.data_rpf)  # streamed: bounded window, never the whole archive
     rpfs = find_rpf9_headers(data)
     print(f"=== GTA VI (RAGE 9) ScaleformStore GFx v42 & Companion YTD Scanner ===")
     print(f"Archive: {args.data_rpf} ({len(data):,} B)\n")
@@ -395,8 +597,12 @@ def cmd_scaleform_scan(args: argparse.Namespace) -> int:
             print(f"    @ 0x{z:08X}  {mag} v{ver}  size={fsz:9,d} B  {strs[:3]}")
         if len(gfx_list) > args.limit:
             print(f"    ... ({len(gfx_list) - args.limit} more GFx movies)")
+        if args.detail:
+            for off, toks in ytds:
+                print(f"    [detail] YTD @ 0x{off:08X}  {toks}")
         print()
 
+    data.close()
     print(
         f"TOTAL across Nested #30..#36: {total_gfx} GFx v42 movies ({total_gfx_bytes/1024/1024:.2f} MB declared), {total_ytd} companion RSC8 YTDs"
     )
@@ -420,12 +626,15 @@ def cmd_script_graph(args: argparse.Namespace) -> int:
         db.load_standard_vocab()
         print(f"[Hash DB] Loaded standard RAGE vocab ({len(db.all_strings):,} strings)")
 
-    with open(args.script_rpf, "rb") as f:
-        sdata = f.read()
-    rpfs = script_inspect.find_rpf9_headers(sdata)
-    buf0 = sdata[rpfs[1][0] : rpfs[2][0]]
-    streams0 = script_inspect.scan_zlib_streams(buf0)
-    blob, nch = script_inspect.reassemble_binary_resource(buf0, streams0[0][0])
+    with ChunkedFile(args.script_rpf) as sdata:  # streamed; only Nested #0's slice is materialized
+        rpfs = find_rpf9_headers(sdata)
+        buf0 = sdata[rpfs[1][0] : rpfs[2][0]]
+    first0 = first_zlib_stream(buf0)
+    if first0 is None:
+        print(f"error: no zlib stream in {args.script_rpf} Nested #0", file=sys.stderr)
+        return 1
+    blob, nch = script_inspect.reassemble_binary_resource(buf0, first0[0])
+    del buf0
 
     obj_count = struct.unpack_from("<I", blob, 0x14)[0]
     ptrs = struct.unpack_from(f"<{obj_count}Q", blob, 0x28)
@@ -472,18 +681,27 @@ def cmd_script_graph(args: argparse.Namespace) -> int:
     tot_top = sum(len(v) for v in by_type.values())
     tot_top_res = sum(1 for v in by_type.values() for _, nm in v if nm)
 
-    print(f"\n[Binary Object Graph] {args.script_rpf} Nested #0 @ 0x{rpfs[1][0] + streams0[0][0]:08X}")
+    print(f"\n[Binary Object Graph] {args.script_rpf} Nested #0 @ 0x{rpfs[1][0] + first0[0]:08X}")
     print(f"  Decompressed : {len(blob):,} B ({nch} x 64 KB zlib chunks)")
     print(f"  Topology     : {obj_count:,} objects, {out_edges:,} 0x71717171 edges ({out_edges - dangling:,} valid, {dangling} dangling)")
     print(f"  Forest check : {roots_in0:,} roots (in_degree==0) == {tot_top:,} top-level named entries (strict forest: {roots_in0 == tot_top and dangling == 0})")
     print(f"  Top-level resolved: {tot_top_res:,} / {tot_top:,} ({100.0 * tot_top_res / max(1, tot_top):.1f}%)")
-    for (fl, th), items in sorted(by_type.items(), key=lambda x: -len(x[1]))[:10]:
+    groups = sorted(by_type.items(), key=lambda x: -len(x[1]))
+    for (fl, th), items in groups[: None if args.detail else 10]:
         res_names = sorted(nm for _, nm in items if nm)
-        print(f"    flags=0x{fl:08X} type=0x{th:08X}  count={len(items):3d}  resolved={len(res_names):3d}  samples={res_names[:6]}")
+        print(f"    flags=0x{fl:08X} type=0x{th:08X}  count={len(items):3d}  resolved={len(res_names):3d}  samples={res_names[: None if args.detail else 6]}")
+    if args.detail:
+        by_th: Counter = Counter()
+        for (_fl, th), items in groups:
+            by_th[th] += len(items)
+        print(f"  [detail] {len(groups)} (flags,type) groups; top-level count per type hash: "
+              + ", ".join(f"0x{th:08X}={c}" for th, c in by_th.most_common()))
 
     arr_hits = sorted((db.resolve_any32(h)[0], h) for h in arr_keys if db.resolve_any32(h))
     skel_hits = [nm for nm, _ in arr_hits if nm.startswith("SKEL_")]
-    print(f"  atArray keys resolved: {len(arr_hits):,} / {len(arr_keys):,} (skeleton bones: {len(skel_hits)} -> {skel_hits[:8]})")
+    print(f"  atArray keys resolved: {len(arr_hits):,} / {len(arr_keys):,} (skeleton bones: {len(skel_hits)} -> {skel_hits[: None if args.detail else 8]})")
+    if args.detail:
+        print(f"  [detail] all resolved atArray keys: {[nm for nm, _ in arr_hits]}")
 
     # Script PSOs (script.rpf Nested #1 and optional story000_script.rpf Nested #2)
     targets = [(args.script_rpf, "script.rpf Nested #1")]
@@ -491,17 +709,19 @@ def cmd_script_graph(args: argparse.Namespace) -> int:
         targets.append((args.story_rpf, "story000_script.rpf Nested #2"))
 
     for rpf_path, label in targets:
-        with open(rpf_path, "rb") as f:
-            d = f.read()
-        rs = script_inspect.find_rpf9_headers(d)
-        for idx, (st, hdr) in enumerate(rs[1:]):
-            en = rs[idx + 2][0] if idx + 2 < len(rs) else len(d)
-            b = d[st:en]
-            strms = script_inspect.scan_zlib_streams(b)
-            if not strms or strms[0][2][:4] != b"PSIN":
-                continue
-            psos = script_inspect.reassemble_psos(b, st)
-            sample_n = min(len(psos), args.sample_psos)
+        with ChunkedFile(rpf_path) as d:  # streamed: bounded window, never the whole archive
+            psin_nested = []
+            rs = find_rpf9_headers(d)
+            for idx, (st, hdr) in enumerate(rs[1:]):
+                en = rs[idx + 2][0] if idx + 2 < len(rs) else len(d)
+                first = first_zlib_stream(d, st, en)
+                if first is None or first[2][:4] != b"PSIN":
+                    continue
+                # Count every PSO by streaming; reassemble only the slice holding the sampled ones.
+                total, cut = count_psin_starts(d, st, en, args.sample_psos)
+                psin_nested.append((total, script_inspect.reassemble_psos(d[st:cut], st)))
+        for total, psos in psin_nested:
+            sample_n = min(total, args.sample_psos)
             sh_set, mh_set, eh_set, ev_set = set(), set(), set(), set()
             for p in psos[:sample_n]:
                 try:
@@ -519,10 +739,10 @@ def cmd_script_graph(args: argparse.Namespace) -> int:
 
             def _res(hs):
                 hits = [(h, db.resolve_any32(h)[0]) for h in hs if db.resolve_any32(h)]
-                return len(hits), len(hs), [s for _, s in sorted(hits, key=lambda x: x[1])[:10]]
+                return len(hits), len(hs), [s for _, s in sorted(hits, key=lambda x: x[1])[: None if args.detail else 10]]
 
             sr, mr, er, evr = _res(sh_set), _res(mh_set), _res(eh_set), _res(ev_set)
-            print(f"\n[Script PSOs] {label} ({len(psos):,} PSOs, sampled {sample_n})")
+            print(f"\n[Script PSOs] {label} ({total:,} PSOs, sampled {sample_n})")
             print(f"  Structs  : {sr[0]:3d}/{sr[1]:3d}")
             print(f"  Members  : {mr[0]:3d}/{mr[1]:3d}  {mr[2]}")
             print(f"  Enums    : {er[0]:3d}/{er[1]:3d}")
@@ -577,6 +797,8 @@ def cmd_audio_meta(args: argparse.Namespace) -> int:
         first_rva = info["aud_sounds_ordered"][0].split(":")[0] if info["aud_sounds_ordered"] else "?"
         last_rva = info["aud_sounds_ordered"][-1].split(":")[0] if info["aud_sounds_ordered"] else "?"
         print(f"    Range: {first_rva} .. {last_rva} (48 concrete aud*Sound + 1 base audSound)")
+        if args.detail:
+            print(f"    [detail] {', '.join(info['aud_sounds_ordered'])}")
 
     # Read first 20 MB of audio.rpf (covers root + Nested #0 0x00002000..0x01294000)
     with open(args.audio_rpf, "rb") as f:
@@ -629,6 +851,12 @@ def cmd_audio_meta(args: argparse.Namespace) -> int:
                 f"  @ 0x{st:08X}  {short_name:20s}  .dat{dat['version']:<3d} (0x{dat['version']:03X})  "
                 f"decomp={len(blob):10,d} B ({zc:3d}z+{rc}r)  objs={dat['object_count']:7,d}  u8_types={len(tids_u8):3d}"
             )
+            if args.detail:
+                tids_u32 = Counter(
+                    struct.unpack_from("<I", blob, 8 + o)[0] for _, o in dat["entries"] if o + 4 <= dat["data_size"]
+                )
+                print(f"      [detail] build_tag=0x{dat['build_tag']:08X} data_size={dat['data_size']:,} "
+                      f"t1={dat['t1_size']:,} t2={dat['t2_size']:,} u32_types={len(tids_u32)}")
             if st == 0x00B02000:
                 sounds_dat = dat
         else:
@@ -669,9 +897,18 @@ def cmd_audio_meta(args: argparse.Namespace) -> int:
         print(f"\n  Top {args.top_types} aud*Sound type_ids (1..48) by instance count:")
         for tid, (mn, mx, cnt, tot) in sorted(sound_stats.items(), key=lambda x: -x[1][2])[: args.top_types]:
             print(f"    type_id={tid:2d} (0x{tid:02X}): count={cnt:7,d}  size min={mn:3d} B  avg={tot/cnt:5.1f} B  max={mx:4d} B")
-        print(f"\n  Top 8 auxiliary metadata type_ids (49..77) by instance count:")
-        for tid, (mn, mx, cnt, tot) in sorted(aux_stats.items(), key=lambda x: -x[1][2])[:8]:
+        n_aux = None if args.detail else 8
+        print(f"\n  Top {len(aux_stats) if args.detail else 8} auxiliary metadata type_ids (49..77) by instance count:")
+        for tid, (mn, mx, cnt, tot) in sorted(aux_stats.items(), key=lambda x: -x[1][2])[:n_aux]:
             print(f"    type_id={tid:2d} (0x{tid:02X}): count={cnt:7,d}  size min={mn:3d} B  avg={tot/cnt:5.1f} B  max={mx:4d} B")
+        if args.detail:
+            zero = [t for t in range(1, 49) if t not in sound_stats]
+            print(f"\n  [detail] aud*Sound type_ids 1..48 with 0 instances: {zero}")
+            print(f"  [detail] auxiliary type_id range: {min(aux_stats)}..{max(aux_stats)}")
+            aaaa = Counter(
+                b[8 + o + 1 : 8 + o + 5] == b"\xAA\xAA\xAA\xAA" for _, o in entries if o in off_to_sz and not 1 <= b[8 + o] <= 48
+            )
+            print(f"  [detail] auxiliary records with bytes +1..+4 == AA AA AA AA: {aaaa[True]:,} / {sum(aaaa.values()):,}")
     return 0
 
 
@@ -734,11 +971,15 @@ def main() -> int:
     opt_input(p_ui, "--common-rpf", "common.rpf", COMMON_REL)
     opt_input(p_ui, "--textures-rpf", "textures.rpf", TEXTURES_REL)
     opt_input(p_ui, "--exe", "game_scarlett_master.exe", EXE_REL)
+    p_ui.add_argument("--detail", action="store_true",
+                      help="Also print RBF0 samples/tokens, ui/loose sizes, all PSIN PSOs, a Nested #41 "
+                           "stream census and full shader lists (used by the doc's Verification section)")
     gta6_paths.add_game_dir_arg(p_ui, suppress=True)
 
     p_sf = sub.add_parser("scaleform-scan", help="Scan all ScaleformStore GFx v42 movies & companion YTDs in data.rpf")
     p_sf.add_argument("data_rpf", nargs="?", help=gta6_paths.archive_help(DATA_REL, "data.rpf"))
     p_sf.add_argument("--limit", type=int, default=6, help="Sample GFx movies to print per nested archive")
+    p_sf.add_argument("--detail", action="store_true", help="Also list every companion YTD (offset + first names)")
     gta6_paths.add_game_dir_arg(p_sf, suppress=True)
 
     p_sg = sub.add_parser("script-graph", help="Analyze script.rpf 2.70 MB object graph & Script PSO hash resolution")
@@ -750,11 +991,16 @@ def main() -> int:
                            "otherwise the standard vocab is used)")
     p_sg.add_argument("--sample-psos", type=int, default=200, help="Number of PSOs to sample per script archive")
     p_sg.add_argument("--fast", action="store_true", help="Use fast hash harvesting mode")
+    p_sg.add_argument("--detail", action="store_true",
+                      help="Print every root group, all resolved names, and per-type-hash root totals")
 
     p_au = sub.add_parser("audio-meta", help="Inspect audio.rpf Nested #0 .dat containers & cross-link aud*Sound classes")
     p_au.add_argument("audio_rpf", nargs="?", help=gta6_paths.archive_help(AUDIO_REL, "audio.rpf"))
     opt_input(p_au, "--exe", "game_scarlett_master.exe", EXE_REL)
     p_au.add_argument("--top-types", type=int, default=15, help="Top N aud*Sound type_ids to display")
+    p_au.add_argument("--detail", action="store_true",
+                      help="Also print the aud*Sound class list, .dat header fields / u32 type counts, "
+                           "all auxiliary type_ids and the 0xAAAAAAAA header check")
     gta6_paths.add_game_dir_arg(p_au, suppress=True)
 
     args = ap.parse_args()

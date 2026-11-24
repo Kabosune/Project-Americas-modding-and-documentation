@@ -2,7 +2,7 @@
 
 Technical documentation and standalone Python inspection/extraction tools for the asset formats found in the Xbox Series X|S (`Scarlett`) GDK package of *Grand Theft Auto VI* (`Version 1.0.2.1`, `TitleId 7952987A`).
 
-> **Scope:** Asset containers, binary metadata, shaders, audio/video containers, scripts, world geometry/BVH4/navmeshes, tiled texture databases, and read-only PE32+ executable metadata/subsystem analysis (`game_scarlett_master.exe`). No DRM/encryption keys, disassembly, or copyrighted game assets are included in this repository.
+> **Scope:** Asset containers, binary metadata, shaders, audio/video containers, scripts, world geometry/BVH4/navmeshes, tiled texture databases, and read-only PE32+ executable metadata/subsystem analysis (`game_scarlett_master.exe`). Research is performed against a local user-owned console dump decrypted offline with the owner's own console keys (with all DRM and encryption key material removed). No DRM/encryption keys, disassembly, or copyrighted game assets are included in this repository.
 
 ---
 

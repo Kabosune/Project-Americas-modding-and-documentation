@@ -11,6 +11,10 @@ Technical documentation + standalone Python inspection/extraction tools for the 
 - **Never** commit: DRM/encryption keys, key material, decrypted executable code, disassembly listings, or any game asset (textures, meshes, audio, video, scripts, dumps). Small byte excerpts (≤ 64 bytes) to illustrate a header are OK.
 - No online/multiplayer, anti-cheat, or DRM-bypass work.
 
+### Local dump provenance
+- The local game install at `D:\Games\GTA6` is a user-owned console dump decrypted offline using the owner's own console keys, with all DRM and encryption key material removed from the local dump.
+- All scope rules above remain in full effect (`D:\Games\GTA6` is strictly read-only; never commit keys, key material, decrypted executable code/disassembly, or game assets; no DRM-bypass, online/multiplayer, or anti-cheat work).
+
 ## Paths
 
 | What | Path | Rule |

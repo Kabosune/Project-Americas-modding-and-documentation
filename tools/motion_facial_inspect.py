@@ -24,8 +24,28 @@ import math
 import os
 import re
 import struct
+import sys
 import zlib
 from collections import Counter
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+# Default archive per subcommand when the positional is omitted (<game-dir>\<rel>).
+DEFAULT_ARCHIVES = {
+    "motion-matcher": "anim.rpf",
+    "pose-matcher": "anim.rpf",
+    "rig": "anim.rpf",
+    "frame-filter": "anim.rpf",
+    "joint-limits": "anim.rpf",
+    "facial-compute": "packs.rpf",
+}
+# Archive used by a bare `facial-compute --cross-link-awc` (no value).
+CROSS_LINK_AWC_REL = "audio.rpf"
+_BARE = "\0bare"  # argparse const for a bare optional-path flag
 
 
 # ---------------------------------------------------------------------------
@@ -1038,59 +1058,82 @@ def _print_facial_info(off: int, info: dict, awc_bones: set):
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill an omitted archive positional with <game-dir>\\<default for the subcommand>.
+
+    facial-compute --cross-link-awc: bare flag -> <game-dir>\\audio.rpf; a relative name
+    that only exists under the game dir (e.g. `audio.rpf`) resolves there.
+    """
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_ARCHIVES[args.cmd])
+    if getattr(args, "cross_link_awc", None):
+        val = None if args.cross_link_awc == _BARE else args.cross_link_awc
+        args.cross_link_awc = gta6_paths.resolve_archive(val, gd, CROSS_LINK_AWC_REL)
+
+
 def main():
     p = argparse.ArgumentParser(
         description="RAGE 9 Next-Gen Animation, Motion Matching, Rig & Facial Systems Inspector (GTA VI)"
     )
+    gta6_paths.add_game_dir_arg(p)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pm = sub.add_parser("motion-matcher", help="Scan/inspect MotionMatcher (#mmd) & Motion (.motion) in anim.rpf")
-    pm.add_argument("rpf", help="Path to anim.rpf")
+    pm.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["motion-matcher"], "anim.rpf"))
     pm.add_argument("--offset", help="Inspect single RSC at hex/dec offset (e.g. 0x101FD0000)")
     pm.add_argument("--start", default="0x1018B0000", help="Scan start offset (default: 0x1018B0000)")
     pm.add_argument("--end", default="0x105AF5000", help="Scan end offset (default: 0x105AF5000)")
     pm.add_argument("--kind", choices=["all", "motionmatcher", "motion"], default="all")
     pm.add_argument("--limit", type=int, default=10, help="Max entries to print")
     pm.add_argument("--details", action="store_true", help="Print bone/clip details")
+    gta6_paths.add_game_dir_arg(pm, suppress=True)
     pm.set_defaults(func=cmd_motion_matcher)
 
     pp = sub.add_parser("pose-matcher", help="Inspect PoseMatcher (#pmd / .pmdb) in anim.rpf")
-    pp.add_argument("rpf", help="Path to anim.rpf")
+    pp.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["pose-matcher"], "anim.rpf"))
     pp.add_argument("--offset", default="0x105AF5000", help="RSC offset (default: 0x105AF5000)")
     pp.add_argument("--samples", type=int, default=10, help="Max pose samples to print")
+    gta6_paths.add_game_dir_arg(pp, suppress=True)
     pp.set_defaults(func=cmd_pose_matcher)
 
     pr = sub.add_parser("rig", help="Inspect RigStore (RIG\\x02/RIG0) & crRigSetManager (RBF0) in anim.rpf")
-    pr.add_argument("rpf", help="Path to anim.rpf")
+    pr.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["rig"], "anim.rpf"))
     pr.add_argument("--offset", help="Inspect single RIG2 dictionary (omit to inspect all 4)")
     pr.add_argument("--rigset-manager", help="Inspect RBF0 rage__crRigSetManager at offset (e.g. 0x106B5F000)")
     pr.add_argument("--limit", type=int, default=5, help="Max rigs/paths to print per dictionary")
+    gta6_paths.add_game_dir_arg(pr, suppress=True)
     pr.set_defaults(func=cmd_rig)
 
     pf = sub.add_parser("frame-filter", help="Inspect FrameFilterStore (#fd / .iff) dictionaries in anim.rpf")
-    pf.add_argument("rpf", help="Path to anim.rpf")
+    pf.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["frame-filter"], "anim.rpf"))
     pf.add_argument("--offset", help="Inspect single #fd dictionary (omit to inspect all 7)")
     pf.add_argument("--limit", type=int, default=8, help="Max filters to print per dictionary")
     pf.add_argument("--entries", type=int, default=0, help="Max bone/track rules to print per filter")
+    gta6_paths.add_game_dir_arg(pf, suppress=True)
     pf.set_defaults(func=cmd_frame_filter)
 
     pj = sub.add_parser("joint-limits", help="Inspect JointLimitDictStore (#jd) dictionaries in anim.rpf")
-    pj.add_argument("rpf", help="Path to anim.rpf")
+    pj.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["joint-limits"], "anim.rpf"))
     pj.add_argument("--offset", help="Inspect single #jd dictionary (omit to inspect all 3)")
     pj.add_argument("--joints", type=int, default=4, help="Max joint limits to print per set")
+    gta6_paths.add_game_dir_arg(pj, suppress=True)
     pj.set_defaults(func=cmd_joint_limits)
 
     pfc = sub.add_parser("facial-compute", help="Inspect packs.rpf Facial DOF setups, ComputeGraphs, Float16 LUTs & SecMotion")
-    pfc.add_argument("rpf", help="Path to packs.rpf")
+    pfc.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["facial-compute"], "packs.rpf"))
     pfc.add_argument("--offset", help="Inspect single RSC at offset")
     pfc.add_argument("--start", default="0x00008000", help="Scan start offset (default: 0x00008000)")
     pfc.add_argument("--end", default="0x00310000", help="Scan end offset (default: 0x00310000)")
     pfc.add_argument("--limit", type=int, default=4, help="Max items to print per class")
-    pfc.add_argument("--cross-link-awc", help="Optional path to audio.rpf to cross-link FacialTranslation 0x5C hashes")
+    pfc.add_argument("--cross-link-awc", nargs="?", const=_BARE, metavar="AUDIO_RPF",
+                     help="Optional path to audio.rpf to cross-link FacialTranslation 0x5C hashes "
+                          "(bare flag: <game-dir>\\" + CROSS_LINK_AWC_REL + ")")
     pfc.add_argument("--secmotion-rbf", help="Inspect RBF0 SecMotion database at offset (e.g. 0x11DFD8200)")
+    gta6_paths.add_game_dir_arg(pfc, suppress=True)
     pfc.set_defaults(func=cmd_facial_compute)
 
     args = p.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

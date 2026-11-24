@@ -187,6 +187,100 @@ class AddrImage:
         self._riprel = (hits, targets)
         return self._riprel
 
+    # -- .reloc DIR64 absolute pointers --------------------------------------
+    def reloc_index(self) -> Tuple[array, array]:
+        """
+        Absolute pointers from the base-relocation table: every
+        IMAGE_REL_BASED_DIR64 (type 10) slot whose stored VA lands inside the
+        image. Returns (slot_rva[], target_rva[]) sorted by slot RVA.
+        """
+        if getattr(self, "_reloc", None) is not None:
+            return self._reloc  # type: ignore[return-value]
+        rva, size = self.pe.data_dirs.get("BaseReloc", (0, 0))
+        off = self.pe.rva_to_off(rva)
+        slots, targets = array("I"), array("I")
+        if off is not None:
+            pos, end = off, off + size
+            base, size_img = self.base, self.pe.size_of_image
+            data = self.data
+            while pos + 8 <= end:
+                page, bsize = struct.unpack_from("<II", data, pos)
+                if bsize < 8:
+                    break
+                n = (bsize - 8) // 2
+                entries = struct.unpack_from(f"<{n}H", data, pos + 8)
+                for e in entries:
+                    if (e >> 12) != 10:
+                        continue
+                    srva = page + (e & 0xFFF)
+                    soff = self.pe.rva_to_off(srva)
+                    if soff is None or soff + 8 > len(data):
+                        continue
+                    t = struct.unpack_from("<Q", data, soff)[0] - base
+                    if 0 < t < size_img:
+                        slots.append(srva)
+                        targets.append(t)
+                pos += bsize
+        self._reloc = (slots, targets)
+        return self._reloc
+
+    def pointer_run_start(self, slot_rva: int) -> int:
+        """Walk back over contiguous 8-byte DIR64 slots to the start of the pointer table."""
+        slots, _ = self.reloc_index()
+        if getattr(self, "_slot_set", None) is None:
+            self._slot_set = set(slots)
+        cur = slot_rva
+        while (cur - 8) in self._slot_set:  # type: ignore[operator]
+            cur -= 8
+        return cur
+
+    # -- E8 rel32 call graph -------------------------------------------------
+    def call_index(self) -> Tuple[array, array]:
+        """
+        Heuristic direct-call index: every E8 byte in .text whose rel32 target
+        is exactly a .pdata function begin. Returns (site_rva[], callee_rva[]),
+        where site_rva is the RVA of the E8 byte.
+        """
+        if getattr(self, "_calls", None) is not None:
+            return self._calls  # type: ignore[return-value]
+        sec = self.section(".text")
+        t = self.data[sec.raw_ptr : sec.raw_ptr + min(sec.raw_size, sec.vsize)]
+        fb = set(self.functions()[0])
+        va = sec.vaddr
+        n = len(t)
+        sites, callees = array("I"), array("I")
+        unpack = struct.unpack_from
+        p = t.find(b"\xE8")
+        while 0 <= p <= n - 5:
+            tgt = va + p + 5 + unpack("<i", t, p + 1)[0]
+            if tgt in fb:
+                sites.append(va + p)
+                callees.append(tgt)
+            p = t.find(b"\xE8", p + 1)
+        self._calls = (sites, callees)
+        return self._calls
+
+    def cstr_at(self, rva: int, min_len: int = 2) -> Optional[str]:
+        """Printable NUL-terminated ASCII text starting exactly at an .rdata RVA (catches tail-merged suffixes)."""
+        sec = self.section(".rdata")
+        if not (sec.vaddr <= rva < sec.vaddr + min(sec.raw_size, sec.vsize)):
+            return None
+        off = sec.raw_ptr + (rva - sec.vaddr)
+        end = self.data.find(b"\x00", off, off + 512)
+        if end < 0 or end - off < min_len:
+            return None
+        raw = self.data[off:end]
+        if not all(0x20 <= b < 0x7F or b in (9, 10, 13) for b in raw):
+            return None
+        return raw.decode("ascii")
+
+    def resolve_function(self, rva: int) -> Optional[Tuple[int, int]]:
+        fn = self.containing_function(rva)
+        if fn is None:
+            return None
+        # Chained fragments: report the fragment itself; callers can follow parents.
+        return fn
+
 
 # Legacy one-byte opcodes that take a ModRM, mapped to trailing immediate size.
 _LEGACY_IMM: Dict[int, int] = {
@@ -454,6 +548,176 @@ def cmd_rtti(args: argparse.Namespace) -> int:
     return 0
 
 
+def xref_abs(img: AddrImage, wanted: Dict[int, str]) -> List[Tuple[int, int, int, List[Optional[int]]]]:
+    """
+    Absolute-pointer xrefs: DIR64 slots that hold a wanted target. Each slot is
+    mapped to the start of its contiguous pointer table, and the table start is
+    looked up in the RIP-relative index to find the functions that use it.
+    Returns [(target, slot, table_start, [func_begin|None, ...])].
+    """
+    slots, targets = img.reloc_index()
+    hits, rtargets = img.riprel_index()
+    found = [(tg, s) for s, tg in zip(slots, targets) if tg in wanted]
+    tables = {s: img.pointer_run_start(s) for _, s in found}
+    want_tbl = set(tables.values())
+    tbl_refs: Dict[int, List[Optional[int]]] = defaultdict(list)
+    for h, tg in zip(hits, rtargets):
+        if tg in want_tbl:
+            fn = img.containing_function(h)
+            tbl_refs[tg].append(fn[0] if fn else None)
+    return sorted((tg, s, tables[s], tbl_refs.get(tables[s], [])) for tg, s in found)
+
+
+def parse_func_arg(img: AddrImage, s: str) -> Tuple[int, int]:
+    rva = parse_rva(s, img.base)
+    if rva is None:
+        raise SystemExit(f"error: expected hex RVA/VA, got {s!r}")
+    fn = img.resolve_function(rva)
+    if fn is None:
+        raise SystemExit(f"error: {hx(rva)} is not inside any .pdata function")
+    if fn[0] != rva:
+        print(f"note: {hx(rva)} is inside function {hx(fn[0])}-{hx(fn[1])}")
+    return fn
+
+
+def cmd_callers(args: argparse.Namespace) -> int:
+    img = load(args)
+    fb, fe = parse_func_arg(img, args.function)
+    sites, callees = img.call_index()
+    rows = []
+    for s, c in zip(sites, callees):
+        if c == fb:
+            fn = img.containing_function(s)
+            rows.append((s, fn))
+    # Absolute pointers to the function (vtables / callback tables).
+    slots, ptargets = img.reloc_index()
+    ptr_slots = [s for s, t in zip(slots, ptargets) if t == fb]
+    # RIP-relative address-taken references (lea of the function).
+    hits, rtargets = img.riprel_index()
+    lea = [h for h, t in zip(hits, rtargets) if t == fb]
+    caller_fns = {r[1][0] for r in rows if r[1]}
+    print(f"Function {hx(fb)}-{hx(fe)} ({fe - fb} bytes)")
+    print(f"  direct E8 call sites : {len(rows):,} from {len(caller_fns):,} functions")
+    print(f"  RIP-relative refs    : {len(lea):,} (address taken)")
+    print(f"  absolute pointers    : {len(ptr_slots):,} (.reloc DIR64 slots, e.g. vtables)")
+    print(f"{'call_site':>10s}  {'caller_begin':>12s}  {'caller_end':>10s}")
+    for s, fn in sorted(rows)[: args.limit]:
+        print(f"{hx(s)}  {hx(fn[0]) if fn else '-':>12s}  {hx(fn[1]) if fn else '-':>10s}")
+    if len(rows) > args.limit:
+        print(f"... {len(rows) - args.limit:,} more (raise --limit)")
+    for s in ptr_slots[: args.limit]:
+        tbl = img.pointer_run_start(s)
+        print(f"  ptr slot {hx(s)}  in table {hx(tbl)} index {(s - tbl) // 8}  ({img.section_of(s)})")
+    out = ensure_out(args)
+    path = os.path.join(out, f"callers_{fb:08X}.csv")
+    write_csv(path, ["kind", "site_rva", "func_begin_rva", "func_end_rva"],
+              [("call", hx(s), hx(fn[0]) if fn else "", hx(fn[1]) if fn else "") for s, fn in sorted(rows)]
+              + [("rip", hx(h), *((hx(f[0]), hx(f[1])) if (f := img.containing_function(h)) else ("", ""))) for h in lea]
+              + [("ptr", hx(s), "", "") for s in ptr_slots])
+    print(f"Wrote {path}")
+    return 0
+
+
+def cmd_callees(args: argparse.Namespace) -> int:
+    img = load(args)
+    fb, fe = parse_func_arg(img, args.function)
+    sites, callees = img.call_index()
+    lo = bisect.bisect_left(sites, fb)
+    hi = bisect.bisect_left(sites, fe)
+    rows = [(sites[i], callees[i]) for i in range(lo, hi)]
+    distinct = Counter(c for _, c in rows)
+    print(f"Function {hx(fb)}-{hx(fe)}: {len(rows):,} direct calls to {len(distinct):,} distinct functions")
+    print(f"{'call_site':>10s}  {'callee':>10s}")
+    for s, c in rows[: args.limit]:
+        print(f"{hx(s)}  {hx(c)}")
+    if len(rows) > args.limit:
+        print(f"... {len(rows) - args.limit:,} more (raise --limit)")
+    return 0
+
+
+def cmd_refs(args: argparse.Namespace) -> int:
+    """Everything one function references: strings, globals, functions, direct calls."""
+    img = load(args)
+    fb, fe = parse_func_arg(img, args.function)
+    hits, targets = img.riprel_index()
+    lo = bisect.bisect_left(hits, fb)
+    hi = bisect.bisect_left(hits, fe)
+    str_at = {r: (e, t) for r, e, t in img.strings()}
+    fbegins = set(img.functions()[0])
+    rows = []
+    for i in range(lo, hi):
+        tg = targets[i]
+        sec = img.section_of(tg)
+        cs = img.cstr_at(tg)
+        if tg in str_at:
+            kind, label = "string", str_at[tg][1][:80]
+        elif cs is not None:
+            kind, label = "string+", cs[:80]  # inside a run (tail-merged) or < 4 chars
+        elif tg in fbegins:
+            kind, label = "func-addr", ""
+        else:
+            kind, label = sec, ""
+        rows.append((hits[i], tg, kind, label))
+    sites, callees = img.call_index()
+    clo = bisect.bisect_left(sites, fb)
+    chi = bisect.bisect_left(sites, fe)
+    kinds = Counter(r[2] for r in rows)
+    print(f"Function {hx(fb)}-{hx(fe)} ({fe - fb} bytes): {len(rows):,} RIP-relative refs, {chi - clo:,} direct calls")
+    for k, c in kinds.most_common():
+        print(f"  {k:12s}: {c:,}")
+    print(f"{'hit_rva':>10s}  {'target':>10s}  {'kind':10s}  label")
+    for h, tg, k, label in rows[: args.limit]:
+        print(f"{hx(h)}  {hx(tg)}  {k:10s}  {label!r}" if label else f"{hx(h)}  {hx(tg)}  {k:10s}")
+    for i in range(clo, min(chi, clo + args.limit)):
+        print(f"{hx(sites[i])}  {hx(callees[i])}  call")
+    return 0
+
+
+def cmd_strtables(args: argparse.Namespace) -> int:
+    """
+    String pointer tables: contiguous runs of .reloc DIR64 slots, at least one
+    of which points at a C-string, grouped by table start (enum-name tables,
+    extension lists, shader-name lists, ...). Lists who references each table.
+    """
+    img = load(args)
+    slots, ptargets = img.reloc_index()
+    hits, rtargets = img.riprel_index()
+    tables: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+    for s, x in zip(slots, ptargets):
+        cs = img.cstr_at(x, 4)
+        if cs is not None:
+            tables[img.pointer_run_start(s)].append((s, cs))
+    refs: Dict[int, set] = defaultdict(set)
+    for h, x in zip(hits, rtargets):
+        if x in tables:
+            fn = img.containing_function(h)
+            refs[x].add(fn[0] if fn else 0)
+    pat = re.compile(args.grep) if args.grep else None
+    sel = [(tb, lst) for tb, lst in tables.items()
+           if len(lst) >= args.min_entries and (pat is None or any(pat.search(c) for _, c in lst))]
+    sel.sort(key=lambda kv: (-len(kv[1]), kv[0]))
+    n_str = sum(len(lst) for lst in tables.values())
+    print(f"String pointer tables: {len(tables):,} ({n_str:,} string slots); "
+          f"table start RIP-referenced: {len(refs):,}")
+    print(f"Selected (>= {args.min_entries} strings{', /' + args.grep + '/' if args.grep else ''}): {len(sel):,}")
+    print("table_rva = start of the contiguous DIR64 run (may include non-string slots before the strings);")
+    print("str_span  = first..last string slot index within that run")
+    print(f"{'table_rva':>10s}  {'section':8s}  {'strs':>4s}  {'str_span':>9s}  {'ref_funcs':24s}  first entries")
+    for tb, lst in sel[: args.limit]:
+        fns = sorted(f for f in refs.get(tb, ()) if f)
+        fs = ",".join(hx(f) for f in fns[:2]) + (f"+{len(fns) - 2}" if len(fns) > 2 else "")
+        span = f"{(lst[0][0] - tb) // 8}..{(lst[-1][0] - tb) // 8}"
+        print(f"{hx(tb)}  {img.section_of(tb):8s}  {len(lst):4d}  {span:>9s}  {fs or '-':24s}  "
+              f"{', '.join(c[:24] for _, c in lst[:4])}")
+    out = ensure_out(args)
+    path = os.path.join(out, "strtables.csv")
+    write_csv(path, ["table_rva", "slot_rva", "index", "string", "table_ref_funcs"],
+              ((hx(tb), hx(s), (s - tb) // 8, c, " ".join(hx(f) for f in sorted(refs.get(tb, ())) if f))
+               for tb, lst in sel for s, c in lst))
+    print(f"Wrote {path}")
+    return 0
+
+
 def cmd_xref(args: argparse.Namespace) -> int:
     img = load(args)
     targets_wanted: Dict[int, str] = {}
@@ -469,6 +733,23 @@ def cmd_xref(args: argparse.Namespace) -> int:
                 ok = (txt == args.target) if args.exact else (args.target in txt)
             if ok:
                 targets_wanted[r] = txt
+        if not args.starts_only:
+            # Referenced addresses that point *into* a run (linker tail-merging) or at
+            # strings shorter than 4 chars: match on the C-string read at the target.
+            hits0, tg0 = img.riprel_index()
+            cand = set(tg0) | set(img.reloc_index()[1])
+            for r in cand:
+                if r in targets_wanted:
+                    continue
+                cs = img.cstr_at(r)
+                if cs is None:
+                    continue
+                if rx is not None:
+                    ok = rx.search(cs) is not None
+                else:
+                    ok = (cs == args.target) if args.exact else (args.target in cs)
+                if ok:
+                    targets_wanted[r] = cs
         if not targets_wanted:
             print(f"No .rdata string matches {args.target!r}")
             return 1
@@ -492,9 +773,28 @@ def cmd_xref(args: argparse.Namespace) -> int:
         print(f"... {len(rows) - args.limit:,} more (raise --limit)")
     unref = [t for t in targets_wanted if t not in {r[0] for r in rows}]
     if unref:
-        print(f"Targets with no RIP-relative hit: {len(unref):,} (may be referenced via pointer tables)")
+        print(f"Targets with no RIP-relative hit: {len(unref):,} "
+              f"({'see --abs below' if args.abs else 'try --abs for pointer tables'})")
     out = ensure_out(args)
     safe = re.sub(r"[^A-Za-z0-9_]+", "_", args.target)[:48] or "target"
+    if args.abs:
+        abs_rows = xref_abs(img, targets_wanted)
+        n_tbl = len({r[2] for r in abs_rows})
+        print(f"\nAbsolute-pointer (.reloc DIR64) hits: {len(abs_rows):,} in {n_tbl:,} pointer tables")
+        print(f"{'target_rva':>10s}  {'slot_rva':>10s}  {'table_rva':>10s}  {'idx':>5s}  table referenced from (func_begin)")
+        for tg, slot, tbl, refs in abs_rows[: args.limit]:
+            fns = sorted({f for f in refs if f is not None})
+            shown = ", ".join(hx(f) for f in fns[:4]) + (f" +{len(fns) - 4}" if len(fns) > 4 else "")
+            print(f"{hx(tg)}  {hx(slot)}  {hx(tbl)}  {(slot - tbl) // 8:5d}  {shown or '-'}  {targets_wanted[tg][:40]!r}")
+        if len(abs_rows) > args.limit:
+            print(f"... {len(abs_rows) - args.limit:,} more (raise --limit)")
+        still = [t for t in unref if t not in {r[0] for r in abs_rows}]
+        print(f"Targets with neither RIP nor absolute-pointer hit: {len(still):,}")
+        path_a = os.path.join(out, f"xref_abs_{safe}.csv")
+        write_csv(path_a, ["target_rva", "slot_rva", "table_rva", "index", "table_ref_funcs", "label"],
+                  ((hx(tg), hx(s), hx(tb), (s - tb) // 8, " ".join(hx(f) for f in sorted({f for f in r if f})),
+                    targets_wanted[tg]) for tg, s, tb, r in abs_rows))
+        print(f"Wrote {path_a}")
     path = os.path.join(out, f"xref_{safe}.csv")
     write_csv(path, ["target_rva", "hit_rva", "func_begin_rva", "func_end_rva", "label"],
               ((hx(tg), hx(h), hx(fn[0]) if fn else "", hx(fn[1]) if fn else "", targets_wanted[tg])
@@ -598,6 +898,45 @@ def cmd_verify(args: argparse.Namespace) -> int:
     on_fn = sum(1 for x in targets if x in fb)
     on_fn_ctl = sum(1 for x in targets if x + 5 in fb)
     print(f"Targets exactly on a .pdata function begin: {on_fn:,} (control, target+5: {on_fn_ctl:,})")
+
+    slots, ptargets = img.reloc_index()
+    print(f"\n.reloc DIR64 slots (target inside image)  : {len(slots):,}")
+    for name, c in Counter(img.section_of(x) for x in slots).most_common():
+        print(f"  slot section {name:12s}                 : {c:,}")
+    for name, c in Counter(img.section_of(x) for x in ptargets).most_common():
+        print(f"  target section {name:12s}               : {c:,}")
+    p_fn = sum(1 for x in ptargets if x in fb)
+    p_str = sum(1 for x in ptargets if x in starts)
+    print(f"  targets on .pdata function begin          : {p_fn:,}")
+    print(f"  targets on .rdata string start            : {p_str:,}")
+    rip_str = {x for x in targets if x in starts}
+    abs_str = {x for x in ptargets if x in starts}
+    rd = img.section(".rdata")
+    rd_lo, rd_hi = rd.vaddr, rd.vaddr + rd.vsize
+    rd_t = {x for x in set(targets) | set(ptargets) if rd_lo <= x < rd_hi}
+    cs_t = {x for x in rd_t if img.cstr_at(x) is not None}
+    print(f"Distinct .rdata targets (RIP+abs): {len(rd_t):,}; with C-string at target: {len(cs_t):,} "
+          f"(on a run start: {len(cs_t & starts):,}, inside a run or <4 chars: {len(cs_t - starts):,})")
+    print(f"Distinct string starts referenced: RIP {len(rip_str):,}, abs {len(abs_str):,}, "
+          f"abs-only {len(abs_str - rip_str):,}, union {len(rip_str | abs_str):,}")
+
+    sites, callees = img.call_index()
+    t_e8 = t.count(b"\xE8")
+    print(f"\nE8 bytes in .text                         : {t_e8:,}")
+    print(f"E8 rel32 landing on a .pdata function begin: {len(sites):,}")
+    # Control: E8 rel32 + 5 landing on a function begin (random-baseline).
+    import struct as _st
+    va = text.vaddr
+    ctl = 0
+    p = t.find(b"\xE8")
+    while 0 <= p <= len(t) - 5:
+        if va + p + 10 + _st.unpack_from("<i", t, p + 1)[0] in fb:
+            ctl += 1
+        p = t.find(b"\xE8", p + 1)
+    print(f"  control (target+5)                        : {ctl:,}")
+    print(f"  distinct callees                          : {len(set(callees)):,}")
+    in_fn = sum(1 for x in sites if img.containing_function(x))
+    print(f"  call sites inside a .pdata function       : {in_fn:,}")
     return 0
 
 
@@ -652,6 +991,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("target", help="String (substring match) or hex RVA/VA, e.g. focusPed or 0x0600ABCD")
     p.add_argument("--exact", action="store_true", help="Whole-string match instead of substring")
     p.add_argument("--regex", action="store_true", help="Treat target as a case-sensitive regex over .rdata strings")
+    p.add_argument("--starts-only", action="store_true",
+                   help="Match only string-run starts (skip tail-merged suffix / short-string targets)")
+    p.add_argument("--abs", action="store_true",
+                   help="Also search .reloc DIR64 absolute pointers (pointer tables) and who uses each table")
     p.add_argument("--limit", type=int, default=40, help="Max hits printed (CSV has all)")
     p.set_defaults(func=cmd_xref)
 
@@ -661,6 +1004,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--max-label-funcs", type=int, default=50,
                    help="Ignore label strings referenced from more functions than this (default 50)")
     p.set_defaults(func=cmd_globals)
+
+    p = sub.add_parser("strtables", parents=[common], help="Pointer tables of strings (via .reloc DIR64) and who uses them")
+    p.add_argument("--grep", help="Keep tables with at least one string matching this regex")
+    p.add_argument("--min-entries", type=int, default=4, help="Minimum string entries per table (default 4)")
+    p.add_argument("--limit", type=int, default=30, help="Tables printed")
+    p.set_defaults(func=cmd_strtables)
+
+    for name, fn_, hlp in (("callers", cmd_callers, "Call sites / address-taken refs / pointer slots for a function"),
+                           ("callees", cmd_callees, "Direct E8 calls made by a function"),
+                           ("refs", cmd_refs, "Strings, globals and calls referenced by a function")):
+        p = sub.add_parser(name, parents=[common], help=hlp)
+        p.add_argument("function", metavar="func", help="Hex RVA or VA of (or inside) a .pdata function")
+        p.add_argument("--limit", type=int, default=40, help="Max rows printed")
+        p.set_defaults(func=fn_)
 
     p = sub.add_parser("verify", parents=[common], help="Precision checks for the RIP-relative heuristic")
     p.set_defaults(func=cmd_verify)

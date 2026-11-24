@@ -335,11 +335,12 @@ def _selftest(seed: int, rounds: int) -> int:
     return 0 if fails == 0 else 1
 
 
-def _peak(argv, chunk: int = 0) -> int:
+def _peak(argv, chunk: int = 0, use_tracemalloc: bool = False) -> int:
     """Run `tools/<script>.py args...` in this process and print peak memory to stderr.
 
     chunk > 0 overrides the FileView window size (e.g. a tiny odd size to force many
-    chunk borders, for old-vs-new equivalence runs on real archives).
+    chunk borders, for old-vs-new equivalence runs on real archives). tracemalloc is
+    opt-in because it slows allocation-heavy code (e.g. ytd_scan deswizzling) a lot.
     """
     import runpy
     import tracemalloc
@@ -356,18 +357,21 @@ def _peak(argv, chunk: int = 0) -> int:
 
         mod = importlib.import_module("stream_scan")
         mod.FileView.__init__.__defaults__ = (None, chunk, min(mod.BACKOFF, chunk), min(mod.SIDE, chunk))
-    tracemalloc.start()
+    if use_tracemalloc:
+        tracemalloc.start()
     rc = 0
     try:
         runpy.run_path(script, run_name="__main__")
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
     finally:
-        _, tm_peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+        tm = ""
+        if use_tracemalloc:
+            tm = f"tracemalloc_peak={tracemalloc.get_traced_memory()[1] / 1024**2:.1f} MiB  "
+            tracemalloc.stop()
         ws = peak_memory_bytes()
         ws_s = f"{ws / 1024**2:.1f} MiB" if ws is not None else "n/a"
-        print(f"[peak] tracemalloc_peak={tm_peak / 1024**2:.1f} MiB  process_peak_working_set={ws_s}", file=sys.stderr)
+        print(f"[peak] {tm}process_peak_working_set={ws_s}", file=sys.stderr)
     return rc
 
 
@@ -378,12 +382,13 @@ def main():
     p_t.add_argument("--seed", type=int, default=1234)
     p_t.add_argument("--rounds", type=int, default=400)
     p_p = sub.add_parser("peak", help="Run a tool script in-process and print its peak memory to stderr")
+    p_p.add_argument("--tracemalloc", action="store_true", help="Also report the tracemalloc peak (slow)")
     p_p.add_argument("--chunk", type=int, default=0, help="Override the FileView window size in bytes (0 = default)")
     p_p.add_argument("script_args", nargs=argparse.REMAINDER, help="tools/<x>.py followed by its arguments")
     args = ap.parse_args()
     if args.cmd == "selftest":
         return _selftest(args.seed, args.rounds)
-    return _peak(args.script_args, args.chunk)
+    return _peak(args.script_args, args.chunk, args.tracemalloc)
 
 
 if __name__ == "__main__":

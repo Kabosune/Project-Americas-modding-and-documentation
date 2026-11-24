@@ -13,7 +13,22 @@ import math
 import os
 import re
 import struct
+import sys
 import zlib
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+# Default archive per subcommand when the positional is omitted (<game-dir>\<rel>).
+DEFAULT_ARCHIVES = {
+    "bvh4": os.path.join("pack", "core_bvh4", "core_bvh4.rpf"),
+    "anim": "anim.rpf",
+    "nav": "navmeshes.rpf",
+    "levels": "levels.rpf",
+}
 
 
 def align16(n: int) -> int:
@@ -746,46 +761,57 @@ def cmd_levels(args):
     )
 
 
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill an omitted archive positional with <game-dir>\\<default for the subcommand>."""
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_ARCHIVES[args.cmd])
+
+
 def main():
     ap = argparse.ArgumentParser(description="Inspect RAGE 9 BVH4, Animation, NavMesh, and Level resources in RPF9 archives")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_bvh = sub.add_parser("bvh4", help="Scan raytracing BVH4 BLAS resources / terrain BVH XML changesets")
-    p_bvh.add_argument("rpf", help="Path to *_bvh4.rpf")
+    p_bvh.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["bvh4"], "*_bvh4.rpf"))
     p_bvh.add_argument("--offset-mb", type=int, default=0, help="Start offset in MB")
     p_bvh.add_argument("--max-mb", type=int, default=16, help="Max MB to scan (0 = full file)")
     p_bvh.add_argument("--limit", type=int, default=15, help="Max entries to display")
     p_bvh.add_argument("--virt-only", action="store_true", help="Skip physical BLAS header decompression")
+    gta6_paths.add_game_dir_arg(p_bvh, suppress=True)
     p_bvh.set_defaults(func=cmd_bvh4)
 
     p_anim = sub.add_parser("anim", help="Scan anim.rpf for 0DRP and crClipDictionary / crAnimation resources")
-    p_anim.add_argument("rpf", help="Path to anim.rpf")
+    p_anim.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["anim"], "anim.rpf"))
     p_anim.add_argument("--offset-mb", type=int, default=0, help="Start offset in MB")
     p_anim.add_argument("--max-mb", type=int, default=16, help="Max MB to scan (0 = full file)")
     p_anim.add_argument("--sample", action="store_true", help="Sample windows across the full archive")
     p_anim.add_argument("--sample-mb", type=int, default=4, help="MB per sample window")
     p_anim.add_argument("--limit", type=int, default=10, help="Max entries per type to display")
+    gta6_paths.add_game_dir_arg(p_anim, suppress=True)
     p_anim.set_defaults(func=cmd_anim)
 
     p_nav = sub.add_parser("nav", help="Scan navmeshes.rpf for 0DRP and CNavMesh tiles")
-    p_nav.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_nav.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["nav"], "navmeshes.rpf"))
     p_nav.add_argument("--offset-mb", type=int, default=0, help="Start offset in MB")
     p_nav.add_argument("--max-mb", type=int, default=16, help="Max MB to scan (0 = full file)")
     p_nav.add_argument("--sample", action="store_true", help="Sample windows across the full archive")
     p_nav.add_argument("--sample-mb", type=int, default=4, help="MB per sample window")
     p_nav.add_argument("--limit", type=int, default=10, help="Max entries per type to display")
+    gta6_paths.add_game_dir_arg(p_nav, suppress=True)
     p_nav.set_defaults(func=cmd_nav)
 
     p_lvl = sub.add_parser("levels", help="Scan levels.rpf for Map PSOs, 0DRP, rmcDrawable (.ydr/.ydd), and phBound (.ybn)")
-    p_lvl.add_argument("rpf", help="Path to levels.rpf")
+    p_lvl.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["levels"], "levels.rpf"))
     p_lvl.add_argument("--offset-mb", type=int, default=0, help="Start offset in MB")
     p_lvl.add_argument("--max-mb", type=int, default=64, help="Max MB to scan (0 = full file)")
     p_lvl.add_argument("--sample", action="store_true", help="Sample windows across the full archive")
     p_lvl.add_argument("--sample-mb", type=int, default=8, help="MB per sample window")
     p_lvl.add_argument("--limit", type=int, default=8, help="Max entries per type to display")
+    gta6_paths.add_game_dir_arg(p_lvl, suppress=True)
     p_lvl.set_defaults(func=cmd_levels)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

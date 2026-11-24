@@ -1,24 +1,31 @@
 # GTA VI Xbox Series X|S Executable (`game_scarlett_master.exe`)
 
+## Overview
+
 Static PE32+ metadata, build toolchain provenance, Scarlett hardware/middleware import cross-references, RTTI/stripping analysis, and RAGE 9 subsystem inventory from the unpacked Xbox Series X|S (`Scarlett`) executable `game_scarlett_master.exe`.
 
-> **Tool:** [`tools/exe_inspect.py`](../tools/exe_inspect.py) (`summary`, `imports`, `rtti`, `subsystems`, `harvest-strings`).
+> **Tools:** [`tools/exe_inspect.py`](../tools/exe_inspect.py) (`summary`, `imports`, `rtti`, `subsystems`, `harvest-strings`), [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref`, `stores`), [`tools/doc_verify_exe.py`](../tools/doc_verify_exe.py) (`pe`, `rtti`, `utf16`, `strings`, `pso-names`: derived figures for this doc).
 > **Scope:** Read-only PE metadata, compiler provenance, hardware API bindings, and engine subsystem strings only. No DRM/encryption keys, disassembly, or copyrighted binary dumps are included.
+
+Headline figures (all from §6 Verification): 120,181,760-byte (114.61 MiB) PE32+ image with 10 sections; `299,257` `.pdata` function entries; 68 import DLLs / 587 imports; built with `clang.19.1.7_rsg-llvm` (`RSG-LLVM 0.0.105`) against April 2026 GRDK/GXDK Update 5; 209 MSVC TypeDescriptor names, none in a `rage` namespace; 43 streaming-store names (36 + 7 tail-merged); 49 `aud*Sound` classes.
+
+Layout is §1. §2–§5 are field semantics (toolchain, imports, RTTI/stripping, subsystem strings). Sizes in MiB are bytes / 2^20 (the tools print them as "MB").
 
 ---
 
-## 1. PE32+ Header & Section Layout
+## 1. Layout: PE32+ Header & Section Table
 
 | Property | Value |
 | :--- | :--- |
 | **Filename** | `game_scarlett_master.exe` |
-| **File Size** | `120,181,760` bytes (`114.61 MB`) |
-| **Architecture** | `0x8664` (x86-64 / PE32+ `0x20B`) |
+| **File Size** | `120,181,760` bytes (`114.61 MiB`) |
+| **Architecture** | Machine `0x8664` (x86-64), optional-header magic `0x20B` (PE32+) |
+| **Linker version (optional header)** | `14.0` |
 | **Build Timestamp (UTC)** | `2026-11-13T21:40:36+00:00` (`0x6AF783D4`) |
 | **ImageBase** | `0x140000000` |
-| **EntryPoint RVA** | `0x056A1EC8` |
-| **SizeOfImage** | `0x0B06D000` (`176.43 MB` virtual) |
-| **`.pdata` Exception Entries** | **`299,257`** functions (3.42 MB unwind table) |
+| **EntryPoint RVA** | `0x056A1EC8` (inside `.text`) |
+| **SizeOfImage** | `0x0B06D000` (`176.43 MiB` virtual) |
+| **`.pdata` Exception Entries** | **`299,257`** (`3,591,084` B / 12; `3.42 MiB`). 515 of them are chained (`UNW_FLAG_CHAININFO`), 298,742 primary |
 | **Import Table** | `68` DLLs (`587` total imports) |
 | **Export Table** | `1` export: `__XMemAllocationHooks__` |
 
@@ -26,16 +33,16 @@ Static PE32+ metadata, build toolchain provenance, Scarlett hardware/middleware 
 
 | # | Name | Virtual Addr | Virtual Size | Raw Offset | Raw Size | Flags | Purpose |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 0 | `.text` | `0x00001000` | `0x05F3F966` (95.2 MB) | `0x00000400` | `0x05F3FA00` | `0x60000020` | Executable code |
-| 1 | `.rdata` | `0x05F41000` | `0x008A0C0C` (8.6 MB) | `0x05F3FE00` | `0x008A0E00` | `0x40000040` | Read-only constants, imports, debug dir, strings |
-| 2 | `.data` | `0x067E2000` | `0x043EC398` (67.9 MB) | `0x067E0C00` | `0x00622E00` | `0xC0000040` | Initialized globals + BSS (`61.8 MB` zero-init) |
-| 3 | `.pdata` | `0x0ABCF000` | `0x0036CBAC` (3.4 MB) | `0x06E03A00` | `0x0036CC00` | `0x40000040` | x64 unwind table (`299,257` functions) |
-| 4 | `.retplne` | `0x0AF3C000` | `0x000000E4` | `0x07170600` | `0x00000200` | `0x00000000` | Retpoline metadata |
-| 5 | `.tls` | `0x0AF3D000` | `0x00001481` | `0x07170800` | `0x00001600` | `0xC0000040` | Thread-local storage template |
-| 6 | `.voltbl` | `0x0AF3F000` | `0x00000724` | `0x07171E00` | `0x00000800` | `0x00000000` | Volatile metadata table |
-| 7 | `.xbld` | `0x0AF40000` | `0x000006B9` (1,721 B) | `0x07172600` | `0x00000800` | `0xC0000040` | Primary GRDK/GXDK & RSG-LLVM build stamp |
-| 8 | `.reloc` | `0x0AF41000` | `0x0012A350` (1.16 MB) | `0x07172E00` | `0x0012A400` | `0x42000040` | Base relocations |
-| 9 | `.xbld` | `0x0B06C000` | `0x000000DC` (220 B) | `0x0729D200` | `0x00000200` | `0xC2000040` | Secondary MSVC static-lib GDK stamp |
+| 0 | `.text` | `0x00001000` | `0x05F3F966` (95.25 MiB) | `0x00000400` | `0x05F3FA00` | `0x60000020` | Executable code (holds the entry point) |
+| 1 | `.rdata` | `0x05F41000` | `0x008A0C0C` (8.63 MiB) | `0x05F3FE00` | `0x008A0E00` | `0x40000040` | Read-only data and strings; holds the Export, Import, IAT, Debug, TLS-directory and LoadConfig data directories |
+| 2 | `.data` | `0x067E2000` | `0x043EC398` (67.92 MiB) | `0x067E0C00` | `0x00622E00` | `0xC0000040` | Initialized globals + zero-init tail (VirtualSize − RawSize = `64,787,864` B, 61.79 MiB) |
+| 3 | `.pdata` | `0x0ABCF000` | `0x0036CBAC` (3.42 MiB) | `0x06E03A00` | `0x0036CC00` | `0x40000040` | Exception directory: x64 `RUNTIME_FUNCTION` table (`299,257` entries) |
+| 4 | `.retplne` | `0x0AF3C000` | `0x000000E4` | `0x07170600` | `0x00000200` | `0x00000000` | **Hypothesis:** retpoline metadata (by section name; LLVM convention) |
+| 5 | `.tls` | `0x0AF3D000` | `0x00001481` | `0x07170800` | `0x00001600` | `0xC0000040` | **Hypothesis:** thread-local storage template (by name; the TLS *directory* itself is in `.rdata`) |
+| 6 | `.voltbl` | `0x0AF3F000` | `0x00000724` | `0x07171E00` | `0x00000800` | `0x00000000` | **Hypothesis:** volatile-metadata table (by section name; MSVC convention) |
+| 7 | `.xbld` | `0x0AF40000` | `0x000006B9` (1,721 B) | `0x07172600` | `0x00000800` | `0xC0000040` | GRDK/GXDK + RSG-LLVM build stamps (April 2025 and April 2026 editions, §2) |
+| 8 | `.reloc` | `0x0AF41000` | `0x0012A350` (1.16 MiB) | `0x07172E00` | `0x0012A400` | `0x42000040` | Base relocations (BaseReloc directory) |
+| 9 | `.xbld` | `0x0B06C000` | `0x000000DC` (220 B) | `0x0729D200` | `0x00000200` | `0xC2000040` | October 2025 GRDK stamp with `mscver=192930159.0` (§2) |
 
 ---
 
@@ -43,55 +50,60 @@ Static PE32+ metadata, build toolchain provenance, Scarlett hardware/middleware 
 
 ### CodeView Debug Directory (`RSDS`)
 - **PDB Path:** `X:/americas/src/sub_story/game/vs_project/Gaming.Xbox.Scarlett.x64/Build/master/game_scarlett_master.pdb`
-- **Linker Signature:** `LLD PDB.` embedded in the RSDS GUID (`Age = 1`), confirming linking via **LLVM LLD**.
-- **Repository Branch:** `americas/src/sub_story` (`Gaming.Xbox.Scarlett.x64`, `master` configuration).
+- **Linker signature:** GUID bytes 8..15 read as ASCII `LLD PDB.` (`Age = 1`). This marker is consistent with linking by **LLVM LLD** (`lld-link`).
+- **Path components:** `americas/src/sub_story`, platform `Gaming.Xbox.Scarlett.x64`, configuration `master`. **Hypothesis:** `sub_story` is a source branch/sub-project name; the path alone does not say.
 
 ### `.xbld` Compiler & GDK Stamps
-The two `.xbld` sections record the exact Rockstar LLVM fork and Microsoft GDK versions linked into the image:
+The two `.xbld` sections are NUL-separated `_xbld_edition_*` key/value strings. `.xbld` #1 (1,721 B) carries 5 editions; `.xbld` #2 (220 B) carries 1:
 
-| SDK Edition | Product Build | SDK Type | Compiler (`_xbld_edition_mscver`) |
-| :--- | :--- | :--- | :--- |
-| **April 2026 GRDK / GXDK Update 5** | `10.0.26100.7901` | `260405` | `clang.19.1.7_rsg-llvm (RSG-LLVM 0.0.105  fe0093d9cc5ad9d4f845af1c49b06dda2fb8ce61)` (`clientbldtype=profile`) |
-| **April 2026 GRDK Update 1** | `10.0.26100.7839` | `260401` | `clang.19.1.7_rsg-llvm (RSG-LLVM 0.0.105  fe0093d9cc5ad9d4f845af1c49b06dda2fb8ce61)` |
-| **April 2025 GRDK / GXDK Update 2** | `10.0.26100.4061` | `250402` | `clang.19.1.7_rsg-llvm (RSG-LLVM 0.0.55  38d77e1a105689927299505b962d32afb4119980)` |
-| **October 2025 GRDK** (`.xbld` #2) | `10.0.26100.6151` | `251000` | `192930159.0` (MSVC static libraries) |
+| SDK Edition (`_xbld_edition_name`) | `.xbld` | Product Build | SDK Type | Compiler (`_xbld_edition_mscver`) |
+| :--- | :-: | :--- | :--- | :--- |
+| **April 2026 GRDK Update 5** + **April 2026 GXDK Update 5** | #1 | `10.0.26100.7901` | `260405` | `clang.19.1.7_rsg-llvm (RSG-LLVM 0.0.105  fe0093d9cc5ad9d4f845af1c49b06dda2fb8ce61)`; GXDK entry also has `clientbldtype=profile` |
+| **April 2026 GRDK Update 1** | #1 | `10.0.26100.7839` | `260401` | `clang.19.1.7_rsg-llvm (RSG-LLVM 0.0.105  fe0093d9cc5ad9d4f845af1c49b06dda2fb8ce61)` |
+| **April 2025 GRDK Update 2** + **April 2025 GXDK Update 2** | #1 | `10.0.26100.4061` | `250402` | `clang.19.1.7_rsg-llvm (RSG-LLVM 0.0.55  38d77e1a105689927299505b962d32afb4119980)` |
+| **October 2025 GRDK** | #2 | `10.0.26100.6151` | `251000` | `192930159.0` |
+
+**Hypothesis:** `192930159.0` is an MSVC compiler version (19.29.30159) and `.xbld` #2 comes from a statically linked MSVC-built GDK library. Which edition the title "targets" is also not stated in the image; the newest stamp is April 2026 Update 5.
 
 ---
 
 ## 3. Scarlett Hardware & Middleware Imports (Asset Format Cross-Reference)
 
-The import table directly corroborates the hardware-accelerated asset pipelines documented across this repository:
+Import counts and names come from `exe_inspect.py imports` (§6.3). The "Corroborated Asset Research" column points to other docs; their figures (for example the 515 Bink videos) are verified there, not here.
 
 | Imported DLL | Count | Key Imported APIs | Corroborated Asset Research |
 | :--- | :-: | :--- | :--- |
-| **`XboxBvhBuilder.dll`** | 7 | `RehydrateRaytracingAccelerationStructureBatched2X`, `BuildRaytracingAccelerationStructureBatched2X`, `GetRaytracingAccelerationStructurePrebuildInfo`, `Set64BitMortonCodes` | Pre-baked RDNA2 BLAS topology & rehydration in `core_bvh4.rpf` ([geometry_and_bounds.md](geometry_and_bounds.md)) |
+| **`XboxBvhBuilder.dll`** | 7 | C++-mangled members of class `XboxBvhBuilder`: constructor, destructor, `BuildRaytracingAccelerationStructureBatched2X`, `CopyRaytracingAccelerationStructure`, `GetRaytracingAccelerationStructurePrebuildInfo`, `RehydrateRaytracingAccelerationStructureBatched2X`, `Set64BitMortonCodes` | Pre-baked RDNA2 BLAS topology & rehydration in `core_bvh4.rpf` ([geometry_and_bounds.md](geometry_and_bounds.md)) |
 | **`xg_xs.dll`** | 2 | `XGCreateTextureComputer`, `XGSuggestSwizzleMode` | Scarlett `ADDR_SW_4KB_S` / `ADDR_SW_64KB_S` texture tiling in `.ytd` & `.ttpf` ([rage9_resources_pso.md](rage9_resources_pso.md), [ttpf_rds5_etpf.md](ttpf_rds5_etpf.md)) |
-| **`XCRDAPI.dll`** | 1 | `DStorageGetFactory` (+ `fiDeviceDirectStorage` in `.rdata`) | DirectStorage hardware Zlib & **BCPack** decompression for `.ttpf` (`RDS5`) ([ttpf_rds5_etpf.md](ttpf_rds5_etpf.md)) |
-| **`d3d12_xs.dll`** | 3 | `D3D12XboxCreateDevice`, `D3D12ConfigureVirtualMemoryX`, `D3D12SerializeVersionedRootSignature` | Direct3D 12.X Scarlett SM `6.6` DXIL / Mesh Shaders ([shaders_sgd5.md](shaders_sgd5.md)) |
-| **`amd_fidelityfx_loader_xbox.dll`** | 4 | `ffxCreateContext`, `ffxDispatch`, `ffxQuery`, `ffxDestroyContext` (+ `FSRCreateMasks`) | AMD FidelityFX Super Resolution (FSR) upscaling |
-| **`Bink2Scarlett.dll`** | 23 | `BinkOpenWithOptions`, `BinkDoFrameAsyncMulti`, `BinkRegisterFrameBuffers`, `BinkStartAsyncThread` | 515 `KB2n`/`KB2j` videos in `movies.rpf` ([audio_movies_scripts.md](audio_movies_scripts.md)) |
+| **`XCRDAPI.dll`** | 1 | `DStorageGetFactory` (+ string `fiDeviceDirectStorage` in `.rdata`) | DirectStorage hardware Zlib & **BCPack** decompression for `.ttpf` (`RDS5`) ([ttpf_rds5_etpf.md](ttpf_rds5_etpf.md)) |
+| **`d3d12_xs.dll`** | 3 | `D3D12XboxCreateDevice`, `D3D12ConfigureVirtualMemoryX`, `D3D12SerializeVersionedRootSignature` | Direct3D 12.X Scarlett DXIL / Mesh Shaders ([shaders_sgd5.md](shaders_sgd5.md)) |
+| **`amd_fidelityfx_loader_xbox.dll`** | 4 | `ffxCreateContext`, `ffxDispatch`, `ffxQuery`, `ffxDestroyContext` (+ string `FSRCreateMasks` in `.rdata`) | AMD FidelityFX Super Resolution (FSR) upscaling |
+| **`Bink2Scarlett.dll`** | 23 | `BinkOpenWithOptions`, `BinkDoFrameAsyncMulti`, `BinkRegisterFrameBuffers`, `BinkStartAsyncThread` | `movies.rpf` Bink 2 videos (515 per [audio_movies_scripts.md](audio_movies_scripts.md)) |
 | **`chad.dll`**, **`xapu.dll`**, **`AcpHal.dll`** | 5 / 5 / 9 | `XDspSubmitCommand`, `XApuEnqueueCommand`, `AcpHalAllocateShapeContexts`, `ApuAlloc` | Xbox Scarlett Audio Coprocessor / Hardware DSP for `audio.rpf` Opus & XMA2 ([audio_movies_scripts.md](audio_movies_scripts.md)) |
 | **`xmem.dll`** | 12 | `XMemAlloc`, `XMemAllocatePhysicalPages`, `XMemMapPhysicalPagesScatter`, `XMemTransferMemory` | Direct physical page & scatter-gather memory management |
-| **`libHttpClient.GDK.dll`** | 38 | GDK HTTP/WebSocket stack | ROS / Social Club (`ros.rockstargames.com`, `scauth.rockstargames.com`, `cloud.rockstargames.com`) |
+| **`GameInput.dll`** | 1 | `Ordinal#1` (by ordinal, no name) | Controller input |
+| **`libHttpClient.GDK.dll`** | 38 | `HCInitialize`, `HCHttpCall*` (33 names), `HCCleanupAsync`, `HCSettingsGetTraceLevel`, `HCTrace*`. No WebSocket imports. | `.rdata` host strings `%s-%s.ros.rockstargames.com`, `%s.scauth.rockstargames.com`, `cloud.rockstargames.com` |
 
 ---
 
 ## 4. RTTI Stripping & PSO Schema Hash Stripping
 
-### MSVC RTTI (`-fno-rtti` on Game Code)
-Scanning the entire 114.61 MB binary for MSVC `TypeDescriptor` symbols (`.?A...@@`) yields only **209 unique symbols** (all located in `.data`):
-- `std::` — **113** (MSVC STL)
-- `xbox::` — **82** (GDK / XSAPI static libraries)
-- `<global>` / numeric — **14**
-- `rage::` / RAGE 9 game classes — **0**
+### MSVC RTTI
+Scanning the whole 114.61 MiB file with the regex `\.\?A[VUW][^\x00]{2,200}@@` (MSVC `TypeDescriptor` names) yields **209 unique names, all inside `.data`**. Grouped by the last `@`-component before the type (`exe_inspect.py rtti`):
+- `std` — **113** (MSVC STL)
+- `xbox` — **82** (GDK / XSAPI static libraries)
+- `<global>` — **12**, plus **2** that the grouping misreads as numeric namespaces (`56`, `45`: back-reference digits in long template names)
+- `rage` — **0**; the string `@rage@@` does not occur anywhere in the file
 
-This confirms that RAGE 9 game code is compiled with `-fno-rtti` under `RSG-LLVM`.
+`exe_addrmap.py rtti` validates the structures: **204** TypeDescriptors, **94** valid CompleteObjectLocators (94 vtables with a COL), and **14,903** RIP-referenced vtable candidates in `.rdata` without a COL.
+
+**Hypothesis:** RAGE 9 game code is compiled without RTTI (`-fno-rtti` under `RSG-LLVM`). The evidence is the 0 `rage` TypeDescriptors and the COL-less vtable candidates; the compiler flag itself is not recorded in the image.
 
 ### Compile-Time PSO Schema Name Stripping
-In `master` builds (`__FINAL`), `parStructure`, `parMember`, and `parEnum` plaintext names are stripped at compile time and replaced with precomputed 32-bit `atLiteralStringHash` constants.
-- `.rdata` contains **45,426 unique ASCII strings** (`>= 4` chars) and **63 UTF-16LE strings**.
-- Testing `.rdata` tokens alone against the first 50 PSOs in `data.rpf` resolves **0/80** struct names and **8/245** common member names (`Map`, `Name`, `Type`, `Layer`, `Network`, `Event`, `Events`, `Default`).
-- However, `.rdata` preserves **runtime string tables** for streaming stores, audio sound classes, shader/render technique names, VFS mount paths, and Scaleform/UI identifiers, which remain valuable for `tools/hash_resolver.py` (`--include-exe`).
+- `.rdata` contains **45,426 unique ASCII strings** (`[\x20-\x7e]` runs, `>= 4` chars) and **63 UTF-16LE strings** (`>= 5` chars; 84 runs / 83 unique at `>= 4` chars). `exe_addrmap.py strings` counts differently (49,027 unique ASCII, 82 unique UTF-16LE) because its runs include `\t\r\n` and require 2-byte alignment; see [exe_address_map.md](exe_address_map.md).
+- Hashing the 107,133 `.rdata` tokens from `exe_inspect.harvest_exe_identifiers` with 32-bit `atLiteralStringHash` and testing them against the first 50 PSIN PSOs in `data.rpf` resolves **0/80** unique struct-name hashes (69 of the 80 are `> 0x1000`) and **8/245** unique member-name hashes (244 `> 0x1000`): `Default`, `Event`, `Events`, `Layer`, `Map`, `Name`, `Network`, `Type`.
+- **Hypothesis:** `master` builds strip `parStructure`, `parMember`, and `parEnum` plaintext names at compile time (for example under a `__FINAL` define) and keep only the 32-bit `atLiteralStringHash` constants. The 0/80 result fits this, but the define name is not in the image.
+- `.rdata` still holds **runtime string tables** for streaming stores, audio sound classes, shader/render technique names, VFS mount paths, and Scaleform/UI identifiers. These remain useful for `tools/hash_resolver.py` (`--include-exe`).
 
 ---
 
@@ -117,35 +129,150 @@ The run-start store names lie between `.rdata` RVAs `0x06782070` (`FacialIdentit
 **Hypothesis:** `wdbStore` is a separate store name rather than code that only wants the tail of `fwdbStore`; the executable alone does not distinguish the two. The subsystem grouping above is by name only.
 
 ### Audio Sound Classes (49 `aud*Sound` Identifiers)
-49 `aud*` sound node classes survive in `.rdata`, including:
+The regex `^aud[A-Z][A-Za-z0-9_]+$` over unique `.rdata` strings matches 49 names, all ending in `Sound`:
 `audAutomationSound`, `audCollapsingBFormatPannedSound`, `audCollapsingPannedSound`, `audCollapsingStereoSound`, `audContextParameterMapSound`, `audContextSound`, `audCrossfadeSound`, `audDirectionalSound`, `audDynamicEntitySound`, `audEnvelopeSound`, `audEnvironmentSound`, `audExternalStreamSound`, `audFallbackSound`, `audFluctuatorSound`, `audGameEventSound`, `audGranularSound`, `audGraphicalEnvelopeSound`, `audIfSound`, `audImpulseResponseSound`, `audInstanceLimitingSound`, `audKineticSound`, `audLoopingSound`, `audMathOperationSound`, `audMidSideSound`, `audMixerPatchSound`, `audModularSynthSound`, `audMultitrackSound`, `audNetworkSound`, `audOnLimitSound`, `audOnStopSound`, `audParameterTransformSound`, `audRandomizedSound`, `audRandomizedVariationSound`, `audRetriggeredOverlappedSound`, `audSequentialOverlapSound`, `audSequentialSound`, `audSimpleSound`, `audSound`, `audSoundFieldSound`, `audSpeechSelectorSound`, `audSpeechSound`, `audStreamingSound`, `audSubmixedSound`, `audSwitchSound`, `audTwinLoopSound`, `audVariableBlockSound`, `audVariableCurveSound`, `audVariablePrintValueSound`, `audWrapperSound`.
 
 ### RAGE 9 Graphics Pipeline (`sga_xbsx`) & Shader Families
-Strings in `.rdata` confirm RAGE 9's modern Scarlett rendering architecture:
-- **Graphics Abstraction:** `sga_xbsx` (Scarlett Graphics API), `sgaWindowClass`.
+All strings below are present in `.rdata` (§6.5). Their roles are read from the names:
+- **Graphics Abstraction:** `sga_xbsx`, `sgaWindowClass`. **Hypothesis:** `sga` is the RAGE 9 graphics-API abstraction layer and `xbsx` its Xbox Series X|S backend.
 - **Meshlets & Visibility Buffer:** `meshlet_culling`, `preskinnedmeshlets`, `preskinnedtessellatedmeshlets`, `skinnedrigidmeshlets`, `visibility_buffer`, `visibilitydepth`, `visibilityms`, `deferred_to_gbuffer_fill`, `firevbuffer`, `vfx_proj_decal_vbuffer`.
-- **Raytracing BVH Skinning:** `bvh_skinning`, `bvh_skinning_smh` (skinned mesh / strand hair BVH updates).
-- **Major Shader Technique Families:**
+- **Raytracing BVH Skinning:** `bvh_skinning`, `bvh_skinning_smh`.
+- **Shader technique families** (unique `.rdata` strings matching `^[a-z0-9_]+$` with the given prefix; counts from `exe_inspect.py subsystems`):
   - `ped_*` (**42**): `ped_skinning_cs`, `ped_standard_head_cs`, `ped_standard_garment_2lyr`, `ped_standard_muv_anisotropy_sheen_secmo`, `ped_standard_muv_diffraction_secmo`, `ped_standard_muv_iridescence_alpha_secmo`, `ped_standard_muv_retroreflection_secmo`, etc.
   - `water_*` (**22**): `water_compressed_simulation_rendertarget`, `water_hierarchical_transmittance_occluders`, `water_interaction_foam`, `water_micro_geom_renderer`, `water_river_flow_tile_cache`, `water_tessellation_surface_primitives`, `water_underwater_mask`, etc.
   - `standard_*` (**14**): `standard_vehicle_2lyr_clearcoat`, `standard_vehicle_2lyr_compute`, `standard_vehicle_2lyr_sheen`, `standard_vehicle_glass_crack`, `standard_glass_breakable_crack_dirt`, `standard_emissive_lightmap_v2`, `standard_rdp_base`.
   - `weapon_*` (**8**): `weapon_garment_2lyr`, `weapon_muv_anisotropy_sheen`, `weapon_muv_clearcoat`, `weapon_muv_iridescence`, etc.
   - `deferred_*` (**8**) & `tiled_*` (**5**): `deferred_tiled`, `deferred_lighting`, `tiled_lighting_global_glints`, `tiled_lighting_underwater`, `tiled_lighting_wetness`.
-  - `deepsurface_*` (**7**): `deepsurface_grassflatten_uav`, `deepsurface_prop_grassflatten_uav`, `deepsurface_pxm_uav` (GPU UAV deformable terrain & grass flattening).
+  - `deepsurface_*` (**7**): `deepsurface_grassflatten_uav`, `deepsurface_prop_grassflatten_uav`, `deepsurface_pxm_uav`.
   - `postfx_*` (**6**): `postfx_aces`, `postfx_exposure_compensation_ev`, `postfx_lut`, `postfx_splines`, `postfx_tonemap_curve`.
+  - Smaller families: `vfx_*` (6), `river_*` (5), `road_*` (5), `cascadeshadows_*` (3), `minimap_*` (3), `sky_*` (3), `terrain_*` (3), `bvh_*` (2).
 - **UI Middleware:** Scaleform GFx / AS3 (`ScaleformStore`, `scaleform_*` (14), `http://adobe.com/AS3/2006/builtin`, `ADDED_TO_STAGE`).
 
 ### VFS Mounts & Scarlett Platform Extension (`.zmt`)
-`.rdata` preserves 65 explicit VFS mount paths across `common:/`, `platform:/`, `americas://`, `commoncrc:/`, `extra:/`, `%s_common:/`, and `%s_platform:/`:
-- **Scarlett Platform Extension:** `platform:/levels/%s/navmeshes/navmeshes_swaps.zmt` confirms that Xbox Series X|S (`Scarlett`) uses the `.z*` platform extension prefix (e.g. `#mt` → `.zmt`), extending the GTA V/RDR 2 console convention (`.x*` Xbox 360, `.y*` PC/Gen8, `.z*` Scarlett).
-- **Content Launch URIs:** `americas://Story000/startContent?MODE=Story000#Code`, `americas://Current/startContent?MODE=Current&NEWGAME#Code`.
+The `subsystems` VFS regex matches **65** unique `.rdata` strings: 64 game VFS paths / content URIs plus 1 platform URI (`ms-windows-store://offerwallet`, matched by the `store:/` alternative). By prefix: `common:/` 36, `platform:/` 17, `americas://` 7, `%s_common:/` 1, `%s_platform:/` 1, `commoncrc:/` 1, `extra:/` 1, `ms-windows-store://` 1.
+- **Scarlett Platform Extension:** `platform:/levels/%s/navmeshes/navmeshes_swaps.zmt` uses the `.z*` extension prefix. **Hypothesis:** Scarlett resources use a `.z*` platform prefix (e.g. `#mt` → `.zmt`), extending the older RAGE per-platform letter convention; this is the only `.rdata` string that is a path with a `.z*` extension (§6.5).
+- **Content Launch URIs:** `americas://Story000/startContent?MODE=Story000#Code`, `americas://Current/startContent?MODE=Current&NEWGAME#Code` (7 `americas://` strings in all).
 - **Notable Data Paths:** `common:/data/levels/americas/fallback_heightmap.dat`, `common:/data/ModelTagMappings.meta`, `common:/data/ai/vehicleAI/ParkingSplineData`, `common:/data/ai/weapons/fullbodyweaponanimcontrollerdata`, `common:/data/audio/speechevents.meta`, `platform:/data/heightmapStreaming`, `platform:/data/grassPivotPositionTables`, `platform:/data/ui/loose/map/data/fwuiAreaBlipStyle`.
 
 ---
 
 ## 6. Verification
 
-Commands for the §5 *Streaming Stores* figures (re-checked in T018). Other figures in this doc were not re-run by T018. Tool: [`tools/exe_addrmap.py`](../tools/exe_addrmap.py); `--out` only sets where the CSV goes.
+Every figure in §1–§5 comes from the commands below (re-run in T004b; §6.6 from T018). All commands are read-only and print names, addresses and counts only. Run from the repo root in PowerShell. The `exe_inspect.py` subcommands take the exe path as a positional argument; the other tools take `--game-dir` / `--exe`.
+
+```powershell
+$g = if ($env:GTA6_DIR) { $env:GTA6_DIR } else { 'D:\Games\GTA6' }
+$exe = "$g\game_scarlett_master.exe"
+```
+
+### 6.1 PE header and section table (§1)
+
+```powershell
+# Size 120,181,760 bytes (114.61 MB); Machine 0x8664; Build Time 2026-11-13T21:40:36+00:00 (0x6AF783D4);
+# Linker 14.0; ImageBase 0x140000000; EntryPoint RVA 0x56A1EC8; SizeOfImage 0xB06D000 (176.43 MB);
+# .pdata Funcs 299,257; Import DLLs 68 (587 total imports); Exports 1 (['__XMemAllocationHooks__']);
+# 10 section rows (VA / VSize / Raw / RSize / Flags exactly as in the §1 table)
+python -B tools/exe_inspect.py summary $exe
+
+# Optional magic 0x20B; EntryPoint in [0].text; VSize MiB: .text 95.25, .rdata 8.63, .data 67.92, .pdata 3.42,
+# .reloc 1.16, .xbld 1,721 B / 220 B; .data zero-init 64,787,864 B = 61.79 MiB;
+# data directories: Export/Import/Debug/TLS/LoadConfig/IAT -> [1].rdata, Exception -> [3].pdata, BaseReloc -> [8].reloc;
+# ".pdata VSize 3,591,084 B / 12 = 299,257 entries (remainder 0)"; RSDS Age 1, GUID bytes 8..15 = 'LLD PDB.'
+python -B tools/doc_verify_exe.py pe
+
+# ".pdata RUNTIME_FUNCTION entries : 299,257", "chained (UNW_FLAG_CHAININFO) : 515", "primary (non-chained) : 298,742"
+python -B tools/exe_addrmap.py functions --out D:\GTA6-work\T004b
+```
+
+### 6.2 Toolchain (§2)
+
+```powershell
+# "Debug / CodeView": PDB Path X:/americas/src/sub_story/.../game_scarlett_master.pdb, GUID hint ending "LLD PDB.", Age=1.
+# "Xbox Build Provenance (.xbld)": [VA 0xAF40000, 1721 B] has 5 _xbld_edition_name entries
+# (April 2025 GRDK Update 2, April 2025 GXDK Update 2, April 2026 GRDK Update 1, April 2026 GRDK Update 5,
+# April 2026 GXDK Update 5) with the productbuild / sdktype / mscver values in the §2 table and
+# _xbld_edition_clientbldtype=GXDK,profile; [VA 0xB06C000, 220 B] has October 2025 GRDK, 10.0.26100.6151, 251000, 192930159.0
+python -B tools/exe_inspect.py summary $exe
+```
+
+### 6.3 Imports (§3)
+
+```powershell
+# Count of "<dll> (<n> imports):" header lines = 68. --scarlett-only per-DLL counts: AcpHal 9, amd_fidelityfx_loader_xbox 4, Bink2Scarlett 23,
+# chad 5, d3d12_xs 3, GameInput 1 (Ordinal#1), libHttpClient.GDK 38, xapu 5, XboxBvhBuilder 7, XCRDAPI 1, xg_xs 2, xmem 12
+(python -B tools/exe_inspect.py imports $exe | Select-String 'imports\):' | Measure-Object).Count
+python -B tools/exe_inspect.py imports --scarlett-only $exe
+
+# libHttpClient: 38 names, 33 start with HCHttpCall, 0 contain "WebSocket"
+python -B tools/exe_inspect.py imports --dll libHttpClient $exe | Select-String 'HCHttpCall' | Measure-Object
+python -B tools/exe_inspect.py imports --dll libHttpClient $exe | Select-String 'websocket' | Measure-Object
+
+# .rdata strings named in §3: FSRCreateMasks 0x0677BDCD, fiDeviceDirectStorage 0x067835D6,
+# '%s-%s.ros.rockstargames.com' 0x0677FAB6, '%s.scauth.rockstargames.com' 0x0677FAD2, 'cloud.rockstargames.com' 0x0677FAEE
+python -B tools/exe_addrmap.py strings --out D:\GTA6-work\T004b --grep "^FSRCreateMasks$|^fiDeviceDirectStorage$|adobe\.com/AS3|^ADDED_TO_STAGE$|rockstargames\.com"
+```
+
+### 6.4 RTTI and PSO name stripping (§4)
+
+```powershell
+# "Unique MSVC RTTI TypeDescriptors: 209"; std 113, xbox 82, <global> 12, 56 1, 45 1 (no rage entry)
+python -B tools/exe_inspect.py rtti $exe
+
+# "TypeDescriptor-name regex matches: 209 (209 unique)", "[2].data : 209 matches";
+# "Unique names containing a '@rage@@' namespace: 0"; "Occurrences of '@rage@@' anywhere in the file: 0"
+python -B tools/doc_verify_exe.py rtti
+
+# "RTTI TypeDescriptors : 204", "CompleteObjectLocators (valid) : 94", "vtables with COL : 94",
+# "without COL (RTTI stripped, Hypothesis) : 14,903"
+python -B tools/exe_addrmap.py rtti --out D:\GTA6-work\T004b
+
+# "Unique .rdata ASCII strings (>=4 chars): 45,426"
+python -B tools/exe_inspect.py subsystems $exe | Select-String 'Unique .rdata'
+
+# "UTF-16LE runs in .rdata, >= 4 chars: 84 (83 unique)", ">= 5 chars: 63 (63 unique)"
+python -B tools/doc_verify_exe.py utf16
+
+# "ascii : 80,020 runs, 49,027 unique", "utf16le : 83 runs, 82 unique" (exe_addrmap's run definition)
+python -B tools/exe_addrmap.py strings --out D:\GTA6-work\T004b --grep "^$" --limit 0
+
+# "Harvested 107,133 unique .rdata identifier tokens"
+python -B tools/exe_inspect.py harvest-strings $exe
+
+# ".rdata tokens ...: 107,133"; "PSIN PSOs parsed: 50 (parse failures 0; first 50 in first 64 MiB of data.rpf)";
+# "Unique struct name hashes : 80 (69 > 0x1000) resolved by .rdata tokens: 0";
+# "Unique member name hashes : 245 (244 > 0x1000) resolved by .rdata tokens: 8";
+# member hits: Default, Event, Events, Layer, Map, Name, Network, Type
+python -B tools/doc_verify_exe.py pso-names
+```
+
+### 6.5 Subsystem strings (§5 audio, graphics, shaders, UI, VFS)
+
+```powershell
+# "Streaming *Store names (37)" (includes RemoveFromStore; see 6.6); "aud*Sound audio classes (49)";
+# DirectStorage ['fiDeviceDirectStorage']; SGA ['sgaWindowClass', 'sga_xbsx']; Meshlets / Vis-VBuffer lists;
+# shader families ped_ 42, water_ 22, standard_ 14, weapon_ 8, deferred_ 8, deepsurface_ 7, postfx_ 6, vfx_ 6,
+# tiled_ 5, bvh_ 2, river_ 5, road_ 5, scaleform_ 14, cascadeshadows_ 3, minimap_ 3, sky_ 3, terrain_ 3;
+# "VFS Mount Paths (65)" (one is ms-windows-store://offerwallet)
+python -B tools/exe_inspect.py subsystems $exe
+
+# VFS prefix split: common:/ 36, platform:/ 17, americas:// 7, %s_common:/ 1, %s_platform:/ 1, commoncrc:/ 1,
+# extra:/ 1, ms-windows-store:// 1; aud classes 49, all 49 end in "Sound"
+python -B tools/exe_inspect.py subsystems --json $exe | Out-File -Encoding ascii D:\GTA6-work\T004b\subsystems.json
+python -B -c "import json,re,collections as c; d=json.load(open(r'D:\GTA6-work\T004b\subsystems.json')); print(c.Counter(re.match(r'^[^:]*:/+',p).group() for p in d['vfs_paths'])); a=d['audio_sound_classes']; print(len(a), sum(x.endswith('Sound') for x in a))"
+
+# .z* extensions: "Matches for /\.z[a-z]{1,3}$/: 5"; only 0x0677A52C platform:/levels/%s/navmeshes/navmeshes_swaps.zmt
+# is a path (the other 4 are 4-5 char non-path runs: 'UQ.zc', '#.zf' x2, '<.zi')
+python -B tools/exe_addrmap.py strings --out D:\GTA6-work\T004b\zext --case --grep "\.z[a-z]{1,3}$"
+
+# Every literal string named in §3 and §5 (graphics, shader examples, UI, VFS paths and URIs):
+# "imports : 5/5", "graphics : 14/14", "shader : 38/38", "ui : 3/3", "vfs : 15/15", "TOTAL : 75/75"
+# (-v prints each string with its .rdata RVA)
+python -B tools/doc_verify_exe.py strings
+```
+
+### 6.6 Streaming stores (§5, from T018)
+
+Tool: [`tools/exe_addrmap.py`](../tools/exe_addrmap.py); `--out` only sets where the CSV goes.
 
 ```powershell
 # 37 run-start strings matching *Store (36 stores + RemoveFromStore @ 0x0678220E, 3 hits); 38 RIP hits;
@@ -163,5 +290,11 @@ python -B tools/exe_addrmap.py xref --regex "^[A-Za-z0-9_]+Store$" --limit 100
 python -B tools/exe_addrmap.py stores
 ```
 
+### Not verified here
+- Figures quoted from other docs (515 Bink videos, BCPack, DXIL / mesh-shader details, texture swizzle modes) are verified in the linked docs.
+
 ## 7. Open questions
 - `wdbStore` (`fwdbStore`+1, `0x067822AB`) has its own name function (`0x05C7C920`) while `fwdbStore` has no RIP reference. Whether these are two stores or one store referenced by its suffix is open (see §5 **Hypothesis:**).
+- Whether game code is built with `-fno-rtti` or RTTI is dropped some other way (§4 **Hypothesis:**). The COL-less vtable candidates from `exe_addrmap.py rtti` are a heuristic count.
+- What `.xbld` #2 (`October 2025 GRDK`, `mscver=192930159.0`) belongs to, and why `.xbld` #1 lists both April 2025 and April 2026 editions.
+- How the other Scarlett `.z*` extensions are formed at runtime. `.zmt` is the only `.z*` path string in `.rdata`, so the rest are presumably built from a platform letter plus a type suffix (**Hypothesis:**).

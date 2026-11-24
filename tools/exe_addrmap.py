@@ -751,6 +751,116 @@ def cmd_ptrrun(args: argparse.Namespace) -> int:
     return 0
 
 
+def vt_hierarchy(args, img, vts, rows, groups, data, rd, base) -> None:
+    """
+    Base-class candidates inside shared-slot families. Edge A -> B ("A looks like a
+    base of B") when A is strictly shorter than B and at least --base-min of A's
+    slots hold the same target at the same index in B (inherited, not overridden).
+    A family is rooted when one vtable has an edge to >= 80% of the other members.
+    """
+    def slots_of(vi: int) -> List[int]:
+        v, n = vts[vi]
+        return [struct.unpack_from("<Q", data, rd.raw_ptr + (v + 8 * k - rd.vaddr))[0] - base for k in range(n)]
+    fams = [g for g in groups.values() if len(g) >= 3]
+    rooted = 0
+    depth_c: Counter = Counter()
+    n_edges = 0
+    roots: Dict[int, Tuple[int, int]] = {}  # family key (min member) -> (root vi, out-degree)
+    for g in fams:
+        sl = {vi: slots_of(vi) for vi in g}
+        out: Dict[int, List[int]] = defaultdict(list)
+        for a in g:
+            la = len(sl[a])
+            for b_ in g:
+                lb = len(sl[b_])
+                if la < lb:
+                    eq = sum(1 for k in range(la) if sl[a][k] == sl[b_][k])
+                    if eq >= args.base_min * la:
+                        out[a].append(b_)
+        n_edges += sum(len(x) for x in out.values())
+        if out:
+            r = max(out, key=lambda a: (len(out[a]), -len(sl[a])))
+            roots[min(g)] = (r, len(out[r]))
+            if len(out[r]) >= 0.8 * (len(g) - 1):
+                rooted += 1
+        # Longest base->derived chain (edges go strictly shorter -> longer, so this is a DAG).
+        order = sorted(g, key=lambda vi: len(sl[vi]))
+        best = {vi: 1 for vi in g}
+        for a in order:
+            for b_ in out.get(a, ()):
+                best[b_] = max(best[b_], best[a] + 1)
+        depth_c[min(max(best.values()), 6)] += 1
+    print(f"Hierarchy (--base-min {args.base_min:.0%}): {len(fams):,} families with >= 3 vtables; "
+          f"{n_edges:,} base->derived edges; rooted (one vtable is a base of >= 80% of the others): {rooted:,}")
+    print("  longest base->derived chain (vtables): " + ", ".join(
+        f"{'>=6' if k == 6 else k}: {c:,}" for k, c in sorted(depth_c.items())))
+    # Check against names: when the named members of a family share one accessor leaf at one index,
+    # the root should hold that same leaf there (an inherited name getter).
+    chk = agree = 0
+    for g in fams:
+        named = [vi for vi in g if rows[vi][2]]
+        if len(named) < 2 or min(g) not in roots:
+            continue
+        common = set.intersection(*({(k, q) for k, q, _ in rows[vi][2]} for vi in named))
+        if not common:
+            continue
+        chk += 1
+        r = roots[min(g)][0]
+        rs = slots_of(r)
+        agree += any(k < len(rs) and rs[k] == q for k, q in common)
+    print(f"  families whose named members share one accessor leaf: {chk:,}; root holds that leaf: {agree:,}")
+    # Consensus view (works for equal-length siblings): per index, the most common target among members.
+    # The member matching the consensus best is the base candidate ("medoid"); indices where members
+    # disagree are the overridden virtuals.
+    full_match = 0
+    over_share: List[float] = []
+    medoid: Dict[int, Tuple[int, float]] = {}
+    for g in fams:
+        sl = {vi: slots_of(vi) for vi in g}
+        maxn = max(len(x) for x in sl.values())
+        cons, uniform, varied = [], 0, 0
+        for k in range(maxn):
+            col = Counter(sl[vi][k] for vi in g if k < len(sl[vi]))
+            cons.append(col.most_common(1)[0][0])
+            if sum(col.values()) >= 2:
+                if len(col) == 1:
+                    uniform += 1
+                else:
+                    varied += 1
+        score = {vi: sum(1 for k, q in enumerate(sl[vi]) if q == cons[k]) / len(sl[vi]) for vi in g}
+        m = max(g, key=lambda vi: (score[vi], -len(sl[vi])))
+        medoid[min(g)] = (m, score[m])
+        full_match += score[m] == 1.0
+        if uniform + varied:
+            over_share.append(varied / (uniform + varied))
+    over_share.sort()
+    q = lambda f: over_share[int(f * (len(over_share) - 1))] if over_share else 0.0
+    print(f"  consensus: families with a member equal to the per-index consensus at every slot: {full_match:,} of {len(fams):,}; "
+          f"overridden share of shared indices: median {q(0.5):.0%}, quartiles {q(0.25):.0%} / {q(0.75):.0%}")
+    for probe in args.hier_probe or []:
+        pv = parse_rva(probe, img.base)
+        vi = next((i for i, (v, _) in enumerate(vts) if v == pv), None)
+        if vi is None:
+            continue
+        g = next(g for g in groups.values() if vi in g)
+        if min(g) in medoid:
+            mv, sc = medoid[min(g)]
+            print(f"  probe {hx(pv)}: consensus medoid {hx(vts[mv][0])} ({vts[mv][1]} slots, {sc:.0%} of slots = consensus)"
+                  + (f", label {rows[mv][2][0][2]}" if rows[mv][2] else ""))
+    for probe in args.hier_probe or []:
+        pv = parse_rva(probe, img.base)
+        vi = next((i for i, (v, _) in enumerate(vts) if v == pv), None)
+        if vi is None:
+            print(f"  probe {probe}: not a split vtable start")
+            continue
+        g = next(g for g in groups.values() if vi in g)
+        r, deg = roots.get(min(g), (None, 0))
+        lens = Counter(vts[x][1] for x in g)
+        print(f"  probe {hx(pv)}: family of {len(g)} (slots " + ", ".join(f"{k}x{c}" for k, c in sorted(lens.items()))
+              + f"); root {hx(vts[r][0]) + ' (%d slots, base of %d)' % (vts[r][1], deg) if r is not None else '-'}"
+              + (f"; root label {rows[r][2][0][2]}" if r is not None and rows[r][2] else ""))
+
+
 def merge_ctor_pairs(args, vts, rows, groups, fam_of, fvts, first_hit, lab_fam) -> None:
     """
     Co-installed vtable pairs -> family merges. Each pair gets features:
@@ -971,6 +1081,8 @@ def cmd_vtables(args: argparse.Namespace) -> int:
         print(f"  name family slots {f[0]} idx {f[1]} ({len(fam[f])} named, e.g. {sorted(fam[f])[0]}): "
               f"shared-slot families {len(g)}, sizes {sizes_[:4]}")
     fam_of = {vi: find(vi) for vi in range(len(vts))}
+    if args.hierarchy:
+        vt_hierarchy(args, img, vts, rows, groups, data, rd, base)
     # Spread names: every vtable in a shared-slot family that has a named member gets the family's names.
     fam_names: Dict[int, List[str]] = defaultdict(list)
     for vi in lab_fam:
@@ -2299,6 +2411,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Per-vtable string hint from identifier strings its slot methods reference (Hypothesis)")
     p.add_argument("--ctors", action="store_true",
                    help="Installer functions (RIP refs to vtable starts): co-install pairs vs families, constructor hints")
+    p.add_argument("--hierarchy", action="store_true",
+                   help="Base-class candidates in shared-slot families (shorter vtable sharing >= --base-min of its slots)")
+    p.add_argument("--base-min", type=float, default=0.5,
+                   help="Share of a base's slots that must be identical in the derived vtable (default 0.5)")
+    p.add_argument("--hier-probe", nargs="*", help="Split-vtable RVAs whose family/root to print")
     p.add_argument("--merge-ctors", action="store_true",
                    help="With --ctors: score co-installed pairs by features and merge high-precision buckets into families")
     p.add_argument("--merge-min-prec", type=float, default=0.8,

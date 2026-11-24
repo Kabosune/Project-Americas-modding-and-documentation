@@ -665,6 +665,26 @@ Every COL-less vtable is split as in §2.3. Each slot that points at a name-acce
   - **Result:** 2,308 families with ≥ 2 vtables, covering 12,558 vtables (up from 10,702), largest 194. There are still 0 accessor-index conflicts (0 of 38 families with a named member).
   - **Effect on named families:** AI behaviours go from 15 families to 14, particles stay at 9, and the web-API family stays at 3. 235 vtables now share a family with a named one.
   - **Caveat:** The buckets were chosen on the same pairs they are scored on. The accessor-index purity check is the independent test.
+- **Base classes inside families (`vtables --hierarchy`).** There are two views, run over the 869 shared-slot families with ≥ 3 vtables.
+  - **Prefix edges:** A → B when A is strictly shorter and ≥ 50% of A's slots are identical at the same index in B, meaning inherited and not overridden.
+    - **Counts:** 32,197 edges. 51 families are *rooted*, meaning one vtable is a base of ≥ 80% of the others.
+    - **Longest chain:** 1 (no edge) in 679 families, 2 in 125, 3 in 33, 4 in 10, 5 in 7, and ≥ 6 in 15.
+    - **At 80%:** 14,064 edges and 22 rooted families.
+    - **What this shows:** Most families are flat groups of equal-length siblings. This matches the co-install result above.
+  - **Consensus medoid:** For each index, the consensus is the most common target among members. The *medoid* is the member that matches the consensus at the most slots. It is the base-class candidate, and it works for equal-length siblings too.
+    - **Full matches:** 393 of 869 families contain a member equal to the consensus at every slot. **Hypothesis:** That member is a concrete base, or a derived class that overrides nothing.
+    - **Overriding:** Across families, the median share of shared indices where members disagree (overridden virtuals) is 67%; the quartiles are 41% and 83%.
+
+| Family (probe) | Members (slots) | Prefix root | Consensus medoid | Medoid label |
+| :--- | :--- | :--- | :--- | :--- |
+| `Event` (`0x0673CB10`) | 26 (28 × 6, 29 × 20) | `0x0673E5C0` (28 slots, base of 20), label `Event` | `0x0673D360` (29 slots, 97%) | `Event` |
+| Web API (`0x0655D540`) | 7 (13 × 2, 14 × 5) | — | `0x0655D5B0` (14 slots, 93%) | **`Base`** |
+| Data categories (`0x063DF0D0`) | 5 (15 × 5) | — | `0x063DF050` (15 slots, 80%) | **`_common`** |
+| File devices (`0x062FC550`) | 13 (35 × 1, 81 × 10, 130 × 2) | `0x062FCAA0` (81 slots, base of 2) | `0x062FCF00` (81 slots, 85%) | `TcpIp` |
+| Rule classes (`0x0639AD40`) | 28 (65–71 slots) | `0x0639BAE0` (65 slots, base of 8) | `0x0639B670` (66 slots, 98%) | — |
+
+  - **The labels support the medoid:** Two families have a medoid whose own name accessor differs from the members' names. In both, the name says "base": the web-API medoid returns `Base`, and the data-category medoid returns `_common`, the name that all four members (`Gameplay`, `Transport`, `Vehicles`, `Weapons`) inherit at slot 8. In the `Event` family, the 28-slot prefix root is a base of all twenty 29-slot vtables and is itself named `Event`.
+  - **Hypothesis:** The medoid is a usable base-class pointer for a family. Where the base is abstract (file devices: `TcpIp` is only 85% consensus), the medoid is just the most typical sibling.
 - **Constructor string hints:** Strings referenced by installers (same filter as `--hints`, installers with ≤ 4 vtables) label 139 vtables. Only 1 of the 5 named vtables with a constructor hint agrees with its name, so these hints are weak. The most common are `UNNAMED_CHARACTER` (6), `QR_CODE_TXD`, `atMemoryPool`, `americas` and `rockstar_message` (4 each).
 - **Hypothesis:** Shared-slot families are mostly correct where they link, but the purity test only covers the 39 families that hold a named vtable. Above cap 64, the largest family jumps to 837, which suggests that generic shared helpers start bridging unrelated hierarchies.
 
@@ -794,6 +814,10 @@ python -B tools/exe_addrmap.py strtables --periods --limit 0
 # -> owned: no period 140, single 91, p=1 39; unowned: no period 1,357, single 1,170, p=1 17; no period>=2 records
 # -> 1,261 lone slots, 766 in 98 chains; head RIP 5, DIR64 64; strides 0xB0 x47, 0x18 x43, 0x10 x4, ...
 # -> longest 0x0672DD38 +0x18 x76, 0x0672D258 x72, 0x06745368 x28; sample chains 0x06728128, 0x06729ED0, 0x0656BBA0
+python -B tools/exe_addrmap.py vtables --hierarchy --hier-probe 0x0673CB10 0x062FC550 0x0639AD40 0x0655D540 0x063DF0D0 --limit 0
+# -> 869 families >= 3; 32,197 edges; rooted 51; chain 1:679 2:125 3:33 4:10 5:7 >=6:15; named check 1/1
+# -> consensus: 393 of 869 full match; overridden median 67% (41% / 83%); probe rows = table 4.10
+python -B tools/exe_addrmap.py vtables --hierarchy --base-min 0.8 --limit 0   # 14,064 edges; rooted 22; chain 1:769 2:76 3:13 4:4 5:2 >=6:5
 python -B tools/exe_addrmap.py vtables --ctors --limit 0
 # -> installers 25,761 of 25,817 (43,515 functions); per vtable 1:11,231 2:11,079 >=3:3,451
 # -> per installer 1:35,896 2:5,171 3:1,056 4:384 5:178 >=6:830
@@ -842,5 +866,7 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
    - **Never-referenced starts:** A vtable whose start is never RIP-referenced stays merged into its neighbour. For example, `RawStreamer`'s 130-slot vtable `0x0631CDD0` holds its accessor at both 62 and 103.
    - **False splits:** Up to 2,476 short pieces may be false splits.
    - **Possible fix:** Constructors usually store the vtable through a register, so pairing each `lea` of a vtable with the function that does it (`xref`) could confirm the true starts.
-10. **Co-installed pairs are siblings, not base/derived.** Install order vs length does not separate base from derived (19–24% agreement), but equal length does (68%). So the base→derived edges of the hierarchy are still unknown; only sibling groups are. Base classes could be found as the vtable whose slots are a prefix-subset of many family members' slots, apart from the overridden slots.
+10. **Co-installed pairs are siblings, not base/derived.** Install order vs length does not separate base from derived (19–24% agreement), but equal length does (68%). So co-installation gives sibling groups, not base→derived edges.
+   - **Partly answered by `--hierarchy`:** Prefix edges root only 51 of 869 families, but the consensus medoid identifies a base candidate in every family, and it agrees with the `Base` / `_common` / `Event` names where those exist.
+   - **Still open:** Abstract bases (pure-virtual slots) have no vtable of their own in the family, so their medoid is only the most typical sibling.
 11. **Family grouping depends on `--cap`.** No conflicts were found at any cap, but the check only covers named families. The jump to an 837-vtable family at cap 256 is a sign of over-merging. A stronger check would require two shared slots per link, or compare slot-count compatibility (a derived class is never shorter than its base).

@@ -17,6 +17,10 @@ import os
 import struct
 from collections import Counter
 
+import gta6_paths
+
+TOOL = "awc_inspect"
+
 
 TAG_NAMES = {
     0x36: "peak",
@@ -467,21 +471,30 @@ def print_awc(idx_num: int, awc: dict):
 
 def main():
     ap = argparse.ArgumentParser(description="Inspect and export RAGE AWC (ADAT v1) containers in GTA6 audio.rpf")
-    ap.add_argument("rpf", help="Path to audio.rpf")
+    ap.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("audio.rpf"))
+    gta6_paths.add_path_args(ap, TOOL, out_help="Base directory for bare --export-* flags")
     ap.add_argument("--offset", default="", help="Inspect a single AWC at an exact hex/dec offset (e.g. 0x6A45B7000)")
     ap.add_argument("--limit", type=int, default=10, help="Max AWC containers to print")
     ap.add_argument("--max-mb", type=int, default=64, help="Max MB to scan from start (ignored if --sample-regions > 0)")
     ap.add_argument("--sample-regions", type=int, default=0, help="Sample N evenly spaced regions across the full file")
     ap.add_argument("--region-mb", type=int, default=16, help="Size in MB of each sampled region")
-    ap.add_argument("--export-xma2", default="", help="Output folder to export Codec 5 XMA2 streams as RIFF/WAVE (.xma2.wav)")
-    ap.add_argument("--export-opus", default="", help="Output folder to export Codec 11 Opus streams as Ogg Opus (.opus)")
-    ap.add_argument("--export-raw", default="", help="Output folder to export raw 0x55 payloads")
+    # Each --export-* takes an optional DIR; given bare it means <out>\<format>; omitted means no export.
+    ap.add_argument("--export-xma2", nargs="?", const=None, default="", metavar="DIR",
+                    help="Export Codec 5 XMA2 streams as RIFF/WAVE (.xma2.wav) to DIR (bare flag: <out>\\xma2)")
+    ap.add_argument("--export-opus", nargs="?", const=None, default="", metavar="DIR",
+                    help="Export Codec 11 Opus streams as Ogg Opus (.opus) to DIR (bare flag: <out>\\opus)")
+    ap.add_argument("--export-raw", nargs="?", const=None, default="", metavar="DIR",
+                    help="Export raw 0x55 payloads to DIR (bare flag: <out>\\raw)")
     ap.add_argument("--export-limit", type=int, default=10, help="Max streams to export per format (0 = unlimited)")
     args = ap.parse_args()
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, "audio.rpf")
 
-    for d in (args.export_xma2, args.export_opus, args.export_raw):
+    for attr, sub_dir in (("export_xma2", "xma2"), ("export_opus", "opus"), ("export_raw", "raw")):
+        if getattr(args, attr) is None:  # bare flag
+            setattr(args, attr, os.path.join(args.out, sub_dir))
+        d = getattr(args, attr)
         if d:
-            os.makedirs(d, exist_ok=True)
+            gta6_paths.ensure_out_dir(d, args.game_dir)
 
     exported = Counter()
     flags_cnt = Counter()

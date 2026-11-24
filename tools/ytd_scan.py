@@ -4,6 +4,12 @@ import struct
 import sys
 import zlib
 
+import gta6_paths
+
+TOOL = "ytd_scan"
+DEFAULT_REL = "textures.rpf"
+SUBCOMMANDS = ("scan", "extract-dds")
+
 # Standard DXGI_FORMAT values -> (name, bytes_per_element, is_block_compressed)
 DXGI_INFO = {
     2: ("R32G32B32A32_FLOAT", 16, False),
@@ -385,33 +391,65 @@ def cmd_extract_dds(args):
     print(f"Extracted {tex_written:,} DX10 .dds textures from {ytds_done:,} YTDs -> {args.out}")
 
 
+def _normalize_argv(argv):
+    """Backwards compatibility: `ytd_scan.py <rpf> [--limit ...]` means `ytd_scan.py scan <rpf> ...`.
+
+    Inserts `scan` after any leading top-level --game-dir option when the first
+    positional token is not a subcommand. Empty argv and -h/--help are left alone.
+    """
+    argv = list(argv)
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("-h", "--help"):
+            return argv
+        if tok == "--game-dir":
+            i += 2
+            continue
+        if tok.startswith("--game-dir="):
+            i += 1
+            continue
+        break
+    if i >= len(argv) or argv[i] in SUBCOMMANDS:
+        return argv
+    return argv[:i] + ["scan"] + argv[i:]
+
+
 def main():
-    # Backwards compatibility: if invoked as `ytd_scan.py <rpf> [--limit ...]`, inject `scan`
-    argv = sys.argv[1:]
-    if argv and argv[0] not in ("scan", "extract-dds", "-h", "--help"):
-        argv = ["scan"] + argv
+    argv = _normalize_argv(sys.argv[1:])
 
     ap = argparse.ArgumentParser(description="Scan and extract unencrypted RAGE 9 pgDictionary<grcTexture> (.ytd) resources from RPF9")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "RPF9 file")
 
     p_scan = sub.add_parser("scan", help="List YTD dictionaries and textures")
-    p_scan.add_argument("rpf", help="Path to RPF9 file (e.g. textures.rpf)")
+    p_scan.add_argument("rpf", nargs="?", help=rpf_help)
     p_scan.add_argument("--limit", type=int, default=20, help="Max YTD dictionaries to display")
     p_scan.add_argument("--max-mb", type=int, default=64, help="Max MB to scan (0 = full file)")
+    gta6_paths.add_game_dir_arg(p_scan, suppress=True)
 
     p_ext = sub.add_parser("extract-dds", help="Extract textures as deswizzled DX10-header .dds files")
-    p_ext.add_argument("rpf", help="Path to RPF9 file (e.g. textures.rpf)")
-    p_ext.add_argument("--out", required=True, help="Output directory for .dds files")
+    p_ext.add_argument("rpf", nargs="?", help=rpf_help)
+    gta6_paths.add_out_arg(p_ext, TOOL, default=None,
+                           help_text="Output directory for .dds files "
+                                     f"(default: {gta6_paths.default_out_dir(TOOL)}" + chr(92) + "<rpf name>)")
     p_ext.add_argument("--offset", default=None, help="Specific YTD offset (e.g. 0x2000)")
     p_ext.add_argument("--limit", type=int, default=5, help="Max YTD dictionaries to extract (0 = all)")
     p_ext.add_argument("--max-mb", type=int, default=0, help="Max MB to read (0 = full file)")
     p_ext.add_argument("--filter", default=None, help="Only extract textures whose name contains this substring")
     p_ext.add_argument("--raw", action="store_true", help="Skip ADDR_SW_4KB_S deswizzling (write raw tiled bytes)")
+    gta6_paths.add_game_dir_arg(p_ext, suppress=True)
 
     args = ap.parse_args(argv)
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
     if args.cmd == "scan":
         cmd_scan(args)
     elif args.cmd == "extract-dds":
+        if not args.out:
+            stem = os.path.splitext(os.path.basename(args.rpf))[0]
+            args.out = gta6_paths.default_out_dir(TOOL, stem)
+        gta6_paths.check_out_path(args.out, args.game_dir)
         cmd_extract_dds(args)
 
 

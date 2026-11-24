@@ -5,6 +5,10 @@ import struct
 import zlib
 from collections import Counter
 
+import gta6_paths
+
+TOOL = "rpf9_scan"
+
 KEY_NAMES = {
     0xD98004D5: "KEY_A (levels/anim/nav/bvh)",
     0xDA72573E: "KEY_B (common/movies/shaders/appdata)",
@@ -145,37 +149,49 @@ def cmd_audio(path: str, limit: int, max_mb: int):
 
 def main():
     ap = argparse.ArgumentParser(description="Inspect RPF9 headers and unencrypted embedded payloads")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_hdr = sub.add_parser("header")
-    p_hdr.add_argument("rpf")
+    p_hdr.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("common.rpf"))
+    gta6_paths.add_game_dir_arg(p_hdr, suppress=True)
 
     p_xml = sub.add_parser("xml")
-    p_xml.add_argument("rpf")
-    p_xml.add_argument("--out", default="", help="Optional output directory to extract XML chunks")
+    p_xml.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("common.rpf"))
+    gta6_paths.add_out_arg(p_xml, TOOL, "xml", optional_value=True,
+                           help_text="Optional output directory to extract XML chunks")
     p_xml.add_argument("--limit", type=int, default=0)
     p_xml.add_argument("--max-mb", type=int, default=0, help="Max MB to scan (0 = full file)")
+    gta6_paths.add_game_dir_arg(p_xml, suppress=True)
 
     p_mov = sub.add_parser("movies")
-    p_mov.add_argument("rpf")
-    p_mov.add_argument("--out", default="", help="Optional output directory to extract .bk2 videos")
+    p_mov.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("movies.rpf"))
+    gta6_paths.add_out_arg(p_mov, TOOL, "movies", optional_value=True,
+                           help_text="Optional output directory to extract .bk2 videos")
     p_mov.add_argument("--limit", type=int, default=20)
     p_mov.add_argument("--max-mb", type=int, default=128)
+    gta6_paths.add_game_dir_arg(p_mov, suppress=True)
 
     p_aud = sub.add_parser("audio")
-    p_aud.add_argument("rpf")
+    p_aud.add_argument("rpf", nargs="?", help=gta6_paths.archive_help("audio.rpf"))
     p_aud.add_argument("--limit", type=int, default=20)
     p_aud.add_argument("--max-mb", type=int, default=64)
+    gta6_paths.add_game_dir_arg(p_aud, suppress=True)
 
     args = ap.parse_args()
+    default_rel = {"header": "common.rpf", "xml": "common.rpf", "movies": "movies.rpf", "audio": "audio.rpf"}[args.cmd]
+    rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, default_rel)
+    out = getattr(args, "out", None)
+    if out:
+        gta6_paths.check_out_path(out, args.game_dir)
     if args.cmd == "header":
-        cmd_header(args.rpf)
+        cmd_header(rpf)
     elif args.cmd == "xml":
-        cmd_xml(args.rpf, args.out, args.limit, args.max_mb)
+        cmd_xml(rpf, out, args.limit, args.max_mb)
     elif args.cmd == "movies":
-        cmd_movies(args.rpf, args.out, args.limit, args.max_mb)
+        cmd_movies(rpf, out, args.limit, args.max_mb)
     elif args.cmd == "audio":
-        cmd_audio(args.rpf, args.limit, args.max_mb)
+        cmd_audio(rpf, args.limit, args.max_mb)
 
 
 if __name__ == "__main__":

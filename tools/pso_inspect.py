@@ -3,6 +3,8 @@ import os
 import struct
 import zlib
 
+import gta6_paths
+
 
 def parse_pso(buf: bytes):
     pos = 0
@@ -19,10 +21,12 @@ def parse_pso(buf: bytes):
 
 def main():
     ap = argparse.ArgumentParser(description="Scan an RPF9 archive for unencrypted RAGE 9 PSO (PSIN/LSCH/LENM) binary metadata")
-    ap.add_argument("rpf", help="Path to RPF9 file (e.g. data.rpf or levels.rpf)")
+    ap.add_argument("rpf", nargs="?", help="Path to RPF9 file, e.g. data.rpf or levels.rpf (default: <game-dir>\\data.rpf)")
+    gta6_paths.add_game_dir_arg(ap)
     ap.add_argument("--limit", type=int, default=15, help="Max PSO files to display")
     ap.add_argument("--max-mb", type=int, default=32, help="Max MB to scan")
     args = ap.parse_args()
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, "data.rpf")
 
     max_bytes = args.max_mb * 1024 * 1024 if args.max_mb > 0 else os.path.getsize(args.rpf)
     with open(args.rpf, "rb") as f:

@@ -23,6 +23,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+import gta6_paths
+
+TOOL = "pso_decode"
+DEFAULT_REL = "data.rpf"
+
 
 # ---------------------------------------------------------------------------
 # RAGE 9 psoType enum (empirically verified across data.rpf, levels.rpf, anim.rpf)
@@ -937,38 +942,68 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0 if not failures and total > 0 else 1
 
 
+def _resolve_cli_paths(args: argparse.Namespace) -> None:
+    """Fill in omitted archive paths from --game-dir and guard output paths (CLI only)."""
+    gd = args.game_dir
+    if args.cmd == "scan":
+        args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_REL)
+    elif args.cmd in ("inspect", "decode"):
+        if not args.input and args.offset is None:
+            sys.exit(f"error: {args.cmd}: give an input file, or --offset into <game-dir>\\{DEFAULT_REL}")
+        args.input = gta6_paths.resolve_archive(args.input, gd, DEFAULT_REL)
+        if args.cmd == "decode" and args.out is not None:
+            if args.out == "":  # bare --out
+                stem = os.path.splitext(os.path.basename(args.input))[0]
+                suffix = f"_{int(args.offset, 0):X}" if args.offset is not None else ""
+                args.out = os.path.join(gta6_paths.default_out_dir(TOOL), f"{stem}{suffix}.json")
+            gta6_paths.ensure_parent_dir(args.out, gd)
+    elif args.cmd == "verify":
+        rpfs = args.rpfs or [DEFAULT_REL]
+        args.rpfs = [gta6_paths.resolve_archive(r, gd, DEFAULT_REL) for r in rpfs]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="RAGE 9 PSO binary metadata inspector & JSON decoder")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    arch_help = gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive")
 
     p_scan = sub.add_parser("scan", help="Scan an RPF9 archive for unencrypted RAGE 9 PSO files")
-    p_scan.add_argument("rpf", help="Path to RPF9 archive")
+    p_scan.add_argument("rpf", nargs="?", help=arch_help)
     p_scan.add_argument("--max-mb", type=int, default=32, help="Max MB to scan (0 = entire file)")
     p_scan.add_argument("--limit", type=int, default=25, help="Max PSO files to list (0 = unlimited)")
     p_scan.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_scan, suppress=True)
     p_scan.set_defaults(func=cmd_scan)
 
+    in_help = f"Path to standalone PSO file or RPF9 archive (default with --offset: <game-dir>\\{DEFAULT_REL})"
     p_insp = sub.add_parser("inspect", help="Inspect sections, structs, enums, and metadata of a PSO")
-    p_insp.add_argument("input", help="Path to standalone PSO file or RPF9 archive")
+    p_insp.add_argument("input", nargs="?", help=in_help)
     p_insp.add_argument("--offset", help="Hex/dec byte offset inside RPF9 archive (e.g. 0x12330)")
     p_insp.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_insp, suppress=True)
     p_insp.set_defaults(func=cmd_inspect)
 
     p_dec = sub.add_parser("decode", help="Decode a PSO's instance tree into readable JSON")
-    p_dec.add_argument("input", help="Path to standalone PSO file or RPF9 archive")
+    p_dec.add_argument("input", nargs="?", help=in_help)
     p_dec.add_argument("--offset", help="Hex/dec byte offset inside RPF9 archive")
-    p_dec.add_argument("--out", help="Write JSON output to file instead of stdout")
+    p_dec.add_argument("--out", nargs="?", const="", default=None, metavar="PATH",
+                       help="Write JSON output to PATH instead of stdout (bare flag: "
+                            f"{gta6_paths.default_out_dir(TOOL)}" + chr(92) + "<input>_<offset>.json)")
     p_dec.add_argument("--max-depth", type=int, default=24, help="Max recursion depth")
     p_dec.add_argument("--include-schema", action="store_true", help="Include full LSCH/LENM schema in JSON")
+    gta6_paths.add_game_dir_arg(p_dec, suppress=True)
     p_dec.set_defaults(func=cmd_decode)
 
     p_ver = sub.add_parser("verify", help="Batch-verify PSO parsing and full JSON decoding across RPF9 archives")
-    p_ver.add_argument("rpfs", nargs="+", help="One or more RPF9 archive paths")
+    p_ver.add_argument("rpfs", nargs="*", help=f"One or more RPF9 archive paths (default: <game-dir>\\{DEFAULT_REL})")
     p_ver.add_argument("--max-mb", type=int, default=64, help="Max MB to scan per RPF (0 = full)")
     p_ver.add_argument("--limit", type=int, default=100, help="Max PSOs per RPF (0 = unlimited)")
+    gta6_paths.add_game_dir_arg(p_ver, suppress=True)
     p_ver.set_defaults(func=cmd_verify)
 
     args = ap.parse_args()
+    _resolve_cli_paths(args)
     return args.func(args)
 
 

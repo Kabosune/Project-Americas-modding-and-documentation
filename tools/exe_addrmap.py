@@ -666,6 +666,41 @@ def name_accessors(img: AddrImage, max_size: int = 16, min_len: int = 3) -> Dict
     return out
 
 
+def lea_code_index(img: AddrImage) -> Dict[Tuple[int, int], set]:
+    """Per owner (.pdata function or leaf range): the distinct code starts it RIP-references (lea of a handler)."""
+    cache = img.__dict__.setdefault("_lea_code", {})
+    if img.leaf_sources in cache:
+        return cache[img.leaf_sources]
+    code_starts = set(img.functions()[0]) | set(img.leaf_ranges()[0])
+    hits, rtg = img.riprel_index()
+    lea_code: Dict[Tuple[int, int], set] = defaultdict(set)
+    for h, x in zip(hits, rtg):
+        if x in code_starts:
+            fn = img.owner(h, True)
+            if fn:
+                lea_code[fn].add(x)
+    cache[img.leaf_sources] = lea_code
+    return lea_code
+
+
+def dense_blocks(sorted_targets: List[int], max_gap: int = 0x10) -> List[Tuple[int, int, int]]:
+    """Split sorted RVAs into blocks whose neighbours are <= max_gap apart: (first, last, count)."""
+    out: List[Tuple[int, int, int]] = []
+    if not sorted_targets:
+        return out
+    first = prev = sorted_targets[0]
+    n = 1
+    for x in sorted_targets[1:]:
+        if x - prev <= max_gap:
+            n += 1
+        else:
+            out.append((first, prev, n))
+            first, n = x, 1
+        prev = x
+    out.append((first, prev, n))
+    return out
+
+
 def cmd_registrars(args: argparse.Namespace) -> int:
     """
     Runtime registration tables: functions that call one callee many times and
@@ -675,21 +710,14 @@ def cmd_registrars(args: argparse.Namespace) -> int:
     """
     img = load(args)
     sites, callees = img.call_index(True)
-    fb = set(img.functions()[0])
     lf = set(img.leaf_ranges()[0])
-    code_starts = fb | lf
     per_caller: Dict[Tuple[int, int], Counter] = defaultdict(Counter)
     for s, c in zip(sites, callees):
         fn = img.owner(s, True)
         if fn:
             per_caller[fn][c] += 1
     hits, rtg = img.riprel_index()
-    lea_code: Dict[Tuple[int, int], set] = defaultdict(set)
-    for h, x in zip(hits, rtg):
-        if x in code_starts:
-            fn = img.owner(h, True)
-            if fn:
-                lea_code[fn].add(x)
+    lea_code = lea_code_index(img)
     rows = []
     for fn, cnt in per_caller.items():
         top, c1 = cnt.most_common(1)[0]
@@ -721,16 +749,8 @@ def cmd_registrars(args: argparse.Namespace) -> int:
         hi_i = bisect.bisect_left(hits, fn[1])
         dt = sorted({rtg[i] for i in range(lo_i, hi_i) if d_lo <= rtg[i] < d_hi})
         # Largest block of targets with gaps <= 0x10 (the table being filled).
-        best, cur = (0, 0, 0), [dt[0]] if dt else []
-        for a, b_ in zip(dt, dt[1:]):
-            if b_ - a <= 0x10:
-                cur.append(b_)
-            else:
-                if len(cur) > best[2]:
-                    best = (cur[0], cur[-1], len(cur))
-                cur = [b_]
-        if cur and len(cur) > best[2]:
-            best = (cur[0], cur[-1], len(cur))
+        blocks = dense_blocks(dt)
+        best = max(blocks, key=lambda b: b[2]) if blocks else (0, 0, 0)
         print(f"  {hx(fn[0])}-{hx(fn[1])} ({fn[1] - fn[0]:,} B): {n:,} code addresses, {sum(c.values()):,} E8 calls, "
               f"top callee {hx(top[0]) if top[0] else '-'} x{top[1]}; .data/.bss targets {len(dt):,}, "
               f"largest dense block {hx(best[0])}-{hx(best[1] + 8)} ({best[2]:,} targets, "
@@ -778,6 +798,264 @@ def cmd_registrars(args: argparse.Namespace) -> int:
     path = os.path.join(out, "registrars.csv")
     write_csv(path, ["routine_rva", "registrar_rva", "registrar_end_rva", "calls_to_routine", "code_addresses_loaded"], out_rows)
     print(f"Wrote {path}")
+    return 0
+
+
+INIT_LIST_RVA = 0x0678F688  # C++ dynamic initializer list (.CRT$XCU) of this build, see `ptrrun`
+
+
+def rip_access_kind(img: AddrImage, hit: int) -> str:
+    """
+    Coarse access kind of one RIP-relative operand (hit = RVA of its disp32), from
+    the opcode byte(s) before the ModRM: lea / store / icall (FF /2../5) / load.
+    Used only to count reads vs writes; nothing but the kind name is reported.
+    """
+    sec = img.section(".text")
+    m = sec.raw_ptr + (hit - 1 - sec.vaddr)  # ModRM
+    d = img.data
+    op = d[m - 1]
+    vex = (m >= 3 and d[m - 3] == 0xC5) or (m >= 4 and d[m - 4] == 0xC4 and 1 <= (d[m - 3] & 0x1F) <= 3)
+    if m >= 3 and d[m - 3] == 0x0F and d[m - 2] in (0x38, 0x3A):
+        return "load"  # 0F 38 / 0F 3A maps: no plain store forms counted
+    if vex or d[m - 2] == 0x0F:
+        return "store" if op in (0x11, 0x13, 0x17, 0x29, 0x2B, 0x7F, 0xD6, 0xE7) else "load"
+    if op == 0x8D:
+        return "lea"
+    if op in (0x88, 0x89, 0xC6, 0xC7):
+        return "store"
+    if op == 0xFF and ((d[m] >> 3) & 7) in (2, 3, 4, 5):
+        return "icall"
+    return "load"
+
+
+def init_list_owners(img: AddrImage, start: int = INIT_LIST_RVA) -> set:
+    """Owner ranges (function or leaf) of every target in the initializer list's DIR64 run."""
+    img.reloc_index()
+    img.pointer_run_start(start)
+    if start not in img._slot_set:  # type: ignore[attr-defined]
+        return set()
+    s0, e0 = run_bounds(img, start)
+    tg = dict(zip(*img.reloc_index()))
+    return {f for s in range(s0, e0, 8) if (f := img.owner(tg[s], True))}
+
+
+def cmd_blockreaders(args: argparse.Namespace) -> int:
+    """
+    Readers of the dense .data/.bss blocks that bulk handler loaders (`registrars`)
+    fill: RIP references landing in each block from code that is neither a writer
+    (loader) nor a C++ initializer-list entry. Also reports each writer's record
+    shape (stores / leas by offset mod 16) and the shared "head" globals that many
+    initializers store to (intrusive-list heads), with their non-initializer users.
+    Addresses and counts only.
+    """
+    img = load(args)
+    hits, rtg = img.riprel_index()
+    lea_code = lea_code_index(img)
+    data_sec = img.section(".data")
+    d_lo, d_hi = data_sec.vaddr, data_sec.vaddr + data_sec.vsize
+    loaders = sorted(((len(v), fn) for fn, v in lea_code.items() if len(v) >= args.min_loads), reverse=True)
+    loader_fns = {fn for _, fn in loaders}
+    init_fns = init_list_owners(img, args.init_list)
+    startup = init_fns | loader_fns
+    sites, callees = img.call_index(True)
+    n_callers = Counter(callees)
+    callers_of: Dict[int, set] = defaultdict(set)
+    for s_, c in zip(sites, callees):
+        callers_of[c].add(img.owner(s_, True))
+
+    def init_called(f: Tuple[int, int]) -> bool:
+        cs = callers_of.get(f[0])
+        return bool(cs) and all(c in startup for c in cs)
+
+    callee_cache: Dict[Tuple[int, int], set] = {}
+
+    def callees_of(f: Tuple[int, int]) -> set:
+        if f not in callee_cache:
+            lo_i, hi_i = bisect.bisect_left(sites, f[0]), bisect.bisect_left(sites, f[1])
+            callee_cache[f] = set(callees[lo_i:hi_i])
+        return callee_cache[f]
+
+    def handler_profile(handlers: Iterable[int]) -> Tuple[int, int, int, Counter]:
+        """(handlers with an owner, median owner size, handlers making >= 1 E8 call, callee -> handlers calling it)."""
+        own = [f for x in handlers if (f := img.owner(x, True))]
+        cc: Counter = Counter()
+        for f in own:
+            cc.update(callees_of(f))
+        sz = sorted(f[1] - f[0] for f in own)
+        return len(own), (sz[len(sz) // 2] if sz else 0), sum(1 for f in own if callees_of(f)), cc
+
+    def refs_of(fn: Tuple[int, int]) -> List[Tuple[int, int]]:
+        lo_i, hi_i = bisect.bisect_left(hits, fn[0]), bisect.bisect_left(hits, fn[1])
+        return [(hits[i], rtg[i]) for i in range(lo_i, hi_i)]
+
+    # Blocks: dense runs (gap <= 0x10) of each loader's .data/.bss targets, >= --min-block targets.
+    raw_blocks = []
+    for n, fn in loaders:
+        dt = sorted({x for _, x in refs_of(fn) if d_lo <= x < d_hi})
+        for a, b_, c in dense_blocks(dt):
+            if c >= args.min_block:
+                raw_blocks.append([a, b_ + 8, {fn}])
+    raw_blocks.sort()
+    blocks: List[list] = []
+    for b in raw_blocks:  # merge overlapping / touching blocks of different loaders
+        if blocks and b[0] <= blocks[-1][1]:
+            blocks[-1][1] = max(blocks[-1][1], b[1])
+            blocks[-1][2] |= b[2]
+        else:
+            blocks.append(b)
+    block_starts = [b[0] for b in blocks]
+
+    def in_block(x: int) -> bool:
+        i = bisect.bisect_right(block_starts, x) - 1
+        return i >= 0 and x < blocks[i][1]
+
+    # Every RIP operand by target, for range queries.
+    order = sorted(range(len(rtg)), key=rtg.__getitem__)
+    st = [rtg[i] for i in order]
+
+    def refs_to(a: int, e: int) -> List[Tuple[int, int]]:
+        k0, k1 = bisect.bisect_left(st, a), bisect.bisect_left(st, e)
+        return [(hits[order[k]], rtg[order[k]]) for k in range(k0, k1)]
+
+    # Shared heads: .data/.bss globals outside every block, stored to by >= --min-linkers startup functions.
+    linkers: Dict[int, set] = defaultdict(set)
+    for fn in startup:
+        for h, x in refs_of(fn):
+            if d_lo <= x < d_hi and not in_block(x) and rip_access_kind(img, h) == "store":
+                linkers[x].add(fn)
+    heads = sorted((x for x, fs in linkers.items() if len(fs) >= args.min_linkers), key=lambda x: -len(linkers[x]))
+
+    print(f"Loaders (>= {args.min_loads} distinct code addresses): {len(loaders)}; initializer-list owners: "
+          f"{len(init_fns):,}; startup set (union) {len(startup):,}")
+    print(f"Dense .data/.bss blocks (gap <= 0x10, >= {args.min_block} loader targets): {len(blocks)} "
+          f"from {len(raw_blocks)} per-loader blocks; {sum(e - a for a, e, _ in blocks):,} bytes")
+    summary = []
+    for a, e, writers in blocks:
+        refs = refs_to(a, e)
+        wr = ini = unowned = 0
+        wslots = set()
+        shape = Counter()
+        readers: Dict[Tuple[int, int], list] = defaultdict(list)
+        for h, x in refs:
+            f = img.owner(h, True)
+            if f is None:
+                unowned += 1
+            elif f in writers:
+                wr += 1
+                k = rip_access_kind(img, h)
+                shape[(k, (x - a) % 16)] += 1
+                if k == "store":
+                    wslots.add(x)
+            elif f in init_fns:
+                ini += 1
+            else:
+                readers[f].append((h, x))
+        summary.append(dict(a=a, e=e, writers=writers, nref=len(refs), wr=wr, ini=ini, un=unowned, readers=readers,
+                            n_rd=sum(len(v) for v in readers.values()), wslots=wslots, shape=shape,
+                            rslots={x for v in readers.values() for _, x in v},
+                            to_start=sorted(f for f, v in readers.items() if any(x == a for _, x in v)),
+                            heads=[x for x in heads if writers & linkers[x]]))
+    summary.sort(key=lambda r: -(r["e"] - r["a"]))
+    with_rd = [r for r in summary if r["readers"]]
+    print(f"Blocks with >= 1 reader: {len(with_rd)} of {len(summary)}; with a reader of the block start: "
+          f"{sum(1 for r in summary if r['to_start'])}; reader functions (distinct, all blocks): "
+          f"{len({f for r in summary for f in r['readers']}):,}")
+    st16 = sum(1 for r in summary if r["shape"] and r["shape"].most_common(1)[0][0][0] == "store"
+               and {o for (k, o), c in r["shape"].items() if k == "store" and c * 10 >= r["wr"]} == {0, 8})
+    print(f"Blocks whose writer stores are split ~evenly between offsets +0 and +8 (mod 16, each >= 10% of writer "
+          f"refs): {st16} of {len(summary)}")
+    print(f"{'block':>10s} {'end':>10s} {'bytes':>7s} {'refs':>5s} {'w_refs':>6s} {'st+0':>5s} {'st+8':>5s} "
+          f"{'lea+0':>5s} {'init':>4s} {'readers':>7s} {'r_refs':>6s} {'r_slots':>7s} {'start_rd':>8s}  writer(s)")
+    for r in summary[: args.limit]:
+        sh = r["shape"]
+        print(f"{hx(r['a'])} {hx(r['e'])} {r['e'] - r['a']:7,} {r['nref']:5,} {r['wr']:6,} {sh[('store', 0)]:5,} "
+              f"{sh[('store', 8)]:5,} {sh[('lea', 0)]:5,} {r['ini']:4,} {len(r['readers']):7,} {r['n_rd']:6,} "
+              f"{len(r['rslots']):7,} {len(r['to_start']):8,}  " + " ".join(hx(w[0]) for w in sorted(r["writers"])))
+    most = sorted(with_rd, key=lambda r: (-len(r["readers"]), r["a"]))[:6]
+    print("Most-read blocks (reader functions / reader refs / slots read / start readers): "
+          + "; ".join(f"{hx(r['a'])} ({r['e'] - r['a']:,} B) {len(r['readers']):,}/{r['n_rd']:,}/{len(r['rslots']):,}/"
+                      f"{len(r['to_start'])}" for r in most))
+    for r in summary[: args.detail]:
+        a = r["a"]
+        print(f"\nBlock {hx(a)}-{hx(r['e'])} ({r['e'] - a:,} B, {(r['e'] - a) // 8:,} qwords); writers "
+              + ", ".join(f"{hx(w[0])}-{hx(w[1])}" for w in sorted(r["writers"])))
+        print(f"  RIP refs {r['nref']:,}: writer {r['wr']:,} ({len(r['wslots']):,} slots stored), other initializer "
+              f"{r['ini']}, unowned {r['un']}, readers {r['n_rd']:,} from {len(r['readers']):,} functions on "
+              f"{len(r['rslots']):,} slots")
+        print("  writer refs by (kind, offset mod 16): "
+              + ", ".join(f"{k}+{o:X} {c:,}" for (k, o), c in r["shape"].most_common(4)))
+        print("  shared heads the writer stores to: "
+              + (", ".join(f"{hx(x)} ({len(linkers[x])} startup fns)" for x in r["heads"][:4]) or "none"))
+        for w in sorted(r["writers"]):
+            n_h, med, n_e8, cc = handler_profile(lea_code[w])
+            print(f"  writer {hx(w[0])} handlers {n_h:,}, median size {med} B, {n_e8:,} make an E8 call; most shared "
+                  "callees: " + ", ".join(f"{hx(c)} x{k:,} (all callers {len(callers_of[c]):,})"
+                                          for c, k in cc.most_common(3)))
+        kinds = Counter(rip_access_kind(img, h) for v in r["readers"].values() for h, _ in v)
+        print("  reader access kinds: " + (", ".join(f"{k} {c:,}" for k, c in kinds.most_common()) or "-"))
+        print("  readers of the block start: " + (", ".join(hx(f[0]) for f in r["to_start"][:8]) or "none"))
+        if r["readers"]:
+            print(f"  {'reader':>10s} {'end':>10s} {'size':>7s} {'refs':>5s} {'slots':>5s} {'first_off':>9s} "
+                  f"{'E8_in':>6s} {'init_called':>11s} kinds")
+        for f, v in sorted(r["readers"].items(), key=lambda kv: (-len(kv[1]), kv[0]))[: args.top]:
+            xs = sorted({x for _, x in v})
+            kc = Counter(rip_access_kind(img, h) for h, _ in v)
+            print(f"  {hx(f[0])} {hx(f[1])} {f[1] - f[0]:7,} {len(v):5,} {len(xs):5,} {'+0x%X' % (xs[0] - a):>9s} "
+                  f"{n_callers.get(f[0], 0):6,} {('yes' if init_called(f) else 'no'):>11s} "
+                  + " ".join(f"{k}{c}" for k, c in kc.most_common()))
+    # Handler family across all loaders: the callee shared by most loaded code addresses.
+    all_h = {x for _, fn in loaders for x in lea_code[fn]}
+    n_h, med, n_e8, cc = handler_profile(all_h)
+    if cc:
+        c0, k0 = cc.most_common(1)[0]
+        c_sites = n_callers.get(c0, 0)
+        print(f"\nHandlers loaded by the {len(loaders)} loaders: {len(all_h):,} distinct ({n_h:,} with an owner, median "
+              f"{med} B, {n_e8:,} make an E8 call); most shared callee {hx(c0)}: called by {k0:,} of them; "
+              f"image-wide {c_sites:,} E8 sites from {len(callers_of[c0]):,} functions")
+        print("  next most shared: " + ", ".join(f"{hx(c)} x{k:,} (all callers {len(callers_of[c]):,})"
+                                                for c, k in cc.most_common(4)[1:]))
+    # Heads: who links into them, who else uses them.
+    print(f"\nShared heads (.data/.bss outside blocks, stored to by >= {args.min_linkers} startup functions): {len(heads)}")
+    print(f"{'head':>10s} {'linkers':>7s} {'loaders':>7s} {'blk_wr':>6s} {'refs':>5s} {'stores':>6s} {'loads':>5s} "
+          f"{'other_fns':>9s}  other functions (not init-list / loader): begin(size, kinds, E8 callers, init_called)")
+    head_rows = []
+    for x in heads[: args.limit]:
+        rr = refs_to(x, x + 1)
+        per: Dict[Optional[Tuple[int, int]], Counter] = defaultdict(Counter)
+        for h, _ in rr:
+            per[img.owner(h, True)][rip_access_kind(img, h)] += 1
+        tot = Counter()
+        for k in per.values():
+            tot.update(k)
+        others = sorted(f for f in per if f is not None and f not in startup)
+        n_blk = sum(1 for r in summary if x in r["heads"])
+        print(f"{hx(x)} {len(linkers[x]):7,} {len(linkers[x] & loader_fns):7,} {n_blk:6,} {len(rr):5,} "
+              f"{tot['store']:6,} {tot['load']:5,} {len(others):9,}  "
+              + ", ".join(f"{hx(f[0])}({f[1] - f[0]}B, {'/'.join(f'{k}{c}' for k, c in per[f].most_common())}, "
+                          f"{n_callers.get(f[0], 0)}, {'yes' if init_called(f) else 'no'})" for f in others[:4])
+              + (f" +{len(others) - 4}" if len(others) > 4 else ""))
+        head_rows.append((hx(x), len(linkers[x]), len(linkers[x] & loader_fns), n_blk, len(rr), tot["store"],
+                          tot["load"], " ".join(hx(f[0]) for f in others)))
+    out = ensure_out(args)
+    path = os.path.join(out, "blockreaders.csv")
+    write_csv(path, ["block_rva", "end_rva", "bytes", "writers", "refs", "writer_refs", "writer_store0",
+                     "writer_store8", "writer_lea0", "init_refs", "unowned_refs", "reader_funcs", "reader_refs",
+                     "reader_slots", "start_readers", "heads"],
+              ((hx(r["a"]), hx(r["e"]), r["e"] - r["a"], " ".join(hx(w[0]) for w in sorted(r["writers"])), r["nref"],
+                r["wr"], r["shape"][("store", 0)], r["shape"][("store", 8)], r["shape"][("lea", 0)], r["ini"], r["un"],
+                len(r["readers"]), r["n_rd"], len(r["rslots"]), " ".join(hx(f[0]) for f in r["to_start"]),
+                " ".join(hx(x) for x in r["heads"])) for r in summary))
+    path2 = os.path.join(out, "blockreaders_readers.csv")
+    write_csv(path2, ["block_rva", "reader_rva", "reader_end_rva", "refs", "slots", "first_slot", "e8_callers",
+                      "init_called", "kinds"],
+              ((hx(r["a"]), hx(f[0]), hx(f[1]), len(v), len({x for _, x in v}), hx(min(x for _, x in v)),
+                n_callers.get(f[0], 0), int(init_called(f)),
+                " ".join(f"{k}:{c}" for k, c in Counter(rip_access_kind(img, h) for h, _ in v).most_common()))
+               for r in summary for f, v in sorted(r["readers"].items(), key=lambda kv: (-len(kv[1]), kv[0]))))
+    path3 = os.path.join(out, "blockreaders_heads.csv")
+    write_csv(path3, ["head_rva", "linkers", "loader_linkers", "blocks", "refs", "stores", "loads", "other_funcs"],
+              head_rows)
+    print(f"Wrote {path}\nWrote {path2}\nWrote {path3}")
     return 0
 
 
@@ -2664,6 +2942,23 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Gap targets that define leaf starts (default e8,ptr)")
     p.add_argument("--limit", type=int, default=25, help="Rows printed")
     p.set_defaults(func=cmd_registrars)
+
+    p = sub.add_parser("blockreaders", parents=[common],
+                       help="Who reads the dense .data/.bss blocks filled by bulk handler loaders (`registrars`)")
+    p.add_argument("--min-loads", type=int, default=100,
+                   help="Loader threshold: distinct code addresses loaded (default 100, as in `registrars`)")
+    p.add_argument("--min-block", type=int, default=64,
+                   help="Minimum loader targets in a dense block (gap <= 0x10) to report it (default 64)")
+    p.add_argument("--init-list", type=lambda v: int(v, 16), default=INIT_LIST_RVA, metavar="RVA",
+                   help=f"First slot of the C++ initializer list whose entries are excluded (default {hx(INIT_LIST_RVA)})")
+    p.add_argument("--min-linkers", type=int, default=10,
+                   help="Shared head: global outside blocks stored to by >= this many startup functions (default 10)")
+    p.add_argument("--detail", type=int, default=6, help="Blocks (largest first) to describe reader by reader")
+    p.add_argument("--top", type=int, default=10, help="Readers printed per detailed block")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8,ptr)")
+    p.add_argument("--limit", type=int, default=40, help="Block rows printed")
+    p.set_defaults(func=cmd_blockreaders)
 
     p = sub.add_parser("ptrrun", parents=[common],
                        help="Describe one DIR64 pointer run (kinds, duplicates, ordering, period, users)")

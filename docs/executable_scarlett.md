@@ -89,10 +89,10 @@ Import counts and names come from `exe_inspect.py imports` (§6.3). The "Corrobo
 ## 4. RTTI Stripping & PSO Schema Hash Stripping
 
 ### MSVC RTTI
-Scanning the whole 114.61 MiB file with the regex `\.\?A[VUW][^\x00]{2,200}@@` (MSVC `TypeDescriptor` names) yields **209 unique names, all inside `.data`**. Grouped by the last `@`-component before the type (`exe_inspect.py rtti`):
-- `std` — **113** (MSVC STL)
-- `xbox` — **82** (GDK / XSAPI static libraries)
-- `<global>` — **12**, plus **2** that the grouping misreads as numeric namespaces (`56`, `45`: back-reference digits in long template names)
+Scanning the whole 114.61 MiB file with the regex `\.\?A[VUW][^\x00]{2,200}@@` (MSVC `TypeDescriptor` names) yields **209 unique names, all inside `.data`**. 5 of the 209 hits stop short of the name's NUL terminator (4 names are longer than the 200-char window allows; 1 local-class name ends in `Z@` after its last `@@`), so `exe_inspect.py` reads each hit on to its NUL. Grouped by outermost scope, with a local class counted in its function's namespace (`exe_inspect.py rtti`):
+- `std` — **114** (MSVC STL)
+- `xbox` — **83** (GDK / XSAPI static libraries)
+- `<global>` — **12**
 - `rage` — **0**; the string `@rage@@` does not occur anywhere in the file
 
 `exe_addrmap.py rtti` validates the structures: **204** TypeDescriptors, **94** valid CompleteObjectLocators (94 vtables with a COL), and **14,903** RIP-referenced vtable candidates in `.rdata` without a COL.
@@ -113,7 +113,7 @@ Scanning the whole 114.61 MiB file with the regex `\.\?A[VUW][^\x00]{2,200}@@` (
 The run-start store names lie between `.rdata` RVAs `0x06782070` (`FacialIdentityStore`) and `0x067822F8` (`CoverMetaDataStore`), mixed with a few other strings. Counting them needs two corrections over a plain `^…Store$` regex (all figures from §6 Verification):
 - **36 run-start store names.** The regex `^[A-Za-z0-9_]+Store$` over string-run starts matches **37** strings. One of them is `RemoveFromStore` (`0x0678220E`, 3 code references), which is not a store, so **36** remain.
 - **7 tail-merged names.** The linker stores a name that is a suffix of a longer one inside that longer string (see [exe_address_map.md](exe_address_map.md) §2.7). Code references **7** such store names at an offset into a run start, e.g. `DrawableStore` = `BvhDrawableStore`+3. They are marked † below.
-- **Total: 43** store names (36 + 7). 42 have a RIP-referencing name function and 38 a direct caller; `fwdbStore` is the only one with no RIP reference (its suffix `wdbStore` has one). Per-store addresses and the name-based extension pairing (**Hypothesis:**, 0 of 35 links have address evidence) are in [exe_address_map.md](exe_address_map.md) §4.8.
+- **Total: 43** store names (36 + 7). `exe_inspect.py subsystems` prints the same 43 (§6.5). 42 have a RIP-referencing name function and 38 a direct caller; `fwdbStore` is the only one with no RIP reference (its suffix `wdbStore` has one). Per-store addresses and the name-based extension pairing (**Hypothesis:**, 0 of 35 links have address evidence) are in [exe_address_map.md](exe_address_map.md) §4.8.
 
 | Subsystem | Streaming Stores | Count |
 | :--- | :--- | ---: |
@@ -149,7 +149,7 @@ All strings below are present in `.rdata` (§6.5). Their roles are read from the
 - **UI Middleware:** Scaleform GFx / AS3 (`ScaleformStore`, `scaleform_*` (14), `http://adobe.com/AS3/2006/builtin`, `ADDED_TO_STAGE`).
 
 ### VFS Mounts & Scarlett Platform Extension (`.zmt`)
-The `subsystems` VFS regex matches **65** unique `.rdata` strings: 64 game VFS paths / content URIs plus 1 platform URI (`ms-windows-store://offerwallet`, matched by the `store:/` alternative). By prefix: `common:/` 36, `platform:/` 17, `americas://` 7, `%s_common:/` 1, `%s_platform:/` 1, `commoncrc:/` 1, `extra:/` 1, `ms-windows-store://` 1.
+`exe_inspect.py subsystems` splits the unique `.rdata` strings matched by its mount regex into **64** game VFS paths / content URIs and **1** non-VFS URI (`ms-windows-store://offerwallet`, which matches through its `store:/` tail). The 64 by prefix: `common:/` 36, `platform:/` 17, `americas://` 7, `%s_common:/` 1, `%s_platform:/` 1, `commoncrc:/` 1, `extra:/` 1.
 - **Scarlett Platform Extension:** `platform:/levels/%s/navmeshes/navmeshes_swaps.zmt` uses the `.z*` extension prefix. **Hypothesis:** Scarlett resources use a `.z*` platform prefix (e.g. `#mt` → `.zmt`), extending the older RAGE per-platform letter convention; this is the only `.rdata` string that is a path with a `.z*` extension (§6.5).
 - **Content Launch URIs:** `americas://Story000/startContent?MODE=Story000#Code`, `americas://Current/startContent?MODE=Current&NEWGAME#Code` (7 `americas://` strings in all).
 - **Notable Data Paths:** `common:/data/levels/americas/fallback_heightmap.dat`, `common:/data/ModelTagMappings.meta`, `common:/data/ai/vehicleAI/ParkingSplineData`, `common:/data/ai/weapons/fullbodyweaponanimcontrollerdata`, `common:/data/audio/speechevents.meta`, `platform:/data/heightmapStreaming`, `platform:/data/grassPivotPositionTables`, `platform:/data/ui/loose/map/data/fwuiAreaBlipStyle`.
@@ -158,7 +158,7 @@ The `subsystems` VFS regex matches **65** unique `.rdata` strings: 64 game VFS p
 
 ## 6. Verification
 
-Every figure in §1–§5 comes from the commands below (re-run in T004b; §6.6 from T018). All commands are read-only and print names, addresses and counts only. Run from the repo root in PowerShell. The `exe_inspect.py` subcommands take the exe path as a positional argument; the other tools take `--game-dir` / `--exe`.
+Every figure in §1–§5 comes from the commands below (first run in T004b, §6.6 from T018; all re-run in T024). All commands are read-only and print names, addresses and counts only. Run from the repo root in PowerShell. The `exe_inspect.py` subcommands take the exe path as a positional argument; the other tools take `--game-dir` / `--exe`.
 
 ```powershell
 $g = if ($env:GTA6_DIR) { $env:GTA6_DIR } else { 'D:\Games\GTA6' }
@@ -215,8 +215,12 @@ python -B tools/exe_addrmap.py strings --out D:\GTA6-work\T004b --grep "^FSRCrea
 ### 6.4 RTTI and PSO name stripping (§4)
 
 ```powershell
-# "Unique MSVC RTTI TypeDescriptors: 209"; std 113, xbox 82, <global> 12, 56 1, 45 1 (no rage entry)
+# "Unique MSVC RTTI TypeDescriptors: 209"; outermost scope: std 114, xbox 83, <global> 12 (no rage entry)
 python -B tools/exe_inspect.py rtti $exe
+
+# Regex hits / unique / hits not followed by NUL: "209 209 5"; then (match length, length to NUL) for the 5:
+# (160, 162) local class ending 'Z@', and (203, 246), (205, 238), (185, 369), (205, 214) past the 200-char window
+python -B -c "import re; d=open(r'$exe','rb').read(); h=list(re.finditer(rb'\.\?A[VUW][^\x00]{2,200}@@',d)); print(len(h), len({m.group() for m in h}), sum(d[m.end()]!=0 for m in h)); [print(len(m.group()), d.find(b'\x00',m.start())-m.start()) for m in h if d[m.end()]]"
 
 # "TypeDescriptor-name regex matches: 209 (209 unique)", "[2].data : 209 matches";
 # "Unique names containing a '@rage@@' namespace: 0"; "Occurrences of '@rage@@' anywhere in the file: 0"
@@ -248,17 +252,22 @@ python -B tools/doc_verify_exe.py pso-names
 ### 6.5 Subsystem strings (§5 audio, graphics, shaders, UI, VFS)
 
 ```powershell
-# "Streaming *Store names (37)" (includes RemoveFromStore; see 6.6); "aud*Sound audio classes (49)";
+# "Streaming *Store names (43: 36 run starts + 7 tail-merged)" (no RemoveFromStore; see 6.6); "aud*Sound audio classes (49)";
 # DirectStorage ['fiDeviceDirectStorage']; SGA ['sgaWindowClass', 'sga_xbsx']; Meshlets / Vis-VBuffer lists;
 # shader families ped_ 42, water_ 22, standard_ 14, weapon_ 8, deferred_ 8, deepsurface_ 7, postfx_ 6, vfx_ 6,
 # tiled_ 5, bvh_ 2, river_ 5, road_ 5, scaleform_ 14, cascadeshadows_ 3, minimap_ 3, sky_ 3, terrain_ 3;
-# "VFS Mount Paths (65)" (one is ms-windows-store://offerwallet)
+# "VFS Mount Paths (64)" with "by prefix: common:/ 36, platform:/ 17, americas:// 7, %s_common:/ 1, %s_platform:/ 1,
+# commoncrc:/ 1, extra:/ 1"; "Non-VFS URIs matched by the mount pattern (1)": ms-windows-store://offerwallet
 python -B tools/exe_inspect.py subsystems $exe
 
-# VFS prefix split: common:/ 36, platform:/ 17, americas:// 7, %s_common:/ 1, %s_platform:/ 1, commoncrc:/ 1,
-# extra:/ 1, ms-windows-store:// 1; aud classes 49, all 49 end in "Sound"
+# vfs_prefix_counts {common:/ 36, platform:/ 17, americas:// 7, %s_common:/ 1, %s_platform:/ 1, commoncrc:/ 1, extra:/ 1};
+# non_vfs_uris ['ms-windows-store://offerwallet']; aud classes 49, all 49 end in "Sound"
 python -B tools/exe_inspect.py subsystems --json $exe | Out-File -Encoding ascii D:\GTA6-work\T004b\subsystems.json
-python -B -c "import json,re,collections as c; d=json.load(open(r'D:\GTA6-work\T004b\subsystems.json')); print(c.Counter(re.match(r'^[^:]*:/+',p).group() for p in d['vfs_paths'])); a=d['audio_sound_classes']; print(len(a), sum(x.endswith('Sound') for x in a))"
+python -B -c "import json; d=json.load(open(r'D:\GTA6-work\T004b\subsystems.json')); print(d['vfs_prefix_counts']); print(d['non_vfs_uris']); a=d['audio_sound_classes']; print(len(a), sum(x.endswith('Sound') for x in a))"
+
+# subsystems' 43 store names vs the `store` column of exe_addrmap's stores.csv (§6.6): "43 43 True" (same name set)
+python -B tools/exe_addrmap.py stores --out D:\GTA6-work\T004b
+python -B -c "import json,csv; d=json.load(open(r'D:\GTA6-work\T004b\subsystems.json')); s={r['store'] for r in csv.DictReader(open(r'D:\GTA6-work\T004b\stores.csv'))}; print(len(d['streaming_stores']), len(s), set(d['streaming_stores'])==s)"
 
 # .z* extensions: "Matches for /\.z[a-z]{1,3}$/: 5"; only 0x0677A52C platform:/levels/%s/navmeshes/navmeshes_swaps.zmt
 # is a path (the other 4 are 4-5 char non-path runs: 'UQ.zc', '#.zf' x2, '<.zi')

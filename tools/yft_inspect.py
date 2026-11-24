@@ -3,7 +3,8 @@
 yft_inspect.py - RAGE 9 Fragment Type (.yft / gtaFragType) Inspector & Exporter
 
 Standalone Python 3 (stdlib-only) CLI for scanning, inspecting, and exporting RAGE 9
-fragment resources (.yft / gtaFragType) from unencrypted RPF9 archives in d:\\Games\\GTA6:
+fragment resources (.yft / gtaFragType) from unencrypted RPF9 archives in the game dir
+(--game-dir; default env GTA6_DIR, else D:\\Games\\GTA6):
   - scan    : Scan an RPF9 archive window or sampled slices for .yft (gtaFragType) resources.
   - inspect : Dump full gtaFragType hierarchy: header, phArchetypeDamp, rmcDrawable,
               crSkeletonData, fragTypeGroup tree, fragTypeChild / phBoundComposite bounds,
@@ -21,6 +22,15 @@ import struct
 import sys
 import zlib
 from collections import Counter
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "yft_inspect"
+DEFAULT_REL = "levels.rpf"
 
 
 # ---------------------------------------------------------------------------
@@ -1231,12 +1241,24 @@ def cmd_export(args):
         print(f"Exported bounds  : {bnd_path} ({len(frag['children'])} children, {bv:,} verts, {bf:,} faces, oob={boob})")
 
 
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, export --out, read-only guard."""
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
+    if args.cmd == "export":
+        if not args.out:
+            stem = os.path.splitext(os.path.basename(args.rpf))[0]
+            args.out = gta6_paths.default_out_dir(TOOL, f"{stem}_{int(args.offset, 0):X}")
+        gta6_paths.check_out_path(args.out, args.game_dir)
+
+
 def main():
     p = argparse.ArgumentParser(description="RAGE 9 Fragment Type (.yft / gtaFragType) Inspector & Exporter")
+    gta6_paths.add_game_dir_arg(p)
     sub = p.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "RPF9 archive")
 
     ps = sub.add_parser("scan", help="Scan an RPF9 archive for .yft (gtaFragType) resources")
-    ps.add_argument("rpf", help="Path to RPF9 archive (e.g. d:\\Games\\GTA6\\levels.rpf)")
+    ps.add_argument("rpf", nargs="?", help=rpf_help)
     ps.add_argument("--offset-mb", type=int, default=0, help="Start offset in MiB (ignored with --sample)")
     ps.add_argument("--max-mb", type=int, default=16, help="Max MiB to scan (0 = to EOF)")
     ps.add_argument("--sample", action="store_true", help="Sample across archive fractions")
@@ -1245,23 +1267,29 @@ def main():
     ps.add_argument("--filter", type=str, default=None, help="Case-insensitive substring filter on fragment name")
     ps.add_argument("--vehicles-only", action="store_true", help="Only list vehicle fragments (with HWGV windows)")
     ps.add_argument("--glass-only", action="store_true", help="Only list fragments with glass panes or vehicle windows")
+    gta6_paths.add_game_dir_arg(ps, suppress=True)
     ps.set_defaults(func=cmd_scan)
 
     pi = sub.add_parser("inspect", help="Inspect a .yft (gtaFragType) resource in detail")
-    pi.add_argument("rpf", help="Path to RPF9 archive")
+    pi.add_argument("rpf", nargs="?", help=rpf_help)
     pi.add_argument("--offset", required=True, help="Hex or decimal byte offset of RSC resource in archive")
     pi.add_argument("--groups-limit", type=int, default=20, help="Max fragTypeGroup rows to print")
     pi.add_argument("--all-groups", action="store_true", help="Print all fragTypeGroup rows")
     pi.add_argument("--no-mesh", action="store_true", help="Skip physical segment / drawable mesh decoding")
+    gta6_paths.add_game_dir_arg(pi, suppress=True)
     pi.set_defaults(func=cmd_inspect)
 
     pe = sub.add_parser("export", help="Export .yft hierarchy JSON + drawable .obj + bounds .obj")
-    pe.add_argument("rpf", help="Path to RPF9 archive")
+    pe.add_argument("rpf", nargs="?", help=rpf_help)
     pe.add_argument("--offset", required=True, help="Hex or decimal byte offset of RSC resource in archive")
-    pe.add_argument("--out", required=True, help="Output directory path (e.g. %TEMP%\\gta6_w3_frag_zion2)")
+    pe.add_argument("--out", default=None, metavar="DIR",
+                    help="Output directory path (default: "
+                         + gta6_paths.default_out_dir(TOOL, "<archive>_<OFFSET>") + ")")
+    gta6_paths.add_game_dir_arg(pe, suppress=True)
     pe.set_defaults(func=cmd_export)
 
     args = p.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

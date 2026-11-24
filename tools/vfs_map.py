@@ -230,7 +230,11 @@ def xml_targets(args: argparse.Namespace) -> List[str]:
     return list(args.rpf) if getattr(args, "rpf", None) else list(DEFAULT_XML_TARGETS)
 
 
-def collect_xml_metadata(game_dir: str, targets: Optional[List[str]] = None) -> XmlMeta:
+def collect_xml_metadata(game_dir: str, targets: Optional[List[str]] = None, skip_bom: bool = False) -> XmlMeta:
+    """<filename> / <fileType> / root-tag counts over the targets.
+
+    skip_bom=True drops UTF-8-BOM XMLs, which reproduces the pre-T019 (BOM-blind) counts.
+    """
     filenames: List[Tuple[str, str]] = []
     filetypes: Counter = Counter()
     root_tags: Counter = Counter()
@@ -241,6 +245,8 @@ def collect_xml_metadata(game_dir: str, targets: Optional[List[str]] = None) -> 
             print(f"warning: archive not found, skipped: {fp}", file=sys.stderr)
         n_xml = n_bom = n_ft = 0
         for x in scan_zlib_xmls(fp):
+            if skip_bom and x.bom:
+                continue
             n_xml += 1
             n_bom += x.bom
             root_tags[x.tag] += 1
@@ -262,7 +268,7 @@ def mount_prefix(path: str) -> str:
 
 
 def print_xml_scan_header(meta: XmlMeta) -> None:
-    print(f"Unencrypted zlib XMLs scanned: {sum(meta.root_tags.values())} across {len(meta.per_archive)} archives "
+    print(f"Unencrypted zlib XMLs counted: {sum(meta.root_tags.values())} across {len(meta.per_archive)} archives "
           f"(UTF-8 BOM: {sum(b for _, _, b, _ in meta.per_archive)})")
     for rel, n_xml, n_bom, n_ft in meta.per_archive:
         print(f"  {rel:52s} xml={n_xml:4d}  bom={n_bom:3d}  <fileType> entries={n_ft}")
@@ -329,7 +335,7 @@ def cmd_mounts(args: argparse.Namespace) -> int:
     else:
         print(f"(exe not found: {exe_path})")
 
-    meta = collect_xml_metadata(args.game_dir, xml_targets(args))
+    meta = collect_xml_metadata(args.game_dir, xml_targets(args), getattr(args, "legacy_no_bom", False))
     xml_paths = sorted(set(fn for _, fn in meta.filenames))
 
     exe_prefixes = Counter(p.split(":/")[0].lower() + ":/" for p in exe_vfs if ":/" in p)
@@ -414,7 +420,7 @@ def cmd_dlc_tree(args: argparse.Namespace) -> int:
 
 
 def cmd_datafile_types(args: argparse.Namespace) -> int:
-    meta = collect_xml_metadata(args.game_dir, xml_targets(args))
+    meta = collect_xml_metadata(args.game_dir, xml_targets(args), getattr(args, "legacy_no_bom", False))
     print_xml_scan_header(meta)
     print(f"Distinct XML root tags: {len(meta.root_tags)}; top: {meta.root_tags.most_common(12)}")
     print(f"CDataFileMgr__ContentChangeSetDef roots: {meta.root_tags.get('CDataFileMgr__ContentChangeSetDef', 0)}")
@@ -480,7 +486,7 @@ def cmd_stores_crossref(args: argparse.Namespace) -> int:
 
 def cmd_mod_check(args: argparse.Namespace) -> int:
     rpfs = collect_all_rpfs(args.game_dir)
-    meta = collect_xml_metadata(args.game_dir, xml_targets(args))
+    meta = collect_xml_metadata(args.game_dir, xml_targets(args), getattr(args, "legacy_no_bom", False))
     print("RAGE 9 (GTA VI Scarlett) Modding Architecture Readiness Summary:")
     print(f"  - Base + Pack RPF9 archives      : {len(rpfs)} (all 9FPR; TOC encrypted, payloads scannable)")
     print(f"  - Unencrypted zlib XMLs          : {sum(meta.root_tags.values())} in {len(meta.per_archive)} archives")
@@ -516,6 +522,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             p.add_argument("--rpf", action="append", metavar="PATH",
                            help="Archive to scan for zlib XMLs (repeatable; relative to --game-dir). "
                                 "Default: " + ", ".join(t.replace(os.sep, "/") for t in DEFAULT_XML_TARGETS))
+            p.add_argument("--legacy-no-bom", action="store_true",
+                           help="Skip UTF-8-BOM XMLs (reproduces the old BOM-blind counts, for comparison only)")
         p.set_defaults(func=func)
         return p
 

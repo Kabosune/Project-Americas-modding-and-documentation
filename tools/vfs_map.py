@@ -7,7 +7,8 @@ against `common.rpf`, `pack/*/*.rpf`, `layout_*_xs.xml`, and `MicrosoftGame.Conf
 to map the RAGE 9 content-mounting and modding architecture.
 
 Subcommands:
-  mounts          EXE VFS path prefixes vs. `<filename>` entries in unencrypted zlib XMLs.
+  mounts          EXE VFS path prefixes (plus the non-VFS URIs the mount pattern also matches)
+                  vs. `<filename>` entries in unencrypted zlib XMLs.
   dlc-tree        GDK identity, layout chunks, all RPF9 archives (header only), pack .ttpf files.
   datafile-types  CDataFileMgr `<fileType>` values from unencrypted zlib XMLs.
   stores-crossref Streaming `*Store` names (43 = 36 run starts + 7 tail-merged), derived
@@ -326,12 +327,22 @@ def collect_all_rpfs(game_dir: str) -> List[Tuple[str, Dict[str, object]]]:
 # Subcommands
 # ---------------------------------------------------------------------------
 
+def print_exe_non_vfs_uris(uris: List[str]) -> None:
+    """Strings the exe's mount pattern matches that are not game VFS paths (`exe_inspect.classify_vfs_candidate`)."""
+    print(f"EXE non-VFS URIs matched by the mount pattern: {len(uris)}")
+    for uri in uris:
+        print(f"  - {uri}")
+
+
 def cmd_mounts(args: argparse.Namespace) -> int:
     exe_path = os.path.join(args.game_dir, "game_scarlett_master.exe")
     exe_vfs: List[str] = []
+    exe_uris: List[str] = []
     if os.path.isfile(exe_path):
         pe = exe_inspect.Pe64Image(exe_path)
-        exe_vfs = pe.analyze_subsystems()["vfs_paths"]
+        subsystems = pe.analyze_subsystems()
+        exe_vfs = subsystems["vfs_paths"]
+        exe_uris = subsystems["non_vfs_uris"]
     else:
         print(f"(exe not found: {exe_path})")
 
@@ -349,6 +360,7 @@ def cmd_mounts(args: argparse.Namespace) -> int:
 
     print(f"EXE VFS paths (`game_scarlett_master.exe`): {len(exe_vfs)}")
     print(f"  Mount prefixes : {dict(exe_prefixes.most_common())}")
+    print_exe_non_vfs_uris(exe_uris)
     print_xml_scan_header(meta)
     print(f"XML `<filename>` entries: {len(meta.filenames)} total ({len(xml_paths)} distinct, "
           f"{len(xml_low)} distinct case-insensitive)")

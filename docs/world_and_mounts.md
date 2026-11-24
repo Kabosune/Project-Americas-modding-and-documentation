@@ -1,57 +1,167 @@
 # Virtual Filesystem (VFS), Content Mounts & Platform Metadata
 
-Extracted from unencrypted `CDataFileMgr__ContentDef` and `CDataFileMgr__ContentChangeSetDef` XMLs in `common.rpf`, `story000_bvh4.rpf`, and `core_licenses_data.rpf`, plus Xbox Series X|S GDK package files.
+## Overview
+
+This doc pulls content-mount information from the plaintext (zlib-compressed) `CDataFileMgr__ContentDef` and `CDataFileMgr__ContentChangeSetDef` XMLs found in three archives:
+- `common.rpf`
+- `pack/story000_bvh4/story000_bvh4.rpf`
+- `pack/core_licenses/core_licenses_data.rpf`
+
+It also covers the Xbox Series X|S GDK package files in the game root. The XMLs are found by scanning for signatures (see [rpf9.md](rpf9.md)); the encrypted RPF9 TOC is not touched.
+
+Companion tools:
+- [`tools/doc_verify_rpf9.py`](../tools/doc_verify_rpf9.py): `zlib-scan` and `gdk`.
+- [`tools/vfs_map.py`](../tools/vfs_map.py): `dlc-tree` and `mounts`.
+
+All counts below cover those three archives unless a row says otherwise (see [Verification](#verification)).
 
 ---
 
-## 1. Internal Virtual Filesystem Paths
+## Layout
 
-The main world level is **`americas`** (`levels/americas`), organized under these VFS mount roots:
+### 1. Internal virtual filesystem paths
 
-- `platform:/levels/americas/map/...` (map geometry, terrain, environment, BVH)
-- `platform:/levels/americas/props/...`
-- `platform:/levels/americas/interiors/...`
-- `platform:/levels/americas/gameshapes/...`
-- `platform:/levels/americas/navmeshes/...`
-- `platform:/levels/americas/dynamicmapscenes/...`
-- `platform:/levels/americas/ai/...`
-- `platform:/levels/americas/water/...`
-- `platform:/anim/ingame/gameplay/...`, `platform:/anim/motions/gameplay/...`, `platform:/anim/megadictionaries/gameplay/...`, `platform:/anim/animscenes/...`
-- `common:/data/levels/americas/...` (`area.meta`, `interiors.meta`, `ip.meta`, `navmesh.meta`, `props.meta`, `terrain_island_01.meta`, `water/content_water.meta`)
-- `common:/data/timecycle/...` (`TC_Files.meta`, `W_HIGHPRESSURE.XML`, `W_SUNNY.XML`, etc.)
-- `$(target)/data/lang/american_final.rpf` (localization archives)
-- `$(common)/movies/TV/SPRT/...` (Bink 2 TV/in-game movies)
+The XMLs contain 2,934 distinct `<filename>` values. By mount prefix: `platform:/` ×2,295, `$(common)/` ×524, `$(target)/` ×84, `common:/` ×29, `COMMON:/` ×2.
 
----
+The only level name in any `levels/<name>/` path is **`americas`** (2,043 filenames). The executable also has an `americas:/` mount prefix, with 7 VFS strings (V3).
 
-## 2. Observed `CDataFileMgr` `fileType` Values
+The table lists each claimed path prefix and how often it occurs in the XML text (case-insensitive substring count, V1):
 
-| `fileType` | Observed Count | Purpose |
+| Path prefix | Occurrences | Content |
 | :--- | ---: | :--- |
-| `BINK_FILE` | 474 | Bink 2 (`KB2n`) in-game movies / TV / stingers |
-| `PERMANENT_ITYP_FILE` | 163 | Always-loaded `.ityp` archetype definitions |
-| `RPF_FILE` | 65 | Mounted nested RPF9 archives (including `*_merged_bvh.rpf`, `*_bvh.rpf`) |
-| `GAME_SHAPE_LAYER_FILE` | 65 | World game-shape / region layers (`GAMESHAPES_BASE`, `GAMESHAPES_VAULT_BASE`) |
-| `TIMECYCLEMOD_FILE` | 50 | Timecycle modifier XMLs |
-| `PROP_CONTAINER_FILE` | 25 | Prop containers |
-| `TEXTFILE_METAFILE` | 13 | Language / text archives (`american_final.rpf`, `brazilian_final.rpf`, etc.) |
-| `DESIRED_PED_INFO_FILE` | 9 | Ped population / spawn info |
-| `DYNAMIC_MAP_SCENE_FILE` | 5 | Dynamic map scenes |
-| `GRIDSTREAMER_INFO_FILE` | 4 | World grid streamer configuration (`GridAtlasInfo`) |
-| `SHORE_WAVE_PLACEMENT_DATA_FILE` | 1 | Ocean / shoreline wave placement splines |
-| `CAMERA_DATA_MANAGER_FILE` | 1 | Camera tuning (`common:/data/camera.meta`) |
-| `VEHICLE_BONE_COLLISION_FLAG_FILE` | 1 | Vehicle bone collision flags |
-| `VEHICLE_LAYOUT_SET_FILE` | 1 | Vehicle layout definitions |
+| `platform:/levels/americas/map/` | 912 | map geometry, terrain, environment, BVH |
+| `platform:/levels/americas/props/` | 609 | |
+| `platform:/levels/americas/interiors/` | 182 | |
+| `platform:/levels/americas/gameshapes/` | 66 | |
+| `platform:/levels/americas/navmeshes/` | 28 | |
+| `platform:/levels/americas/dynamicmapscenes/` | 5 | |
+| `platform:/levels/americas/ai/` | 12 | |
+| `platform:/levels/americas/water/` | 2 | |
+| `platform:/anim/ingame/gameplay/` | 71 | |
+| `platform:/anim/motions/gameplay/` | 64 | |
+| `platform:/anim/megadictionaries/gameplay/` | 13 | |
+| `platform:/anim/animscenes/` | 30 | |
+| `common:/data/levels/americas/` | 66 | `area.meta`, `interiors.meta`, `ip.meta`, `navmesh.meta`, `props.meta`, `terrain_island_01.meta`, `water/content_water.meta` (2 occurrences each) |
+| `common:/data/timecycle/` | 26 | `TC_Files.meta`, `W_HIGHPRESSURE.XML`, `W_SUNNY.XML` (1 each), etc. |
+| `$(target)/data/lang/` | 1 each | `american_final.rpf`, `brazilian_final.rpf` (localization archives) |
+| `$(common)/movies/TV/SPRT/` | 170 | Bink 2 TV / in-game movies |
+
+### 2. `CDataFileMgr` `<fileType>` values
+
+The three archives hold **1,063** `<fileType>` entries over **115** distinct values. Each (`fileType`, `filename`) pair is unique, so the entry count equals the distinct-filename count for every row (V1).
+
+| `fileType` | Count | Where | Purpose (interpretation, see Field semantics) |
+| :--- | ---: | :--- | :--- |
+| `BINK_FILE` | 474 | `common.rpf` | Bink 2 (`KB2n`) in-game movies / TV / stingers |
+| `PERMANENT_ITYP_FILE` | 248 | `common.rpf` | Always-loaded `.ityp` archetype definitions |
+| `GAME_SHAPE_LAYER_FILE` | 65 | `common.rpf` | World game-shape / region layers (`GAMESHAPES_BASE`, `GAMESHAPES_VAULT_BASE`) |
+| `RPF_FILE` | 64 | 3 `common.rpf` + 60 `story000_bvh4.rpf` + 1 `core_licenses_data.rpf` | Mounted nested RPF9 archives (including `*_merged_bvh.rpf`, `*_bvh.rpf`) |
+| `TIMECYCLEMOD_FILE` | 50 | `common.rpf` | Timecycle modifier XMLs |
+| `PROP_CONTAINER_FILE` | 25 | `common.rpf` | Prop containers |
+| `TEXTFILE_METAFILE` | 13 | `common.rpf` | Language / text archives (`american_final.rpf`, `brazilian_final.rpf`, etc.) |
+| `DESIRED_PED_INFO_FILE` | 9 | `common.rpf` | Ped population / spawn info |
+| `DYNAMIC_MAP_SCENE_FILE` | 5 | `common.rpf` | Dynamic map scenes |
+| `GRIDSTREAMER_INFO_FILE` | 4 | `common.rpf` | World grid streamer configuration (`GridAtlasInfo`) |
+| `PTFXASSETINFO_FILE` | 2 | `common.rpf` | Particle FX asset info |
+| `SHORE_WAVE_PLACEMENT_DATA_FILE` | 1 | `common.rpf` | Ocean / shoreline wave placement splines |
+| `CAMERA_DATA_MANAGER_FILE` | 1 | `common.rpf` | Camera tuning (`common:/data/camera.meta`) |
+| `VEHICLE_BONE_COLLISION_FLAG_FILE` | 1 | `common.rpf` | Vehicle bone collision flags |
+| `VEHICLE_LAYOUT_SET_FILE` | 1 | `common.rpf` | Vehicle layout definitions |
+
+The other 100 values each occur once. Most are VFX, scenario, and population files, for example `VFXFOOTINFO_FILE`, `SCENARIO_INFO_MGR_FILE`, and `POPSCHED_FILE`. Run V1 with `--top 200` to list them all.
+
+### 3. Xbox Series X|S GDK package metadata
+
+| File | Format | Key contents |
+| :--- | :--- | :--- |
+| `MicrosoftGame.Config` | XML (2,542 bytes) | <ul><li>`TitleId = 7952987A`, `StoreId = 9NL3WWNZLZZN`, `Identity Version = 1.0.2.1`.</li><li>`Executable game_scarlett_master.exe` with `TargetDeviceFamily = Scarlett`.</li><li>`SMTEnabled = true`.</li><li>`XboxLockhartTitleMemory` (Series S) and `XboxAnacondaTitleMemory` (Series X) both `Advanced`.</li><li>`PersistentLocalStorage/SizeMB = 2048`.</li></ul> |
+| `microsoft_gameconfig.bin` | Windows Registry Hive (`regf`, 8,192 bytes) | Contains the ASCII value name `GameConfigRegRWVersion`. |
+| `resources.pri` | `mrm_pri2` (1,152 bytes) | <ul><li>Package Resource Index with `ms-appx://Jim_vesz1v3mcwykm/`.</li><li>5 PNG names: `xbs_logo_150.png`, `xbs_logo_44.png`, `xbs_logo_480.png`, `xbs_logo_store.png`, `xbs_splash.png`.</li></ul> |
+| `layout_*_xs.xml` | GDK chunk layout XML | 25 chunks: `1000..1014` (15) and `3000..3009` (10). Per-chunk contents are in the table below. |
+| `Catalog000.bin` | PE-wrapped binary (`MZ` / `PE\0\0`) | Package catalog, 815,104 bytes. |
+| `gameos.xvd` | Xbox Virtual Disk (`msft-xvd` at `+0x200`) | <ul><li>348,069,888 bytes (348.07 MB, 331.95 MiB).</li><li>The string `Microsoft.GameOs` does not occur in it (ASCII or UTF-16LE).</li><li>The GameOS version comes from `appxmanifest.xml` (next row).</li></ul> |
+| `appxmanifest.xml` | XML (3,394 bytes) | <ul><li>`uap7:OSPackageDependency Name="Microsoft.GameOs" Version="10.0.18362.0"`.</li><li>`TargetDeviceFamily Name="Windows.Universal" MinVersion/MaxVersionTested = 10.0.18362.0`.</li></ul> |
+
+#### GDK chunk contents (`layout_*_xs.xml`)
+
+File counts exclude directory entries.
+
+| Chunk | Files | Contents |
+| :--- | ---: | :--- |
+| `1000` | 8 | `MicrosoftGame.Config`, the 5 `xbs_*.png` logos/splash, `resources.pri`, `appdata0.rpf` |
+| `1001` | 1 | `game_scarlett_master.exe` |
+| `1002` | 16 | Runtime DLLs (`Bink2Scarlett.dll`, `amd_fidelityfx_*_xbox.dll`, MSVC runtime, `libHttpClient.GDK.dll`, ...) |
+| `1003` | 46 | Root `data/ttdb` `.ttpf` texture databases (`ttdb_graphics.ttpf`, `ttdb_interiors_*_3.ttpf`, `lighting.ttpf`, `ttdb_maps_*_7.ttpf`, ...) |
+| `1004..1014` | 1 each | `common.rpf`, `movies.rpf`, `shaders.rpf`, `anim.rpf`, `data.rpf`, `levels.rpf`, `navmeshes.rpf`, `packs.rpf`, `textures.rpf`, `audio.rpf`, `script.rpf` (in chunk order) |
+| `3000` | 5 | `story000.rpf`, `story000_script.rpf` + story000 `ttdb_maps` / `ttdb_terrain_image_based` / `ttdb_vfx` `.ttpf` |
+| `3001` | 1 | `story000_bvh4.rpf` |
+| `3002` | 1 | `story000_restofworld.rpf` |
+| `3003` | 3 | `shared_minigame000.rpf` + its `ttdb_maps` / `ttdb_terrain_image_based` `.ttpf` |
+| `3004` | 1 | `shared_minigame000_bvh4.rpf` |
+| `3005` | 1 | `core_licenses_data.rpf` |
+| `3006` | 1 | `core_bvh4.rpf` |
+| `3007` | 6 | `core_restofworld.rpf` + 5 `.ttpf` (`textures_loose`, `ttdb_peds`, `ttdb_props`, `ttdb_ui`, `ttdb_vfx`) |
+| `3008` | 2 | `core_restofworld001.rpf`, `ttdb_ui.ttpf` |
+| `3009` | 1 | `Update.alignmentchunk` |
 
 ---
 
-## 3. Xbox Series X|S GDK Package Metadata
+## Field semantics
 
-| File | Format | Key Contents |
-| :--- | :--- | :--- |
-| `MicrosoftGame.Config` | XML | `TitleId = 7952987A`, `StoreId = 9NL3WWNZLZZN`, `Version = 1.0.2.1`, `TargetDeviceFamily = Scarlett`, `SMTEnabled = true`, `Advanced` title memory on Lockhart (Series S) & Anaconda (Series X), `PersistentLocalStorage = 2048 MB`. |
-| `microsoft_gameconfig.bin` | Windows Registry Hive (`regf`) | Binary compiled copy of `MicrosoftGame.Config` (`GameConfigRegRWVersion`). |
-| `resources.pri` | `mrm_pri2` | Package Resource Index referencing splash/logo PNGs under `ms-appx://Jim_vesz1v3mcwykm/`. |
-| `layout_*_xs.xml` | GDK Chunk Layout XML | Maps all package files across Chunks `1000..1014` (core) and `3000..3009` (story, minigame, licenses, BVH4, restofworld). |
-| `Catalog000.bin` | PE-wrapped binary (`MZ`/`PE`) | Package catalog (`815,104` bytes). |
-| `gameos.xvd` | Xbox Virtual Disk (`348 MB`) | Xbox GameOS runtime image (`Microsoft.GameOs 10.0.18362.0`). |
+- The `fileType` "Purpose" column and the "Content" column in section 1 are read off the enum names and file paths. **Hypothesis:** they have not been checked against how the engine consumes each type.
+- **Hypothesis:** `PERMANENT_ITYP_FILE` archetypes load at startup and stay resident. The name suggests this; it has not been verified.
+- **Hypothesis:** `microsoft_gameconfig.bin` is a compiled registry-hive form of `MicrosoftGame.Config`. Only its `regf` magic and the `GameConfigRegRWVersion` value name have been verified.
+- **Hypothesis:** the `$(target)/` and `$(common)/` prefixes are macro roots that expand to the `platform:/` and `common:/` mounts.
+- `gameos.xvd` is the GameOS runtime image named by the `Microsoft.GameOs` package dependency. Its contents are not inspected here.
+
+---
+
+## Verification
+
+All commands are read-only. Run them from the repo root. `--game-dir` defaults to `%GTA6_DIR%`, or `D:\Games\GTA6` if that is not set.
+
+**V1. Sections 1 and 2: VFS paths, `<fileType>` counts, filename prefixes, level names** (under 1 s):
+```
+python -B tools/doc_verify_rpf9.py zlib-scan common.rpf pack/story000_bvh4/story000_bvh4.rpf pack/core_licenses/core_licenses_data.rpf --check-vfs --grep GAMESHAPES_BASE --grep GAMESHAPES_VAULT_BASE --grep common:/data/camera.meta --grep _merged_bvh.rpf --grep _bvh.rpf --grep _final.rpf --top 20
+```
+Output summary:
+- Per-archive `<fileType> entries`: `common.rpf` 1002, `story000_bvh4.rpf` 60, `core_licenses_data.rpf` 1.
+- `CDataFileMgr <fileType> values: 115 distinct, 1063 entries (1063 distinct (fileType, filename) pairs)`.
+- Rows: `BINK_FILE 474`, `PERMANENT_ITYP_FILE 248`, `GAME_SHAPE_LAYER_FILE 65`, `RPF_FILE 64`, `TIMECYCLEMOD_FILE 50`, `PROP_CONTAINER_FILE 25`, `TEXTFILE_METAFILE 13`, `DESIRED_PED_INFO_FILE 9`, `DYNAMIC_MAP_SCENE_FILE 5`, `GRIDSTREAMER_INFO_FILE 4`, `PTFXASSETINFO_FILE 2`, then 1 each.
+- `<filename> entries (distinct): 2934`; `prefixes: platform:/ x2295, $(common)/ x524, $(target)/ x84, common:/ x29, COMMON:/ x2`; `level names ...: americas x2043`.
+- `--check-vfs`: all 27 claimed substrings print `OK`, with the counts in the section 1 table.
+- `--grep` (`common.rpf`): `GAMESHAPES_BASE` 2, `GAMESHAPES_VAULT_BASE` 2, `common:/data/camera.meta` 2, `_final.rpf` 13.
+- `--grep` (`story000_bvh4.rpf`): `_bvh.rpf` 60, `_merged_bvh.rpf` 1.
+
+Per-archive `RPF_FILE` split (`common.rpf` 3, `story000_bvh4.rpf` 60, `core_licenses_data.rpf` 1): run the same command on one archive at a time, for example `python -B tools/doc_verify_rpf9.py zlib-scan common.rpf --top 12`, which prints `RPF_FILE 3`.
+
+> Note: `python -B tools/vfs_map.py datafile-types --limit 0` reports a smaller set: `109 unique, 233 total entries`, with `PERMANENT_ITYP_FILE 86` and no `BINK_FILE`. It only treats a stream as XML if its first non-whitespace byte is `<`, so it skips the 41 UTF-8-BOM-prefixed XMLs in `common.rpf` and every pack XML. Those happen to be the ones carrying the `BINK_FILE`, most `PERMANENT_ITYP_FILE`, and the pack `RPF_FILE` entries. The table above uses the BOM-aware scan. An earlier version of this table listed `PERMANENT_ITYP_FILE 163` and `RPF_FILE 65`. Neither number came from a recorded command, and neither reproduces.
+
+**V2. Section 3: GDK metadata** (about 1 s; streams the 348 MB `gameos.xvd`):
+```
+python -B tools/doc_verify_rpf9.py gdk
+```
+Output summary:
+- `MicrosoftGame.Config (2542 bytes)`: `<TitleId> '7952987A'`, `<StoreId> '9NL3WWNZLZZN'`, `<Identity> ... Version='1.0.2.1'`, `<Executable> Name='game_scarlett_master.exe' ... TargetDeviceFamily='Scarlett'`, `<SizeMB> '2048'`, `<SMTEnabled> 'true'`, `<XboxLockhartTitleMemory> 'Advanced'`, `<XboxAnacondaTitleMemory> 'Advanced'`.
+- `microsoft_gameconfig.bin: size=8192 magic=b'regf'`, `ASCII: True` for `GameConfigRegRWVersion`.
+- `resources.pri: size=1152 magic=b'mrm_pri2'`, `ms-appx://Jim_vesz1v3mcwykm/`, `*.png strings (ASCII): 5 distinct`.
+- `layout_...xs.xml: 25 chunks; ids<2000: 15 (1000..1014); ids>=2000: 10 (3000..3009)`, followed by one `chunk <id>: <n> file(s): ...` line per chunk that matches the chunk table (for example `chunk 1003: 46 file(s)`, `chunk 3009: 1 file(s): Update.alignmentchunk`).
+- `Catalog000.bin: size=815,104 bytes; magic=b'MZ'; PE sig=b'PE\x00\x00'`.
+- `gameos.xvd: size=348,069,888 bytes (331.95 MiB, 348.07 MB); +0x200 magic=b'msft-xvd'`; `'Microsoft.GameOs' occurrences inside gameos.xvd: ASCII=0, UTF-16LE=0`.
+- `appxmanifest.xml (3394 bytes)`: `<TargetDeviceFamily> Name='Windows.Universal' MinVersion='10.0.18362.0' ...`, `<OSPackageDependency> Name='Microsoft.GameOs' Version='10.0.18362.0'`.
+
+Cross-check with the existing tool: `python -B tools/vfs_map.py dlc-tree` prints `MicrosoftGame.Config: ... Version=1.0.2.1, TitleId=7952987A` and `Layout XML (...): 25 chunks`.
+
+**V3. Executable VFS mount prefixes:**
+```
+python -B tools/vfs_map.py mounts
+```
+Output summary: `EXE VFS paths (game_scarlett_master.exe): 65`; prefixes `common:/` 36, `platform:/` 17, `americas:/` 7, `%s_common:/` 1, `%s_platform:/` 1, `commoncrc:/` 1, `extra:/` 1, `ms-windows-store:/` 1. These are plain `.rdata` string counts; nothing is disassembled.
+
+---
+
+## Open questions
+
+- More pack archives probably carry their own content XMLs. A quick scan finds them in `core_restofworld001.rpf` and `shared_minigame000_bvh4.rpf` (`python -B tools/doc_verify_rpf9.py zlib-scan pack/core_restofworld001/core_restofworld001.rpf pack/shared_minigame000_bvh4/shared_minigame000_bvh4.rpf -v`), but they are outside this doc's three-archive scope. A full `zlib-scan --all` (150 GB) has not been run.
+- How `$(target)/` and `$(common)/` map to concrete mounts per pack (see Field semantics).
+- Why chunk `3009` holds only `Update.alignmentchunk` (**Hypothesis:** it is a padding/alignment chunk used for title updates).

@@ -26,15 +26,16 @@ import struct
 import sys
 import zlib
 
-CHUNK = 16 * 1024 * 1024      # bytes searched per window step
-BACKOFF = 64 * 1024           # bytes kept before a requested offset on a window reload
+CHUNK = 16 * 1024 * 1024      # bytes searched per scan-window step (find)
+SIDE = 1024 * 1024            # side-window size for random reads outside the scan window
+BACKOFF = 64 * 1024           # bytes kept before a requested offset on a side-window reload
 INFLATE_PIECE = 64 * 1024     # compressed bytes fed to zlib per step
 
 
 class FileView:
     """Read-only, bytes-like view of [0, end) of an open binary file (absolute offsets)."""
 
-    def __init__(self, f, end=None, chunk=CHUNK, backoff=BACKOFF):
+    def __init__(self, f, end=None, chunk=CHUNK, backoff=BACKOFF, side=SIDE):
         if end is None:
             f.seek(0, os.SEEK_END)
             end = f.tell()
@@ -42,8 +43,11 @@ class FileView:
         self.end = int(end)
         self.chunk = max(1, int(chunk))
         self.backoff = max(0, int(backoff))
-        self._buf = b""
+        self.side = max(1, min(int(side), self.chunk))
+        self._buf = b""         # scan window, moved only by find()
         self._start = 0
+        self._sbuf = b""        # side window for header/payload reads around a hit
+        self._sstart = 0
         self.bytes_read = 0     # total bytes pulled from disk (for stats)
 
     @classmethod
@@ -55,7 +59,7 @@ class FileView:
         return cls(f, end, **kw)
 
     def close(self):
-        self._buf = b""
+        self._buf = self._sbuf = b""
         self.f.close()
 
     def __enter__(self):
@@ -77,15 +81,26 @@ class FileView:
         self._start = start
         self.bytes_read += len(self._buf)
 
-    def _ensure(self, a, b):
-        """Make sure [a, b) is inside the window; return the window-relative start."""
+    def _get(self, a, b):
+        """Return (buffer, rel) with buffer[rel:rel + (b - a)] == file[a:b].
+
+        Served from the scan window when possible, else from a small side window, so a
+        read far from the current hit (e.g. a format chunk 5 MiB ahead) never evicts the
+        scan window and the next find() does not have to reload it.
+        """
         s = self._start
-        if a < s or b > s + len(self._buf):
-            back = a - self.backoff if a - self.backoff >= 0 else 0
-            if b - back > self.chunk:
-                back = a
-            self._load(back, b)
-        return a - self._start
+        if s <= a and b <= s + len(self._buf):
+            return self._buf, a - s
+        s = self._sstart
+        if s <= a and b <= s + len(self._sbuf):
+            return self._sbuf, a - s
+        start = a - self.backoff if a - self.backoff >= 0 else 0
+        stop = min(self.end, max(b, start + self.side))
+        self.f.seek(start)
+        self._sbuf = self.f.read(stop - start)
+        self._sstart = start
+        self.bytes_read += len(self._sbuf)
+        return self._sbuf, a - start
 
     # -- bytes API ----------------------------------------------------------------
     def __getitem__(self, key):
@@ -101,15 +116,15 @@ class FileView:
                 data = self.f.read(b - a)
                 self.bytes_read += len(data)
                 return data
-            r = self._ensure(a, b)
-            return self._buf[r : r + (b - a)]
+            buf, r = self._get(a, b)
+            return buf[r : r + (b - a)]
         i = key.__index__()
         if i < 0:
             i += self.end
         if not 0 <= i < self.end:
             raise IndexError("FileView index out of range")
-        r = self._ensure(i, i + 1)
-        return self._buf[r]
+        buf, r = self._get(i, i + 1)
+        return buf[r]
 
     def find(self, sub, start=0, end=None):
         """Same result as bytes.find(sub, start, end) over [0, self.end)."""
@@ -138,8 +153,8 @@ class FileView:
         n = struct.calcsize(fmt)
         if off < 0 or off + n > self.end:
             raise struct.error(f"unpack_from requires a buffer of at least {n} bytes at offset {off}")
-        r = self._ensure(off, off + n)
-        return struct.unpack_from(fmt, self._buf, r)
+        buf, r = self._get(off, off + n)
+        return struct.unpack_from(fmt, buf, r)
 
     def copy_to(self, out_f, off, n, piece=CHUNK):
         """Stream view[off:off + n] into out_f without holding it in memory; return bytes copied."""
@@ -239,7 +254,8 @@ def _selftest(seed: int, rounds: int) -> int:
         blob = bytes(blob)
         end = rng.choice([size, rng.randint(0, size)]) if size else 0
         ref = blob[:end]
-        v = FileView(io.BytesIO(blob), end, chunk=chunk, backoff=rng.choice([0, 1, 4, 64]))
+        v = FileView(io.BytesIO(blob), end, chunk=chunk, backoff=rng.choice([0, 1, 4, 64]),
+                     side=rng.choice([1, 3, chunk]))
         # All hits by repeated find (stepping by 1 and by len(sig)).
         for step in (1, len(sig)):
             want, got = [], []
@@ -251,6 +267,12 @@ def _selftest(seed: int, rounds: int) -> int:
             while (i := v.find(sig, p)) != -1:
                 got.append(i)
                 p = i + step
+                # Interleave reads around and far from the hit, as the tools do.
+                for lo, hi in ((max(0, i - 3), i + 9), (i + rng.randint(0, 600), i + rng.randint(0, 900))):
+                    checks += 1
+                    if v[lo:hi] != ref[lo:hi]:
+                        fails += 1
+                        print(f"  FAIL interleaved slice round={r} [{lo}:{hi}]")
             checks += 1
             if want != got:
                 fails += 1
@@ -333,7 +355,7 @@ def _peak(argv, chunk: int = 0) -> int:
         import importlib
 
         mod = importlib.import_module("stream_scan")
-        mod.FileView.__init__.__defaults__ = (None, chunk, min(mod.BACKOFF, chunk))
+        mod.FileView.__init__.__defaults__ = (None, chunk, min(mod.BACKOFF, chunk), min(mod.SIDE, chunk))
     tracemalloc.start()
     rc = 0
     try:

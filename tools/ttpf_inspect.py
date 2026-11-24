@@ -1,8 +1,14 @@
 import argparse
 import os
 import struct
+import sys
 import zlib
 from collections import Counter
+
+import gta6_paths
+
+TOOL = "ttpf_inspect"
+DEFAULT_REL = os.path.join("data", "ttdb", "ui", "platform.ttpf")
 
 # Standard DXGI_FORMAT values -> (name, bytes_per_element, is_block_compressed)
 DXGI_INFO = {
@@ -388,34 +394,85 @@ def cmd_extract_dds(path: str, out_dir: str, index: int, limit: int, raw: bool):
     )
 
 
+SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds")
+
+
+def _normalize_argv(argv):
+    """Support both `ttpf_inspect.py <ttpf> <cmd> ...` (original form) and
+    `ttpf_inspect.py <cmd> [<ttpf>] ...` by moving a leading .ttpf path to just
+    after the subcommand. Only --game-dir takes a value at top level."""
+    argv = list(argv)
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--game-dir":
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        if tok in SUBCOMMANDS:
+            return argv
+        # First positional is not a subcommand: treat it as the .ttpf path.
+        rest = argv[:i] + argv[i + 1:]
+        for j in range(i, len(rest)):
+            if rest[j] in SUBCOMMANDS:
+                return rest[: j + 1] + [tok] + rest[j + 1:]
+        return argv  # no subcommand: let argparse report it
+    return argv
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Inspect, decompress, and extract textures from GTA6 TTDB .ttpf (RDS5/ETPF) files")
-    ap.add_argument("ttpf", help="Path to .ttpf file")
+    ap = argparse.ArgumentParser(
+        description="Inspect, decompress, and extract textures from GTA6 TTDB .ttpf (RDS5/ETPF) files",
+        epilog="The .ttpf path may be given before or after the subcommand: "
+               "`ttpf_inspect.py <ttpf> summary` or `ttpf_inspect.py summary [<ttpf>]`.",
+    )
+    ttpf_help = gta6_paths.archive_help(DEFAULT_REL, ".ttpf file")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("summary")
+    def _common(p):
+        p.add_argument("ttpf", nargs="?", help=ttpf_help + "; may also be given before the subcommand")
+        gta6_paths.add_game_dir_arg(p, suppress=True)
+
+    p_sum = sub.add_parser("summary")
+    _common(p_sum)
 
     p_list = sub.add_parser("list")
     p_list.add_argument("--limit", type=int, default=30)
+    _common(p_list)
 
     p_dec = sub.add_parser("decompress")
-    p_dec.add_argument("--out", required=True, help="Output file path for decompressed stream")
+    gta6_paths.add_out_arg(p_dec, TOOL, default=None,
+                           help_text="Output file path for decompressed stream "
+                                     f"(default: {gta6_paths.default_out_dir(TOOL)}" + chr(92) + "<ttpf name>.rds5.bin)")
+    _common(p_dec)
 
     p_ext = sub.add_parser("extract-dds", help="Extract Zlib-compressed textures as deswizzled DX10 .dds files")
-    p_ext.add_argument("--out", required=True, help="Output directory for .dds files")
+    gta6_paths.add_out_arg(p_ext, TOOL, default=None,
+                           help_text="Output directory for .dds files "
+                                     f"(default: {gta6_paths.default_out_dir(TOOL)}" + chr(92) + "<ttpf name>)")
     p_ext.add_argument("--index", type=int, default=None, help="Extract a single texture by ETPF index")
     p_ext.add_argument("--limit", type=int, default=10, help="Max Zlib textures to extract when --index is omitted (0 = all)")
     p_ext.add_argument("--raw", action="store_true", help="Skip 4KB_S/64KB_S deswizzling")
+    _common(p_ext)
 
-    args = ap.parse_args()
+    args = ap.parse_args(_normalize_argv(sys.argv[1:]))
+    ttpf = gta6_paths.resolve_archive(args.ttpf, args.game_dir, DEFAULT_REL)
+    stem = os.path.splitext(os.path.basename(ttpf))[0]
     if args.cmd == "summary":
-        cmd_summary(args.ttpf)
+        cmd_summary(ttpf)
     elif args.cmd == "list":
-        cmd_list(args.ttpf, args.limit)
+        cmd_list(ttpf, args.limit)
     elif args.cmd == "decompress":
-        cmd_decompress(args.ttpf, args.out)
+        out = args.out or os.path.join(gta6_paths.default_out_dir(TOOL), f"{stem}.rds5.bin")
+        gta6_paths.ensure_parent_dir(out, args.game_dir)
+        cmd_decompress(ttpf, out)
     elif args.cmd == "extract-dds":
-        cmd_extract_dds(args.ttpf, args.out, args.index, args.limit, args.raw)
+        out = args.out or gta6_paths.default_out_dir(TOOL, stem)
+        gta6_paths.check_out_path(out, args.game_dir)
+        cmd_extract_dds(ttpf, out, args.index, args.limit, args.raw)
 
 
 if __name__ == "__main__":

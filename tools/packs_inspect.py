@@ -3,7 +3,9 @@
 RAGE 9 (GTA VI) Pack Archive, Localization (PRD0), GridAtlasInfo & PTFX Inspector.
 
 Standalone Python 3 CLI (stdlib only) for inspecting RPF9 archives and assets in
-d:\\Games\\GTA6 without touching any executables or DLLs.
+the game directory (--game-dir; default: env GTA6_DIR, else D:\\Games\\GTA6)
+without touching any executables or DLLs. Every archive positional may be omitted
+and then defaults to a file under the game directory (see DEFAULT_ARCHIVES).
 
 Subcommands:
   survey      Fast sampled/full classification of RPF9 headers, nested RPF9s,
@@ -30,6 +32,21 @@ import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+# Default archive per subcommand when the positional is omitted (<game-dir>\<rel>).
+DEFAULT_ARCHIVES = {
+    "survey": os.path.join("pack", "core_restofworld", "core_restofworld.rpf"),
+    "text": "data.rpf",
+    "grid-atlas": "common.rpf",
+    "ptfx": "data.rpf",
+}
+_BARE = "\0bare"  # argparse const for a bare optional-path flag
 
 
 # ---------------------------------------------------------------------------
@@ -823,43 +840,71 @@ def cmd_ptfx(args: argparse.Namespace) -> int:
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+def default_ttdb_dir(rpf_path: str) -> str:
+    """pack/<name>/data/ttdb next to a pack archive (target of a bare `survey --ttdb`)."""
+    return os.path.join(os.path.dirname(os.path.abspath(rpf_path)), "data", "ttdb")
+
+
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill an omitted archive positional with <game-dir>\\<default for the subcommand>.
+
+    survey --ttdb: bare flag -> <archive dir>\\data\\ttdb; a relative directory that
+    only exists under the game dir (e.g. `pack\\core_restofworld\\data\\ttdb`) resolves there.
+    """
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_ARCHIVES[args.cmd])
+    if getattr(args, "ttdb", ""):
+        if args.ttdb == _BARE:
+            args.ttdb = default_ttdb_dir(args.rpf)
+        else:
+            args.ttdb = gta6_paths.resolve_archive(args.ttdb, gd, "")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Inspect RAGE 9 pack RPF9 archives, PRD0 localization tables, GridAtlasInfo, and ptxFxList VFX."
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_surv = sub.add_parser("survey", help="Classify RPF9 headers, nested RPF9s, magics, zlib payloads, and SSetupData")
-    p_surv.add_argument("rpf", help="Path to .rpf archive")
+    p_surv.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["survey"], ".rpf archive"))
     p_surv.add_argument("--max-mb", type=int, default=0, help="Max MB to scan (0 = full file)")
     p_surv.add_argument("--zlib-stride", type=int, default=1, help="Sample zlib every N 16MB chunks (default 1)")
     p_surv.add_argument("--zlib-per-chunk", type=int, default=500, help="Max zlib streams classified per chunk (0 = unlimited)")
-    p_surv.add_argument("--ttdb", default="", help="Optional pack/*/data/ttdb directory to scan for RDS5 .ttpf files")
+    p_surv.add_argument("--ttdb", nargs="?", const=_BARE, default="", metavar="DIR",
+                        help="Optional pack/*/data/ttdb directory to scan for RDS5 .ttpf files "
+                             "(bare flag: <archive dir>\\data\\ttdb)")
     p_surv.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_surv, suppress=True)
 
     p_txt = sub.add_parser("text", help="Locate & inspect RAGE 9 PRD0 Swiss-table localization archives")
-    p_txt.add_argument("rpf", help="Path to .rpf archive containing localization RPF9s (e.g. data.rpf)")
+    p_txt.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["text"], ".rpf archive containing localization RPF9s"))
     p_txt.add_argument("--lang-index", type=int, default=None, help="Only inspect a specific 0-based language archive index")
     p_txt.add_argument("--sample", type=int, default=0, help="Show up to N short sample entries per language")
     p_txt.add_argument("--lookup", default="", help="Lookup a 32-bit text label hash (e.g. 0x1853B00E)")
     p_txt.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_txt, suppress=True)
 
     p_grid = sub.add_parser("grid-atlas", help="Parse GridAtlasInfo XMLs and optional ContentChangeSetDef metadata")
-    p_grid.add_argument("rpf", help="Path to .rpf archive (e.g. common.rpf)")
+    p_grid.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["grid-atlas"], ".rpf archive"))
     p_grid.add_argument("--max-mb", type=int, default=0, help="Max MB to scan (0 = full file)")
     p_grid.add_argument("--changesets", action="store_true", help="Also list ContentChangeSetDef IDs")
     p_grid.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_grid, suppress=True)
 
     p_ptfx = sub.add_parser("ptfx", help="Locate & inspect rage::ptxFxList (.ypt) particle/VFX resources")
-    p_ptfx.add_argument("rpf", help="Path to .rpf archive (e.g. data.rpf)")
+    p_ptfx.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["ptfx"], ".rpf archive"))
     p_ptfx.add_argument("--offset", default="0", help="Start scan offset (hex or decimal, e.g. 0xB07000 for fxlists.rpf)")
     p_ptfx.add_argument("--max-mb", type=int, default=32, help="Max MB to scan from offset (0 = to EOF)")
     p_ptfx.add_argument("--name", default="", help="Filter by fxlist name substring")
     p_ptfx.add_argument("--detail", action="store_true", help="List effect & emitter rule names/hashes")
     p_ptfx.add_argument("--limit", type=int, default=0, help="Max fxlists to return (0 = unlimited)")
     p_ptfx.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_ptfx, suppress=True)
 
     args = ap.parse_args()
+    resolve_paths(args)
     if args.cmd == "survey":
         return cmd_survey(args)
     if args.cmd == "text":

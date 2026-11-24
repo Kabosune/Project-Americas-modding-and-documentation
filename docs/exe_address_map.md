@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves]`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots`, `globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -31,6 +31,8 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | Leaf-function starts (16-aligned `E8` targets in `.pdata` gaps) | **57,156** (26,256 with ≥ 2 call sites); est. noise ≤ 2.3% | `leaves` |
 | `E8` calls to a leaf start (`--with-leaves`) | **+618,535** → 1,406,874 call sites (control: 5) | `leaves` |
 | 16-aligned DIR64 targets in `.pdata` gaps (pointer-reached code) | **45,446** of 45,453 (44,196 not an `E8` leaf start) | `leaves` |
+| Leaf starts, all sources (`e8`+`e9`+`ptr`+`rip`, 16-aligned) | **142,432** (101,352 with `e8,ptr`) | `leaves --leaf-sources` |
+| `E9` jumps landing on a `.pdata` start (tail calls) | **68,525** (control: 49); 17,253 end their function | `leaves` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -142,9 +144,9 @@ The relocation table is a list of blocks. Each block is `{u32 PageRVA, u32 Block
   - **Inside a `.pdata` function:** 14,819 targets, 8.4% aligned, and none has a second call site. These are random `E8` bytes.
 - **Leaf list:** The 57,156 aligned gap targets are written to `leaves.csv` with their call counts and enclosing gap. 26,256 of them have ≥ 2 call sites (99.1% aligned).
 - **Noise bound:** 1,270 gap targets are unaligned. If the noise is uniform, at most 1,270 × 16/15 ≈ 1,355 gap targets (2.3%) are noise.
-- **Not covered:** A leaf reached only by a jump, a pointer or a tail call has no `E8` site, so the list is a lower bound.
+- **Not covered by `E8` alone:** A leaf reached only by a jump, a pointer or a `lea` has no `E8` site. `--leaf-sources` adds those (below).
 
-**Leaf ranges.**
+**Leaf ranges (default source `e8`).**
 - **Definition:** Each leaf start gets the range `[start, min(next leaf start, gap end))`. **Hypothesis:** This is an upper bound on the real extent, since it includes trailing padding and any leaf in the same gap that has no `E8` site.
 - **Shape:** 57,156 ranges, median 32 bytes, maximum 87,472 bytes. 17,624 end at the next leaf and 39,532 at the gap end.
 - **Known overestimates:** 1,872 ranges contain a 16-aligned DIR64 target after their start (see below), so their real end is earlier.
@@ -154,9 +156,40 @@ The relocation table is a list of blocks. Each block is `{u32 PageRVA, u32 Block
 - **Extra call sites:** 618,535 `E8` sites land on a leaf start. That is equal to the summed call counts in `leaves.csv`, and it takes the index from 788,339 to 1,406,874 sites. Where those sites are: 618,524 inside a `.pdata` function, 9 inside a leaf range, 2 elsewhere. Leaves should make no calls, so finding only 9 sites inside leaf ranges supports the leaf reading.
 - **Precision:** The control (`target + 5` on a leaf start) gives 5 hits. Leaf starts are themselves defined by `E8` targets, so this does not bound the ≤ 1,355 noise *starts* (§2.8 noise bound). It does show that random bytes almost never hit a real leaf start.
 
-**Pointer-reached code in gaps.**
-- **Count:** `.pdata` gaps hold 45,453 distinct DIR64 targets. 45,446 of them are 16-aligned, and 44,196 of those are not an `E8` leaf start.
-- **Hypothesis:** These are leaf functions reached only through vtables or callback tables, such as trivial getters and stubs. They are reported, but not yet added as leaf starts (§6 Q6).
+**Leaf sources (`--leaf-sources`).** A leaf start is any 16-aligned target in a `.pdata` gap, from one or more of four sources:
+
+| Source | What lands in a gap | Gap targets | 16-aligned | Noise bound (unaligned × 16/15) | Aligned, not `E8` | Aligned, only this source | References to aligned targets |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `e8` | `call rel32` | 58,426 | 57,156 (97.8%) | 1,355 | 0 | 46,632 | 618,535 |
+| `e9` | `jmp rel32` | 17,718 | 15,691 (88.6%) | 2,162 | 6,327 | 5,707 | 46,104 |
+| `ptr` | `.reloc` DIR64 slot | 45,453 | 45,446 (100.0%) | 7 | 44,196 | 42,924 | 367,731 |
+| `rip` | `[rip+disp32]` operand | 40,005 | 36,979 (92.4%) | 3,228 | 36,451 | 34,997 | 105,074 |
+
+- **Union:** All four sources together give 142,432 aligned starts, 85,276 of them with no `E8` call.
+- **Precision ranking:** `ptr` is the cleanest. The loader relocates every DIR64 slot, so these are genuine absolute addresses, and only 7 are unaligned. `rip` and `e9` inherit noise from byte-pattern scanning (§3), and `e9` targets also include jumps to cold blocks.
+- **Default:** The default stays `e8`, so every earlier number is unchanged. `e8,ptr` is the recommended setting (`vslots` uses it).
+
+| `--leaf-sources` | Leaf ranges | Median size | End at next leaf / at gap end | Ranges with a DIR64 target inside |
+| :--- | ---: | ---: | :--- | ---: |
+| `e8` | 57,156 | 32 | 17,624 / 39,532 | 1,872 |
+| `e8,ptr` | 101,352 | 16 | 44,549 / 56,803 | 0 |
+| `all` | 142,432 | 16 | 71,734 / 70,698 | 0 |
+
+- **`E8` sites are unchanged across settings.** Any `E8` site that lands on an aligned gap target is already an `e8` start, so `--with-leaves` always adds 618,535 sites. The `target+5` control rises from 5 (`e8`) to 9 (`e8,ptr`) and 17 (`all`).
+
+**Where pointer-reached leaves live (`leaves`).**
+- **Counts:** 367,731 DIR64 slots point at an aligned `ptr` leaf start. They sit in 17,642 pointer runs, and 367,537 of the slots are in `.rdata`.
+- **Context of those slots:**
+  - 360,559 are in a run that also points at a `.pdata` function start.
+  - 358,349 are in a run whose start is RIP-referenced.
+  - 359,071 (97.6%) are inside a RIP-referenced vtable candidate (§2.3).
+- **Hypothesis:** Pointer-reached leaves are mostly small virtual methods (getters, empty overrides, name accessors) that need no unwind data. §4.9 shows a name-accessor family.
+
+**Tail jumps (`E9`).**
+- **On function starts:** 68,525 of 512,610 `E9` bytes land exactly on a `.pdata` start. The control (`target+5`) gives 49.
+- **Final tail calls:** 17,253 of those 68,525 sites are the last 5 bytes of their `.pdata` range.
+- **Hypothesis:** The others are tail calls on early-return paths, or sit in chained fragments.
+- **In `callers`:** It now lists these as `jmp` rows. For example, `0x04E6A3A0` has 1 `E8` caller and 857 tail-jump sites, and `0x0259ED20` has 616 and 701. Jumps are not added to `callees` or to `--with-leaves`.
 
 ---
 
@@ -213,6 +246,12 @@ All three accept any address inside a `.pdata` function or an `E8`-called leaf r
 2. `call_index(with_leaves=True)` accepts an `E8` target that is either a `.pdata` begin or a leaf start. `owner(rva)` maps a site to its `.pdata` function, else to its leaf range.
 3. `slot_kinds` classes every DIR64 slot once (§2.5). `pointer_run_start(slot, split=N)` then stops at a kind change if the same-kind sub-run is ≥ `N` slots. `stores` and the registry lookup keep the contiguous start, so §4.8 is unchanged.
 4. `leaves --at <rva>` prints the enclosing gap and the RIP, DIR64 and any-alignment `E8` targets inside it, plus the pointer-table slots that hold each DIR64 target.
+5. `gap_targets(source)` collects gap targets for `e8`/`e9` (the same `rel32` byte scan, with opcode `E8` or `E9`), `ptr` (`reloc_index` targets) or `rip` (`riprel_index` targets). `leaf_ranges` uses the union of the 16-aligned targets from the sources in `--leaf-sources`.
+6. **`vslots <regex>`:**
+   1. Finds every `.pdata` function or leaf (sources `e8,ptr`) that RIP-references a string run matching the regex.
+   2. Finds the DIR64 slots that hold each owner's start, and maps each slot to its index inside the enclosing RIP-referenced vtable candidate (`count_anonymous_vtables`, §2.3).
+   3. Reports the most common difference between indices in one candidate.
+   - **Why the stride matters:** A candidate stops only where the previous qword does not point into `.text`. Back-to-back vtables therefore merge into one candidate, and the stride is the vtable length. `index mod stride` is then the slot within each vtable.
 
 **`globals` labels.**
 - **How they're picked:** Each global is labeled with the identifier-like `.rdata` string (6+ characters, containing a 4+ letter word) that is co-referenced most often by the functions touching that global.
@@ -246,7 +285,7 @@ Only RVAs are shown. Full tables are in `D:\GTA6-work\exe_addrmap\xref_*.csv`. `
 | `0x06789D90` | `The active camera is positioned outside the (expanded) world limits (%f, %f, %f)` | `0x04A249B3` | `0x04A248B0`–`0x04A24A02` |
 
 - **Hypothesis:** `0x04A248B0` is the active-camera world-limits validation. The "at the origin" check sits immediately after it, at `0x04A24A14`, outside any `.pdata` range. With leaves in the call graph, `0x04A24A14` is in leaf `0x04A24A10`, and `0x04A248B0` calls that leaf from `0x04A24968` (§4.6).
-- **`0x04AD39F3` (`ptxu_CameraEvolution`):** It sits in the 65-byte gap `0x04AD39CF`–`0x04AD3A10`, which has no `E8` target. The gap holds four 16-aligned DIR64 targets: `0x04AD39D0`, `0x04AD39E0`, `0x04AD39F0` and `0x04AD3A00`. All four are held by slots 163 and 165–167 of the pointer run `0x066D16F8`, and `0x04AD39F3` = `0x04AD39F0` + 3. **Hypothesis:** `0x04AD39F0` is a pointer-reached leaf (a vtable or callback-table entry) and is not called directly.
+- **`0x04AD39F3` (`ptxu_CameraEvolution`):** It sits in the 65-byte gap `0x04AD39CF`–`0x04AD3A10`, which has no `E8` target. The gap holds four 16-aligned DIR64 targets: `0x04AD39D0`, `0x04AD39E0`, `0x04AD39F0` and `0x04AD3A00`. All four are held by slots 163 and 165–167 of the pointer run `0x066D16F8`, and `0x04AD39F3` = `0x04AD39F0` + 3. **Hypothesis:** `0x04AD39F0` is a pointer-reached leaf (a vtable or callback-table entry) and is not called directly. With `--leaf-sources e8,ptr`, `refs 0x04AD39F3` resolves it to the 16-byte leaf `0x04AD39F0`–`0x04AD3A00`. Its only reference is `ptxu_CameraEvolution`, and its only reference *to* it is DIR64 slot `0x066D1C28`, index 166 of run `0x066D16F8`. That run is RIP-referenced from `0x00108F90` and `0x009862A0` (`xref 0x066D16F8`). **Hypothesis:** It is the name accessor of the `ptxu_CameraEvolution` particle behaviour (§4.9).
 - **Hypothesis:** `0x0262D810` serialises or debug-prints camera mode state, since it references both `CamFlg` and `PrevCamMode`.
 
 ### 4.2 Weather / time (`xref --regex "[Ww]eather|[Tt]imecycle|TimeOfDay|[Cc]lock"`)
@@ -364,7 +403,9 @@ Each chain step is an `E8` call taken from `callers` or `callees`.
 | `0x05BA6960` → (`0x05BA6964`) → `0x05BA6990` (`FacialIdentityStore`, §4.4) | `callers 0x05BA6990` |
 | `0x04A248B0` → (`0x04A24968`) → leaf `0x04A24A10`–`0x04A24A60` (refs `0x061837A0`, "at the origin") | `callees 0x04A248B0 --with-leaves`; `callers 0x04A24A10`; `refs 0x04A24A14` |
 
-**Leaf range caveat.** `leaves --at 0x04A24A14` also shows DIR64 targets at `0x04A24A30` and `0x04A24A50` in the same gap, held by slots 1 and 2 of run `0x066C8430`. **Hypothesis:** The leaf `0x04A24A10` really ends at or before `0x04A24A30`. It is one of the 1,872 overestimated ranges (§2.8).
+**Leaf range caveat.** `leaves --at 0x04A24A14` also shows DIR64 targets at `0x04A24A30` and `0x04A24A50` in the same gap, held by slots 1 and 2 of run `0x066C8430`. **Hypothesis:** The leaf `0x04A24A10` really ends at or before `0x04A24A30`. It is one of the 1,872 overestimated ranges (§2.8). With `--leaf-sources e8,ptr`, its range becomes `0x04A24A10`–`0x04A24A30`.
+
+**Tail jumps.** `callers 0x04E6A3A0` lists 1 `E8` site and 857 `E9` sites (`jmp` rows). The first jump sites, `0x021DEC24`, `0x021E5A34` and `0x021E6304`, each end exactly at the end of their `.pdata` function. **Hypothesis:** `0x04E6A3A0` is a shared epilogue or helper that many functions finish by jumping into.
 
 **Hypothesis:** `0x01E77C40` (`0x47F` bytes) is the `audSound` type-name registry. It references all 48 class names, and its only caller is a 27-byte thunk at `0x05C57F90`.
 
@@ -459,6 +500,42 @@ This table joins each streaming store's name string, the function that reference
 - **Hypothesis:** These shared callers are subsystem init routines that construct several stores each.
 - **Extensions with no store:** Registry slots exist for `zbn` (bounds) and `znv`/`znvs` (navmesh), but there is no matching `*Store` name string, either as a run start or tail-merged. **Hypothesis:** Those stores are named only by hash in this build.
 
+### 4.9 Name-accessor leaves in vtables (`vslots`)
+Some classes return their type name from a tiny virtual method that has no `.pdata` entry. `vslots` finds them: the method is a leaf whose only string reference is the name, and whose start sits in a vtable slot.
+
+**Survey (`vslots "^[A-Za-z_][A-Za-z0-9_:]{3,}$" --leaf-only --limit 200`).**
+- **Owners:** 12,578 identifier-like strings have 1,875 owner functions. 144 of the owners are leaves, and 98 of those are inside a vtable candidate.
+- **Leaf sizes:** Of the 161 leaf rows, the most common range sizes are 16 bytes (114 rows), 48 (12), 32 (12) and 64 (9).
+- **Name accessors:** 90 leaves are 16 bytes, reference exactly one string, and sit in a vtable.
+
+**Particle behaviours (`vslots "^ptxu_"`, `vslots "^ptxd_"`).**
+- **Counts:** 27 `ptxu_*` names have 29 owners. 27 are 16-byte leaves in a vtable, one per name; the other 2 are `.pdata` functions that reference all of the names (registration lists).
+- **Layout:** Indices inside one candidate are mostly 20 apart, so the vtables are 20 slots long.
+  - Candidate `0x063069D0` holds `ptxu_Light`, `ptxu_Liquid`, `ptxu_River`, `ptxu_Wind` and `ptxu_ZCull` at indices 5, 25, 45, 65 and 85.
+  - Index mod 20 across all 27 leaves: 5 × 19, 6 × 5, 19 × 3.
+- **`ptxd_` (draw) types:** `ptxd_Model`, `ptxd_Sprite` and `ptxd_Trail` are 16-byte leaves at indices 26, 46 and 66 of `0x066D16F8`, so their index mod 20 is 6. This is the same run and the same slot position as `ptxu_CameraEvolution` (index 166, §4.1).
+- **Hypothesis:** `ptxu_*` (particle update) and `ptxd_*` (particle draw) behaviours derive from a common base whose 20-slot vtable has a `GetName`-style accessor at a fixed slot. The slot shows as 5 or 6 depending on where the merged candidate starts.
+
+| Leaf | Vtable candidate | Index | String |
+| :--- | :--- | ---: | :--- |
+| `0x0297FF00` | `0x063069D0` | 5 | `ptxu_Light` |
+| `0x0297F9C0` | `0x063069D0` | 25 | `ptxu_Liquid` |
+| `0x0297F8D0` | `0x063069D0` | 45 | `ptxu_River` |
+| `0x0297F7F0` | `0x063069D0` | 65 | `ptxu_Wind` |
+| `0x0297F6A0` | `0x063069D0` | 85 | `ptxu_ZCull` |
+| `0x04AD4760` | `0x066D16F8` | 26 | `ptxd_Model` |
+| `0x04AD4680` | `0x066D16F8` | 46 | `ptxd_Sprite` |
+| `0x04AD4060` | `0x066D16F8` | 66 | `ptxd_Trail` |
+
+**Other families in the survey.**
+- **AI behaviours:** Candidate `0x064022F0` holds 14 name leaves: `TakeVehicle` (10), `Scenario` (22), `InteriorCover` (34), `Hide` (48), `Trapped` (60), `Town` (72), `CrimeReport` (84), `BurstFly` (96), `Penned` (108), `InteriorEscape` (120), `FishFlee` (132), `Flock` (144), `FleeGoal` (168) and `GameShapeEscape` (180). From `Hide` onward the indices are exactly 12 apart, with one 24-slot step at `FleeGoal`. The first three are 12 apart and 14 before `Hide`. `Cower` (22) and `Traffic` (34) sit in candidate `0x0640A7D0`.
+  - **Hypothesis:** These are ped behaviour or flee-context classes, mostly with 12-slot vtables. Not every 12-slot vtable in the run carries a name.
+- **Zone shapes:** `RectangularZone`, `CircularZone` and `StaticZoneClipSelectionRule` are each at index 4 of their own small candidates (`0x063C8FB0`, `0x063C8F70`, `0x063C8F20`).
+- **Paired accessors:** A `*Param` name and a type name sit in adjacent slots. Examples: `resetParam` and `RollingReset` (360/361 in `0x0639D3C0`), `penaltyParam` and `Penalty` (140/141 in `0x0639CEF0`), `earlyParam` and `EarlyResetTrackingActivation` (360/361 in `0x0639BCF0`), and `bindParam` and `Binding` (146/147 in `0x0639BCF0`).
+  - **Hypothesis:** These are adjacent "parameter name" and "type name" virtuals of a configurable-rule class family.
+- **Stream backends:** `TcpIp`, `GrowBuffer`, `DStorage` and `RawStreamer` are all at index 62 of their own candidates.
+  - **Hypothesis:** These are file-device / stream-backend classes that share a base vtable, with the name accessor at slot 62.
+
 ---
 
 ## 5. Verification
@@ -527,6 +604,28 @@ python -B tools/exe_addrmap.py strtables --split 2 --limit 0   # 2,816, 270, 59 
 python -B tools/exe_addrmap.py strtables --split 3 --limit 0   # 2,816, 271, 16 moved, 271/272/274
 python -B tools/exe_addrmap.py strtables --split 8 --limit 0   # 2,815, 270, 8 moved, 270/271/272
 python -B tools/exe_addrmap.py xref --regex "^z[a-z]{2,6}$" --abs --split --limit 0   # 64 hits, 2 tables: 0x0618D9E0 (0x055AA770), 0x062FCD30
+python -B tools/exe_addrmap.py leaves
+# -> leaf sources: e8 58,426/57,156 (97.8%) noise<=1,355; e9 17,718/15,691 (88.6%) 2,162 not_e8 6,327 only 5,707 refs 46,104;
+#    ptr 45,453/45,446 (100.0%) 7, 44,196, 42,924, 367,731; rip 40,005/36,979 (92.4%) 3,228, 36,451, 34,997, 105,074;
+#    e8 only_src 46,632, refs 618,535; union 142,432 (85,276 not E8-called)
+# -> E9 bytes 512,610: 68,525 on a .pdata begin (control 49), 17,253 end their function; gaps 17,718, inside 199,906
+# -> pointer-reached leaf slots 367,731 in 17,642 runs; .rdata 367,537; run with .pdata begin 360,559;
+#    run start RIP-referenced 358,349; inside a vtable candidate 359,071
+python -B tools/exe_addrmap.py leaves --leaf-sources e8,ptr --at 0x04A24A14 0x04AD39F3
+# -> 101,352 ranges, median 16, 44,549 / 56,803; control 9; overestimated 0
+# -> 0x04A24A14 in 0x04A24A10-0x04A24A30; 0x04AD39F3 in 0x04AD39F0-0x04AD3A00 (+0x3)
+python -B tools/exe_addrmap.py leaves --leaf-sources all   # 142,432 ranges, median 16, 71,734 / 70,698; control 17
+python -B tools/exe_addrmap.py refs 0x04AD39F3 --leaf-sources e8,ptr   # leaf 0x04AD39F0-0x04AD3A00 (16 bytes) -> 0x0677EDA2 ptxu_CameraEvolution
+python -B tools/exe_addrmap.py callers 0x04AD39F0 --leaf-sources e8,ptr   # 0 E8, 0 E9, 1 ptr slot 0x066D1C28 = 0x066D16F8 idx 166
+python -B tools/exe_addrmap.py xref 0x066D16F8   # 2 hits: 0x00108F90, 0x009862A0
+python -B tools/exe_addrmap.py callers 0x04E6A3A0   # 1 E8, 857 E9 (0x021DEC24, 0x021E5A34, 0x021E6304 ...)
+python -B tools/exe_addrmap.py callers 0x0259ED20   # 616 E8 from 67 functions, 701 E9
+python -B tools/exe_addrmap.py xref --regex "^ptxu_" --with-leaves --leaf-sources e8,ptr --limit 0   # 27 targets, 54 hits, 29 funcs, 27 in a leaf
+python -B tools/exe_addrmap.py vslots "^ptxu_"   # 27 strings, 29 owners (27 leaves), 27 in vtable, 5 candidates, stride 20; mod 20 5x19 6x5 19x3; table 4.9
+python -B tools/exe_addrmap.py vslots "^ptxd_"   # 3 leaves in 0x066D16F8 idx 26/46/66, stride 20, mod 6x3
+python -B tools/exe_addrmap.py vslots "^[A-Za-z_][A-Za-z0-9_:]{3,}$" --leaf-only --limit 200
+# -> 12,578 strings, 1,875 owners (144 leaves), 161 leaf rows, 98 owners in a vtable; sizes 16x114 48x12 32x12 64x9;
+#    90 16-byte one-string vtable leaves; family rows in 4.9 (0x064022F0, 0x063C8Fxx, 0x0639xxxx, index 62 backends)
 python -B -m unittest tests.test_help   # --help for every tool without the game
 ```
 
@@ -550,10 +649,14 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
 
 1. **Recall of the xref scan is unmeasured.** The opcode-shape filter rejects about 1.08M of the 2.42M candidate bytes. Some of those are real `[rip+disp32]` operands with uncommon opcodes (for example EVEX, `F6`/`F7` non-TEST forms, or 3DNow), so an `xref` with zero hits does not prove a string is unreferenced. Measuring recall would need an instruction-length decoder, which is out of scope for an addresses-only tool.
 2. **Most pointer tables have no static owner.** Of 2,814 string pointer tables, 270 have a RIP-relative reference to their run start. Splitting runs at slot-kind changes (§2.5) was measured and does not fix this: the best result is 274 tables owned by either view. Splitting at every change *lowers* the count to 152, because most string slots are fields of mixed records. Of the 2,544 unowned tables, 70 are reached through a second DIR64 pointer and 80 through a RIP reference to a later slot. **Hypothesis:** The remaining ~2,400 are reached through a register base plus offset (for example a record inside a larger `.rdata` struct), which an addresses-only scan cannot see. Next steps: follow the DIR64 pointer to the 70 tables, and add a stride check that recognises record arrays (`{str, code}` repeating).
-3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**.
+3. **Most functions are anonymous.** `-fno-rtti` and stripped PSO names leave about 14.9k COL-less vtable candidates. Their slot-0 functions could be grouped by the strings they reference to name class families. Every such name would be a **Hypothesis:**. `vslots` (§4.9) starts on this from the string side. 90 name-accessor leaves already label vtables in the particle, AI-behaviour, zone and stream-backend families. A next step is to run `vslots` over all 14.9k candidates and label each one by its accessor leaf.
 4. **The 2,231-slot pointer run is unidentified.** **Hypothesis:** It is a script-native handler table. Confirming that requires the native hash table, which is not in `.rdata` as plaintext.
 5. **Indirect calls are not in the call graph.** Virtual and indirect calls (`FF /2`) do not appear in `callers`. For a virtual function, use `callers` to find its DIR64 vtable slot, then `xref` the vtable start to find the constructors that install it.
-6. **Functions outside `.pdata`.** Leaves from `E8` targets are now in the call graph (`--with-leaves`, §2.8), and `callers`/`callees`/`refs` accept a leaf RVA. `0x04A24A14` resolves to leaf `0x04A24A10`, which `0x04A248B0` calls. `0x04AD39F3` is still unresolved by `E8`, but its gap holds four 16-aligned DIR64 targets, and it lies at `0x04AD39F0` + 3 (§4.1). **Hypothesis:** It is a pointer-reached leaf. Still open:
-   - **Pointer-reached leaves:** 44,196 16-aligned DIR64 gap targets are not `E8` leaf starts. Adding them as leaf starts would let `refs 0x04AD39F3` work, and would shorten the 1,872 leaf ranges known to be too long. Their noise has not been measured yet (an alignment control like §2.8's is needed).
-   - **Leaf ends:** Ends are an upper bound (**Hypothesis:**). Measuring the real end needs either the next pointer-reached start or padding detection. Padding detection would read bytes, which stays within the ≤ 16-byte rule only if no bytes are printed.
+6. **Functions outside `.pdata`.** Resolved for both sample addresses.
+   - **`0x04A24A14`:** It is in leaf `0x04A24A10`, which `0x04A248B0` calls.
+   - **`0x04AD39F3`:** With `--leaf-sources e8,ptr` it is in the pointer-reached 16-byte leaf `0x04AD39F0` (`ptxu_CameraEvolution`, §4.1, §4.9). The `ptr` source has only 7 unaligned targets out of 45,453 (§2.8).
+   - **Still open, leaf ends:** Ends are still an upper bound (**Hypothesis:**). Adding `ptr` starts removes all 1,872 known overestimates, but a leaf followed only by padding still runs to the gap end. Padding detection would mean reading `.text` bytes. That stays addresses-only only if nothing is printed, so it is left out.
+   - **Still open, default source:** `e8,ptr` is not the default, so that the earlier counts stay reproducible. **Hypothesis:** It is the better default. Making it the default would change the §2.8 `e8` numbers, so that is a separate decision for the integrator.
 7. **No address evidence for store↔extension links.** None of the 35 links is backed by an address relationship: no store's name function or caller references its extension string. The registry is probably consumed by index or by hash elsewhere, so confirming a link would need a different kind of evidence, such as pairing each RPF9 entry's extension with the store that loads it in a format doc. Until then, every row in §4.8 stays **Hypothesis:**.
+8. **Tail jumps are only in `callers`.** `E9` jumps onto function starts are listed as `jmp` rows, but `callees` and `--with-leaves` count `E8` only. Only 17,253 of the 68,525 jump sites end their function. The rest are not verified as tail calls: they could be jumps into a function's first block from a cold fragment.
+9. **Vtable candidates merge back-to-back vtables.** `vslots` recovers the vtable length as the most common index stride, but the slot offset within it (for example 5 vs 6 for the particle families) depends on where the merged candidate starts. Splitting candidates at RIP-referenced slots, since constructors load each vtable's own start, would give true per-vtable indices.

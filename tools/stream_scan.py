@@ -313,8 +313,12 @@ def _selftest(seed: int, rounds: int) -> int:
     return 0 if fails == 0 else 1
 
 
-def _peak(argv) -> int:
-    """Run `tools/<script>.py args...` in this process and print peak memory to stderr."""
+def _peak(argv, chunk: int = 0) -> int:
+    """Run `tools/<script>.py args...` in this process and print peak memory to stderr.
+
+    chunk > 0 overrides the FileView window size (e.g. a tiny odd size to force many
+    chunk borders, for old-vs-new equivalence runs on real archives).
+    """
     import runpy
     import tracemalloc
 
@@ -324,6 +328,12 @@ def _peak(argv) -> int:
     script = argv[0]
     sys.argv = list(argv)
     sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
+    if chunk > 0:
+        # Tools do `import stream_scan`, which is a different module object than this __main__.
+        import importlib
+
+        mod = importlib.import_module("stream_scan")
+        mod.FileView.__init__.__defaults__ = (None, chunk, min(mod.BACKOFF, chunk))
     tracemalloc.start()
     rc = 0
     try:
@@ -346,11 +356,12 @@ def main():
     p_t.add_argument("--seed", type=int, default=1234)
     p_t.add_argument("--rounds", type=int, default=400)
     p_p = sub.add_parser("peak", help="Run a tool script in-process and print its peak memory to stderr")
+    p_p.add_argument("--chunk", type=int, default=0, help="Override the FileView window size in bytes (0 = default)")
     p_p.add_argument("script_args", nargs=argparse.REMAINDER, help="tools/<x>.py followed by its arguments")
     args = ap.parse_args()
     if args.cmd == "selftest":
         return _selftest(args.seed, args.rounds)
-    return _peak(args.script_args)
+    return _peak(args.script_args, args.chunk)
 
 
 if __name__ == "__main__":

@@ -28,10 +28,25 @@ import os
 import re
 import struct
 import sys
-import tempfile
 import zlib
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "world_linker"
+LEVELS_REL = "levels.rpf"
+MINIGAME_REL = os.path.join("pack", "shared_minigame000", "shared_minigame000.rpf")
+# Default archive per subcommand (the documented examples' archives).
+DEFAULT_RPF_REL = {
+    "ytyp-scan": LEVELS_REL,
+    "ymap-scan": LEVELS_REL,
+    "trace": MINIGAME_REL,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -934,9 +949,18 @@ def scan_rpf_world(
 # Optional Hash Cache Loader (for resolving 32-bit/64-bit names)
 # ---------------------------------------------------------------------------
 
+def default_name_cache_path() -> str:
+    """hash_resolver's cache location (single source of truth; imported lazily)."""
+    import hash_resolver  # noqa: E402  (sibling tool; heavy imports, so only when needed)
+    return hash_resolver.default_cache_path()
+
+
 def load_name_cache(cache_path: Optional[str]) -> Tuple[Dict[int, str], Dict[int, str]]:
-    """Load %TEMP%/gta6_hash_cache.json if present -> (h32_to_name, h64_to_name)."""
-    cpath = cache_path or os.path.join(tempfile.gettempdir(), "gta6_hash_cache.json")
+    """Load the hash_resolver name cache if present -> (h32_to_name, h64_to_name).
+
+    cache_path=None uses hash_resolver.default_cache_path() (the file `hash_resolver.py harvest` writes).
+    """
+    cpath = cache_path or default_name_cache_path()
     h32_map: Dict[int, str] = {}
     h64_map: Dict[int, str] = {}
     if not os.path.isfile(cpath):
@@ -1363,50 +1387,95 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def default_json_path(args: argparse.Namespace) -> str:
+    """Bare-flag outputs under D:\\GTA6-work\\world_linker\\:
+
+    ttdb-index --out   -> ttdb_index.json
+    ttdb-lookup --json -> ttdb_lookup.json
+    trace --json       -> <archive>_trace.json
+    """
+    if args.cmd == "ttdb-index":
+        name = "ttdb_index.json"
+    elif args.cmd == "ttdb-lookup":
+        name = "ttdb_lookup.json"
+    else:
+        name = f"{os.path.splitext(os.path.basename(args.rpf))[0]}_trace.json"
+    return gta6_paths.default_out_dir(TOOL, name)
+
+
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, bare --out/--json/--cache, read-only guard."""
+    gd = args.game_dir
+    if args.cmd in DEFAULT_RPF_REL:
+        args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_RPF_REL[args.cmd])
+    if args.cmd == "ttdb-lookup" and args.cache == "":  # bare --cache
+        args.cache = default_name_cache_path()
+    attr = "out" if args.cmd == "ttdb-index" else "json"
+    val = getattr(args, attr, None)
+    if val is not None:
+        if val == "":  # bare flag
+            val = default_json_path(args)
+            setattr(args, attr, val)
+        gta6_paths.check_out_path(val, gd)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="GTA VI (RAGE 9) World Asset Cross-Linker (.ymap -> .ytyp -> .ydr -> .ttpf)"
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    def json_arg(p: argparse.ArgumentParser, flag: str, what: str, name: str) -> None:
+        p.add_argument(flag, nargs="?", const="", default=None, metavar="PATH",
+                       help=f"Optional {what} output path (bare flag: {gta6_paths.default_out_dir(TOOL, name)})")
+
+    def rpf_arg(p: argparse.ArgumentParser, cmd: str) -> None:
+        p.add_argument("rpf", nargs="?",
+                       help=gta6_paths.archive_help(DEFAULT_RPF_REL[cmd], "RPF9 archive"))
+
     p_idx = sub.add_parser("ttdb-index", help="Index and verify all RDS5/ETPF .ttpf files")
-    p_idx.add_argument("--game-dir", default=r"d:\Games\GTA6", help="GTA VI install directory")
+    gta6_paths.add_game_dir_arg(p_idx, suppress=True)
     p_idx.add_argument("--list-files", action="store_true", help="Print per-file table")
-    p_idx.add_argument("--out", default=None, help="Optional JSON summary output path")
+    json_arg(p_idx, "--out", "JSON summary", "ttdb_index.json")
 
     p_lkp = sub.add_parser("ttdb-lookup", help="Look up textures by atHash64, name, or cached atStringHash")
     p_lkp.add_argument("queries", nargs="+", help="64-bit hex hash (0x...), plaintext name, or 32-bit hex hash")
-    p_lkp.add_argument("--game-dir", default=r"d:\Games\GTA6", help="GTA VI install directory")
-    p_lkp.add_argument("--cache", default=None, help="Optional hash_resolver cache JSON for 32-bit lookups")
-    p_lkp.add_argument("--json", default=None, help="Optional JSON output path")
+    gta6_paths.add_game_dir_arg(p_lkp, suppress=True)
+    p_lkp.add_argument("--cache", nargs="?", const="", default=None, metavar="PATH",
+                       help="Optional hash_resolver cache JSON for 32-bit lookups (bare flag: hash_resolver's default cache)")
+    json_arg(p_lkp, "--json", "JSON", "ttdb_lookup.json")
 
     p_yt = sub.add_parser("ytyp-scan", help="Scan RPF9 for CMapTypes (.ytyp) archetypes")
-    p_yt.add_argument("rpf", help="Path to RPF9 archive (e.g. levels.rpf or shared_minigame000.rpf)")
+    rpf_arg(p_yt, "ytyp-scan")
     p_yt.add_argument("--offset", default=None, help="Inspect a single 0DRP offset (hex)")
     p_yt.add_argument("--sample-regions", type=int, default=0, help="Number of sampled regions (0 = full scan)")
     p_yt.add_argument("--region-kb", type=int, default=512, help="Region size in KB when sampling")
     p_yt.add_argument("--max-files", type=int, default=0, help="Stop after N .ytyp resources (0 = unlimited)")
     p_yt.add_argument("--limit", type=int, default=15, help="Max archetypes to print")
+    gta6_paths.add_game_dir_arg(p_yt, suppress=True)
 
     p_ym = sub.add_parser("ymap-scan", help="Scan RPF9 for CMapData (.ymap) entity placements")
-    p_ym.add_argument("rpf", help="Path to RPF9 archive (e.g. levels.rpf or shared_minigame000.rpf)")
+    rpf_arg(p_ym, "ymap-scan")
     p_ym.add_argument("--offset", default=None, help="Inspect a single 0DRP offset (hex)")
     p_ym.add_argument("--sample-regions", type=int, default=0, help="Number of sampled regions (0 = full scan)")
     p_ym.add_argument("--region-kb", type=int, default=512, help="Region size in KB when sampling")
     p_ym.add_argument("--max-files", type=int, default=0, help="Stop after N .ymap resources (0 = unlimited)")
     p_ym.add_argument("--limit", type=int, default=15, help="Max entities to print")
+    gta6_paths.add_game_dir_arg(p_ym, suppress=True)
 
     p_tr = sub.add_parser("trace", help="End-to-end trace: .ymap -> .ytyp -> .ydr -> .ttpf")
-    p_tr.add_argument("rpf", help="Path to RPF9 archive (e.g. shared_minigame000.rpf or levels.rpf)")
-    p_tr.add_argument("--game-dir", default=r"d:\Games\GTA6", help="GTA VI install directory for TTDB")
+    rpf_arg(p_tr, "trace")
+    gta6_paths.add_game_dir_arg(p_tr, suppress=True)  # also the TTDB root
     p_tr.add_argument("--sample-regions", type=int, default=0, help="Number of sampled regions (0 = full scan)")
     p_tr.add_argument("--region-kb", type=int, default=512, help="Region size in KB when sampling")
     p_tr.add_argument("--name", default=None, help="Filter traced drawables by substring")
     p_tr.add_argument("--limit", type=int, default=5, help="Max traced chains to print")
     p_tr.add_argument("--max-textures", type=int, default=6, help="Max textures per traced chain")
-    p_tr.add_argument("--json", default=None, help="Optional JSON trace output path")
+    json_arg(p_tr, "--json", "JSON trace", "<archive>_trace.json")
 
     args = ap.parse_args()
+    resolve_paths(args)
     if args.cmd == "ttdb-index":
         return cmd_ttdb_index(args)
     if args.cmd == "ttdb-lookup":

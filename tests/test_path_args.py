@@ -83,6 +83,8 @@ def documented_command_lines() -> list[tuple[str, str, list[str]]]:
                 rest = re.sub(r"(^|\s)#.*$", "", m.group(2) or "").strip()  # drop trailing `# comment`
                 argv = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] == '"' else a
                         for a in shlex.split(rest, posix=False)]
+                if "|" in argv:  # shell pipeline: only the tool's own arguments count
+                    argv = argv[:argv.index("|")]
                 out.append((f"{fp.name}:{lineno}", m.group(1), argv))
     return out
 

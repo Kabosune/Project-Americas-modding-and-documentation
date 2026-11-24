@@ -105,8 +105,8 @@ python tools/awc_inspect.py "d:\Games\GTA6\audio.rpf" --max-mb 32 --limit 5
 python tools/movies_catalog.py "d:\Games\GTA6\movies.rpf" --limit 10
 
 # Wave 2: 3D mesh/bound/navmesh OBJ export, skeletons/clips/facials, hash resolver & packs/localization
-python tools/mesh_export.py ydr "d:\Games\GTA6\levels.rpf" --offset 0x1C5F17000 --out "$env:TEMP\bridge.obj"
-python tools/mesh_export.py ybn "d:\Games\GTA6\levels.rpf" --offset 0x8DD9E4000 --out "$env:TEMP\bound.obj"
+python tools/mesh_export.py ydr "d:\Games\GTA6\levels.rpf" --offset 0x1C5F17000 --out
+python tools/mesh_export.py ybn "d:\Games\GTA6\levels.rpf" --offset 0x8DD9E4000 --out
 python tools/navmesh_export.py grid-stats "d:\Games\GTA6\navmeshes.rpf"
 python tools/anim_inspect.py clip "d:\Games\GTA6\anim.rpf" --offset 0x05BF3F000 --limit 1
 python tools/anim_inspect.py awc-facial "d:\Games\GTA6\audio.rpf" --sample --sample-mb 8 --limit 2 --stop-at-limit
@@ -116,19 +116,19 @@ python tools/packs_inspect.py ptfx "d:\Games\GTA6\data.rpf" --offset 0xB07000 --
 
 # Wave 3: glTF 2.0 (TBN + skinning), bucket[10] anim export, .yft fragments, .yhm SVO + obstacles, & world/TTDB linker
 python -B tools/gltf_export.py verify-normals "d:\Games\GTA6\levels.rpf" --offset 0x01C5F17000
-python -B tools/gltf_export.py export "d:\Games\GTA6\packs.rpf" --offset 0x0047827000 --out "$env:TEMP\ped_armor.glb"
+python -B tools/gltf_export.py export "d:\Games\GTA6\packs.rpf" --offset 0x0047827000
 python -B tools/anim_export.py verify "d:\Games\GTA6\anim.rpf" --sample --sample-mb 2 --limit 25
-python -B tools/anim_export.py export "d:\Games\GTA6\anim.rpf" --offset 0x0276B1000 --out "$env:TEMP\clip.glb"
+python -B tools/anim_export.py export "d:\Games\GTA6\anim.rpf" --offset 0x0276B1000
 python -B tools/yft_inspect.py inspect "d:\Games\GTA6\levels.rpf" --offset 0x10D84D6000
 python -B tools/heightmesh_export.py inspect-yhm "d:\Games\GTA6\navmeshes.rpf" --offset 0x17CDEA000
-python -B tools/heightmesh_export.py export-obj "d:\Games\GTA6\navmeshes.rpf" --grid 254 269 --out "$env:TEMP\tile_254_269.obj"
+python -B tools/heightmesh_export.py export-obj "d:\Games\GTA6\navmeshes.rpf" --grid 254 269
 python -B tools/world_linker.py ttdb-lookup INFO_MRSH AD_SCOO 0x9BF85C063EEBEC40
 python -B tools/world_linker.py trace "d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf" --limit 5
 
 # Wave 4: Textured PBR glTF, rigged animated glTF, MLO & world scenes, vehicle shattermaps/handling, dialogue & PTFX
-python -B tools/pbr_glb_builder.py export "d:\Games\GTA6\packs.rpf" --offset 0x0047827000 --out "$env:TEMP\armortorsoswat.glb" --game-dir "d:\Games\GTA6" --max-tex-size 256
-python -B tools/rig_anim_export.py combine --mesh-rpf "d:\Games\GTA6\packs.rpf" --mesh-offset 0x0080B4B000 --skeleton-rpf "d:\Games\GTA6\packs.rpf" --skeleton-offset 0x0045404000 --anim-rpf "d:\Games\GTA6\anim.rpf" --anim-offset 0x0276B1000 --anim-index 2 --facial-rpf "d:\Games\GTA6\audio.rpf" --facial-offset 0x5A629E000 --facial-stream 0 -o "$env:TEMP\ped_combined.glb"
-python -B tools/scene_export.py export-ymap "d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf" --ymap-offset 0x27521000 --out "$env:TEMP\ymap_block.glb"
+python -B tools/pbr_glb_builder.py export "d:\Games\GTA6\packs.rpf" --offset 0x0047827000 --game-dir "d:\Games\GTA6" --max-tex-size 256
+python -B tools/rig_anim_export.py combine --mesh-rpf "d:\Games\GTA6\packs.rpf" --mesh-offset 0x0080B4B000 --skeleton-rpf "d:\Games\GTA6\packs.rpf" --skeleton-offset 0x0045404000 --anim-rpf "d:\Games\GTA6\anim.rpf" --anim-offset 0x0276B1000 --anim-index 2 --facial-rpf "d:\Games\GTA6\audio.rpf" --facial-offset 0x5A629E000 --facial-stream 0 -o "D:\GTA6-work\rig_anim_export\ped_combined.glb"
+python -B tools/scene_export.py export-ymap "d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf" --ymap-offset 0x27521000
 python -B tools/vehicle_frag_analyzer.py shattermap "d:\Games\GTA6\levels.rpf" --offset 0x10D84D6000 --window windscreen
 python -B tools/vehicle_frag_analyzer.py vehicle-link "d:\Games\GTA6\levels.rpf" --offsets 0x10D84D6000 0x1160AB9000
 python -B tools/dialogue_ptfx_inspect.py dialogue-link "d:\Games\GTA6\audio.rpf" --offset 0x5A629E000 --streams 20 --audio-config "d:\Games\GTA6\audio.rpf"

@@ -4,7 +4,10 @@ import struct
 import zlib
 from collections import Counter
 
-DEFAULT_RPF = r"D:\Games\GTA6\shaders.rpf"
+import gta6_paths
+
+TOOL = "rpf9_shaders"
+DEFAULT_REL = "shaders.rpf"
 SHADER_MARKER = b"\xe7\xdc\x0d\x00"
 
 
@@ -127,27 +130,38 @@ def cmd_extract(rpf_path: str, out_dir: str, pattern: str, limit: int):
 
 def main():
     ap = argparse.ArgumentParser(description="Inspect and extract shaders from GTA6 Xbox shaders.rpf (RPF9/SGD5)")
-    ap.add_argument("--rpf", default=DEFAULT_RPF, help="Path to shaders.rpf")
+    ap.add_argument("--rpf", default=None, help=gta6_paths.archive_help(DEFAULT_REL, "shaders.rpf"))
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("summary")
+    def _common(p):
+        # Positional form (`rpf9_shaders.py summary <rpf>`) in addition to the top-level --rpf.
+        p.add_argument("rpf_pos", nargs="?", metavar="rpf", help=gta6_paths.archive_help(DEFAULT_REL, "shaders.rpf"))
+        gta6_paths.add_game_dir_arg(p, suppress=True)
+
+    p_sum = sub.add_parser("summary")
+    _common(p_sum)
 
     p_list = sub.add_parser("list")
     p_list.add_argument("--filter", default="", help="Case-insensitive substring filter")
     p_list.add_argument("--limit", type=int, default=50)
+    _common(p_list)
 
     p_ext = sub.add_parser("extract")
-    p_ext.add_argument("--out", default=r"c:\dev\gta6-modding\extracted_shaders")
+    gta6_paths.add_out_arg(p_ext, TOOL, help_text="Output directory for .dxbc files")
     p_ext.add_argument("--filter", default="", help="Case-insensitive substring filter")
     p_ext.add_argument("--limit", type=int, default=0, help="Max shaders to extract (0 = all)")
+    _common(p_ext)
 
     args = ap.parse_args()
+    rpf = gta6_paths.resolve_archive(args.rpf_pos or args.rpf, args.game_dir, DEFAULT_REL)
     if args.cmd == "summary":
-        cmd_summary(args.rpf)
+        cmd_summary(rpf)
     elif args.cmd == "list":
-        cmd_list(args.rpf, args.filter, args.limit)
+        cmd_list(rpf, args.filter, args.limit)
     elif args.cmd == "extract":
-        cmd_extract(args.rpf, args.out, args.filter, args.limit)
+        gta6_paths.check_out_path(args.out, args.game_dir)
+        cmd_extract(rpf, args.out, args.filter, args.limit)
 
 
 if __name__ == "__main__":

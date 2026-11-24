@@ -666,6 +666,190 @@ def name_accessors(img: AddrImage, max_size: int = 16, min_len: int = 3) -> Dict
     return out
 
 
+def run_bounds(img: AddrImage, slot: int) -> Tuple[int, int]:
+    """(start, end_exclusive) of the contiguous DIR64 run holding slot."""
+    start = img.pointer_run_start(slot)
+    end = slot
+    s_set = img._slot_set  # type: ignore[attr-defined]
+    while end in s_set:
+        end += 8
+    return start, end
+
+
+def kind_period(kinds: List[str], max_p: int = 16, min_match: float = 0.95) -> int:
+    """Smallest period p (1..max_p) with kinds[i] == kinds[i+p] for >= min_match of positions; 0 if none."""
+    n = len(kinds)
+    for p in range(1, max_p + 1):
+        if n < 2 * p:
+            break
+        ok = sum(1 for i in range(n - p) if kinds[i] == kinds[i + p])
+        if ok >= min_match * (n - p):
+            return p
+    return 0
+
+
+def run_kinds(img: AddrImage, start: int, end: int) -> List[str]:
+    """Per-slot kind with code split into func (.pdata begin) / leaf (leaf start) / code (other)."""
+    cache = img.__dict__.get("_run_kinds_ctx")
+    if cache is None or cache[3] != img.leaf_sources:
+        cache = (dict(zip(*img.reloc_index())), set(img.functions()[0]), set(img.leaf_ranges()[0]), img.leaf_sources)
+        img.__dict__["_run_kinds_ctx"] = cache
+    tg, fb, lf, _ = cache
+    out = []
+    for s in range(start, end, 8):
+        x = tg[s]
+        k = img.slot_kind(x)
+        if k == "code":
+            k = "func" if x in fb else ("leaf" if x in lf else "code")
+        out.append(k)
+    return out
+
+
+def cmd_ptrrun(args: argparse.Namespace) -> int:
+    """Describe one contiguous DIR64 pointer run: target kinds, duplicates, ordering, period, users."""
+    img = load(args)
+    rva = parse_rva(args.rva, img.base)
+    if rva is None:
+        raise SystemExit(f"error: expected hex RVA/VA, got {args.rva!r}")
+    img.reloc_index()
+    img.pointer_run_start(rva)  # builds the slot set
+    if rva not in img._slot_set:  # type: ignore[attr-defined]
+        raise SystemExit(f"error: {hx(rva)} is not a DIR64 slot")
+    start, end = run_bounds(img, rva)
+    n = (end - start) // 8
+    tg = dict(zip(*img.reloc_index()))
+    targets = [tg[s] for s in range(start, end, 8)]
+    kinds = run_kinds(img, start, end)
+    kc = Counter(kinds)
+    dup = Counter(targets)
+    shared = [(t, c) for t, c in dup.most_common(3) if c > 1]
+    code_t = [t for t, k in zip(targets, kinds) if k in ("func", "leaf", "code")]
+    inc = sum(1 for a, b_ in zip(code_t, code_t[1:]) if b_ > a)
+    per = kind_period(kinds)
+    print(f"Run {hx(start)}-{hx(end)} ({img.section_of(start)}): {n:,} slots; query {hx(rva)} = index {(rva - start) // 8}")
+    print("  target kinds: " + ", ".join(f"{k} {c:,}" for k, c in kc.most_common()))
+    print(f"  distinct targets {len(dup):,}; most repeated: "
+          + (", ".join(f"{hx(t)} x{c}" for t, c in shared) or "none"))
+    print(f"  code targets ascending: {inc:,} of {max(0, len(code_t) - 1):,} consecutive pairs; kind period: {per or '-'}")
+    hits, rtg = img.riprel_index()
+    to_start = [h for h, x in zip(hits, rtg) if x == start]
+    in_run = [(h, x) for h, x in zip(hits, rtg) if start < x < end]
+    owners = sorted({f for h in to_start if (f := img.owner(h, True))})
+    in_owners = {f[0] for h, _ in in_run if (f := img.owner(h, True))}
+    abs_in = sum(1 for t in img.reloc_index()[1] if start <= t < end)
+    print(f"  RIP refs to start: {len(to_start):,} from {len(owners):,} functions "
+          + ", ".join(f"{hx(a)}({b_ - a}B)" for a, b_ in owners[:6]))
+    print(f"  RIP refs inside the run: {len(in_run):,} from {len(in_owners):,} functions; DIR64 pointers into the run: {abs_in:,}")
+    vts, _ = split_vtables(img)
+    inside = [v for v, _ in vts if start <= v < end]
+    print(f"  split-vtable starts inside the run (RIP-referenced code-pointer slots): {len(inside):,}")
+    out = ensure_out(args)
+    path = os.path.join(out, f"ptrrun_{start:08X}.csv")
+    write_csv(path, ["index", "slot_rva", "target_rva", "kind"],
+              ((i, hx(start + 8 * i), hx(t), k) for i, (t, k) in enumerate(zip(targets, kinds))))
+    print(f"Wrote {path}")
+    return 0
+
+
+def merge_ctor_pairs(args, vts, rows, groups, fam_of, fvts, first_hit, lab_fam) -> None:
+    """
+    Co-installed vtable pairs -> family merges. Each pair gets features:
+      inst   = co-installed by 1 or >= 2 distinct installers
+      order  = install order vs length (first-installed shorter / longer / equal)
+      dist   = .rdata distance between the two vtables (near <= 0x400, mid <= 0x4000, far)
+    Ground truth = already in the same shared-slot family, scored only on pairs
+    whose vtables are both in multi-vtable families. Buckets (inst, order, dist)
+    with precision >= --merge-min-prec on >= 20 scored pairs are merged.
+    """
+    feats: Dict[Tuple[int, int], Dict[str, object]] = {}
+    for f, s in fvts.items():
+        if not 2 <= len(s) <= args.ctor_max:
+            continue
+        lst = sorted(s, key=lambda vi: first_hit[(f, vi)])
+        for i, a in enumerate(lst):
+            for b_ in lst[i + 1:]:
+                key = (min(a, b_), max(a, b_))
+                d = feats.setdefault(key, {"n": 0, "ord": None})
+                d["n"] = int(d["n"]) + 1
+                if d["ord"] is None:
+                    la, lb = vts[a][1], vts[b_][1]  # a installed first
+                    d["ord"] = "short_first" if la < lb else ("long_first" if la > lb else "equal")
+
+    def bucket(p: Tuple[int, int], d: Dict[str, object]) -> Tuple[str, str, str]:
+        dist = abs(vts[p[0]][0] - vts[p[1]][0])
+        db = "near" if dist <= 0x400 else ("mid" if dist <= 0x4000 else "far")
+        return ("inst>=2" if int(d["n"]) >= 2 else "inst=1", str(d["ord"]), db)
+
+    def scored(p: Tuple[int, int]) -> bool:
+        return len(groups[fam_of[p[0]]]) >= 2 and len(groups[fam_of[p[1]]]) >= 2
+
+    stats: Dict[Tuple[str, str, str], List[int]] = defaultdict(lambda: [0, 0, 0])  # pairs, scored, same
+    for p, d in feats.items():
+        st = stats[bucket(p, d)]
+        st[0] += 1
+        if scored(p):
+            st[1] += 1
+            st[2] += fam_of[p[0]] == fam_of[p[1]]
+    n_sc = sum(s[1] for s in stats.values())
+    n_same = sum(s[2] for s in stats.values())
+    print(f"Pair features ({len(feats):,} distinct co-installed pairs; scored {n_sc:,}, same family {n_same:,} "
+          f"= {100 * n_same / max(1, n_sc):.1f}%):")
+    for fi, name in enumerate(("installers", "order", "distance")):
+        marg: Dict[str, List[int]] = defaultdict(lambda: [0, 0, 0])
+        for b_, s in stats.items():
+            m = marg[b_[fi]]
+            for j in range(3):
+                m[j] += s[j]
+        print(f"  {name:10s}: " + "; ".join(f"{k} {m[0]:,} pairs, {m[2]:,}/{m[1]:,} same ({100 * m[2] / max(1, m[1]):.0f}%)"
+                                          for k, m in sorted(marg.items())))
+    chosen = {b_ for b_, s in stats.items() if s[1] >= 20 and s[2] / s[1] >= args.merge_min_prec}
+    print(f"Buckets with >= 20 scored pairs and precision >= {args.merge_min_prec:.0%}: {len(chosen)}")
+    for b_ in sorted(chosen, key=lambda x: -stats[x][1]):
+        s = stats[b_]
+        print(f"  {'/'.join(b_):28s} pairs {s[0]:,}  scored {s[1]:,}  same {s[2]:,} ({100 * s[2] / s[1]:.0f}%)")
+    # Merge chosen pairs on top of the shared-slot families.
+    parent = {g: g for g in groups}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    merged_pairs = new_links = 0
+    for p, d in feats.items():
+        if bucket(p, d) in chosen:
+            merged_pairs += 1
+            ra, rb = find(fam_of[p[0]]), find(fam_of[p[1]])
+            if ra != rb:
+                parent[rb] = ra
+                new_links += 1
+    big: Dict[int, List[int]] = defaultdict(list)
+    for g, members in groups.items():
+        big[find(g)].extend(members)
+    multi = [m for m in big.values() if len(m) >= 2]
+    sz = sorted((len(m) for m in multi), reverse=True)
+    print(f"Merged {merged_pairs:,} pairs ({new_links:,} joined two different families): "
+          f"{len(multi):,} families with >= 2 vtables covering {sum(sz):,} of {len(vts):,}; largest "
+          + ", ".join(str(x) for x in sz[:6]))
+    # Purity after merging + how many shared-slot families each name family now spans.
+    root = {vi: find(fam_of[vi]) for vi in range(len(vts))}
+    idx_sets: Dict[int, List[set]] = defaultdict(list)
+    for vi in lab_fam:
+        idx_sets[root[vi]].append({k for k, _, _ in rows[vi][2]})
+    conflicts = sum(1 for lst in idx_sets.values() if not set.intersection(*lst))
+    print(f"Accessor-index conflicts after merging: {conflicts:,} of {len(idx_sets):,} families with a named member")
+    nf: Dict[Tuple[int, int], set] = defaultdict(set)
+    nf0: Dict[Tuple[int, int], set] = defaultdict(set)
+    for vi, f in lab_fam.items():
+        nf[f].add(root[vi])
+        nf0[f].add(fam_of[vi])
+    for f in sorted(nf, key=lambda k: -len(nf0[k])):
+        if len(nf0[f]) > 1 or len(nf[f]) > 1:
+            print(f"  name family slots {f[0]} idx {f[1]}: families {len(nf0[f])} -> {len(nf[f])}")
+    reach = sum(len(big[r]) for r in {root[vi] for vi in lab_fam})
+    print(f"Vtables in a family with a named member: {reach:,}")
+
+
 def cmd_vtables(args: argparse.Namespace) -> int:
     """Split COL-less vtables at RIP-referenced slots and label them by name-accessor leaves."""
     img = load(args)
@@ -836,6 +1020,7 @@ def cmd_vtables(args: argparse.Namespace) -> int:
         vt_index = {v: vi for vi, (v, _) in enumerate(vts)}
         inst: Dict[int, set] = defaultdict(set)      # vtable# -> installer starts
         fvts: Dict[int, set] = defaultdict(set)      # installer -> vtable#s
+        first_hit: Dict[Tuple[int, int], int] = {}   # (installer, vtable#) -> first hit RVA
         for h, x in zip(hits, rtg):
             vi = vt_index.get(x)
             if vi is not None:
@@ -843,6 +1028,7 @@ def cmd_vtables(args: argparse.Namespace) -> int:
                 if fn:
                     inst[vi].add(fn[0])
                     fvts[fn[0]].add(vi)
+                    first_hit.setdefault((fn[0], vi), h)
         ni = Counter(len(s) for s in inst.values())
         nv = Counter(min(len(s), 6) for s in fvts.values())
         print(f"Installers: {len(inst):,} of {len(vts):,} vtables have >= 1 installing function "
@@ -866,6 +1052,8 @@ def cmd_vtables(args: argparse.Namespace) -> int:
         nn = [(a, b_) for a, b_ in pairs if rows[a][2] and rows[b_][2]]
         nn_idx = sum(1 for a, b_ in nn if {k for k, _, _ in rows[a][2]} & {k for k, _, _ in rows[b_][2]})
         print(f"  pairs with both vtables named: {len(nn):,}; sharing an accessor index {nn_idx:,}")
+        if args.merge_ctors:
+            merge_ctor_pairs(args, vts, rows, groups, fam_of, fvts, first_hit, lab_fam)
         # Constructor string hints.
         ident = re.compile(r"[A-Za-z_][A-Za-z0-9_:]{5,}")
         sid = {r: t for r, e, t in img.strings() if e == "ascii" and ident.fullmatch(t)}
@@ -1421,6 +1609,70 @@ def cmd_strtables(args: argparse.Namespace) -> int:
           f"else a string slot RIP-referenced: {mid:,}")
     print(f"Tables without a RIP-referenced start: {len(unowned):,}; start is a DIR64 target: {via_ptr:,}; "
           f"RIP ref on a later slot of the run: {in_run:,}")
+    if args.periods:
+        # Record arrays: the contiguous run's kind sequence repeats with period p >= 2 and holds a string per period.
+        per_c: Dict[str, Counter] = {"owned": Counter(), "unowned": Counter()}
+        rec_runs: Dict[Tuple[int, int], Tuple[int, str]] = {}
+        for tb, lst in tables.items():
+            rs, re_ = run_bounds(img, lst[0][0])
+            if (rs, re_) not in rec_runs:
+                ks = run_kinds(img, rs, re_)
+                p = kind_period(ks)
+                rec_runs[(rs, re_)] = (p, "".join(k[0] for k in ks[:p]) if p else "")
+            p, shape = rec_runs[(rs, re_)]
+            nslots = (re_ - rs) // 8
+            key = ("single" if nslots == 1 else
+                   "p=1" if p == 1 else
+                   f"record p={p}" if p >= 2 and "s" in shape else "no period")
+            per_c["owned" if tb in refs else "unowned"][key] += 1
+        for k in ("owned", "unowned"):
+            print(f"  run shape ({k}): " + ", ".join(f"{a} {c:,}" for a, c in per_c[k].most_common()))
+        # Struct arrays with non-pointer fields: lone string slots (1-slot runs) at a constant stride.
+        lone = sorted(lst[0][0] for tb, lst in tables.items()
+                      if run_bounds(img, lst[0][0]) == (lst[0][0], lst[0][0] + 8))
+        chains: List[List[int]] = []
+        i = 0
+        while i < len(lone) - 2:
+            d = lone[i + 1] - lone[i]
+            j = i + 1
+            if 8 < d <= args.max_stride:
+                while j + 1 < len(lone) and lone[j + 1] - lone[j] == d:
+                    j += 1
+            if j - i + 1 >= 3 and 8 < d <= args.max_stride:
+                chains.append(lone[i:j + 1])
+                i = j + 1
+            else:
+                i += 1
+        in_chain = sum(len(c) for c in chains)
+        strides = Counter(c[1] - c[0] for c in chains)
+        # Owner of a chain: a RIP reference anywhere in [head - stride, head] (struct base before the name field).
+        owned_c = 0
+        rip_sorted = sorted(rip_set)
+        for c in chains:
+            d = c[1] - c[0]
+            k = bisect.bisect_left(rip_sorted, c[0] - d + 1)
+            if k < len(rip_sorted) and rip_sorted[k] <= c[0]:
+                owned_c += 1
+        ptr_sorted = sorted(set(ptargets))
+        via_ptr_c = 0
+        for c in chains:
+            d = c[1] - c[0]
+            k = bisect.bisect_left(ptr_sorted, c[0] - d + 1)
+            if k < len(ptr_sorted) and ptr_sorted[k] <= c[0]:
+                via_ptr_c += 1
+        print(f"  lone string slots: {len(lone):,}; in constant-stride chains (>= 3, stride 16..{args.max_stride}): "
+              f"{in_chain:,} in {len(chains):,} chains; chain head (or the bytes before it) RIP-referenced: {owned_c:,}, "
+              f"DIR64-referenced: {via_ptr_c:,}")
+        tgt_of = dict(zip(slots, ptargets))
+        for st_, _ in strides.most_common(2):
+            for c in [c for c in chains if c[1] - c[0] == st_][:2]:
+                print(f"    stride 0x{st_:X} chain {hx(c[0])} x{len(c)} ({img.section_of(c[0])}): "
+                      + ", ".join(str(img.cstr_at(tgt_of[s_], 1))[:24] for s_ in c[:5]))
+        print("  chain strides: " + ", ".join(f"0x{s_:X} x{c}" for s_, c in strides.most_common(8))
+              + "; longest " + ", ".join(f"{hx(c[0])}+0x{c[1] - c[0]:X}x{len(c)}" for c in sorted(chains, key=len, reverse=True)[:5]))
+        shapes = Counter((p, sh) for (p, sh) in rec_runs.values() if p >= 2 and "s" in sh)
+        print("  record shapes (period, kinds s=str f=func l=leaf c=code r=rdata .=data): "
+              + ", ".join(f"{p}:{sh} x{c}" for (p, sh), c in shapes.most_common(8)))
     if split_msg:
         print(split_msg)
     print(f"Selected (>= {args.min_entries} strings{', /' + args.grep + '/' if args.grep else ''}): {len(sel):,}")
@@ -1983,6 +2235,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--split", type=int, nargs="?", const=4, default=0, metavar="N",
                    help="Split DIR64 runs where the slot kind changes (code / str / rdata / .data / .data(bss)), "
                         "if the same-kind sub-run is >= N slots (bare --split = 4; 1 = every change; 0 = off)")
+    p.add_argument("--periods", action="store_true",
+                   help="Classify each table's contiguous run by its slot-kind period (record arrays)")
+    p.add_argument("--max-stride", type=int, default=0x100,
+                   help="With --periods: max struct stride for lone-string-slot chains (default 0x100)")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Leaf sources for the func/leaf kinds in --periods (default e8,ptr)")
     p.add_argument("--limit", type=int, default=30, help="Tables printed")
     p.set_defaults(func=cmd_strtables)
 
@@ -2021,6 +2279,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--limit", type=int, default=40, help="Rows printed")
     p.set_defaults(func=cmd_vslots)
 
+    p = sub.add_parser("ptrrun", parents=[common],
+                       help="Describe one DIR64 pointer run (kinds, duplicates, ordering, period, users)")
+    p.add_argument("rva", help="Hex RVA/VA of any slot in the run")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8", "ptr"), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8,ptr)")
+    p.set_defaults(func=cmd_ptrrun)
+
     p = sub.add_parser("vtables", parents=[common],
                        help="COL-less vtables split at RIP-referenced slots, labeled by name-accessor leaves")
     p.add_argument("--grep", help="Show vtables whose accessor string matches this regex (+ index/slot summary)")
@@ -2031,6 +2296,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Per-vtable string hint from identifier strings its slot methods reference (Hypothesis)")
     p.add_argument("--ctors", action="store_true",
                    help="Installer functions (RIP refs to vtable starts): co-install pairs vs families, constructor hints")
+    p.add_argument("--merge-ctors", action="store_true",
+                   help="With --ctors: score co-installed pairs by features and merge high-precision buckets into families")
+    p.add_argument("--merge-min-prec", type=float, default=0.8,
+                   help="Minimum bucket precision (same shared-slot family) for --merge-ctors (default 0.8)")
     p.add_argument("--ctor-max", type=int, default=4,
                    help="Ignore installers that reference more vtables than this (tables/registries; default 4)")
     p.add_argument("--hint-max-funcs", type=int, default=20,

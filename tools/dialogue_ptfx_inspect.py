@@ -37,9 +37,24 @@ if _THIS_DIR not in sys.path:
 
 import anim_export  # noqa: E402
 import awc_inspect  # noqa: E402
+import gta6_paths  # noqa: E402
 import hash_resolver  # noqa: E402
 import packs_inspect  # noqa: E402
 import script_inspect  # noqa: E402
+
+# Default archive per subcommand when the positional is omitted (<game-dir>\<rel>).
+DEFAULT_ARCHIVES = {
+    "dialogue-link": "audio.rpf",
+    "ptfx-inspect": "data.rpf",
+    "ptfx-scan": "data.rpf",
+}
+# dialogue-link cross-link archives used by a bare flag (no value): attr -> <game-dir>\<rel>.
+CROSS_LINK_DEFAULTS = {
+    "audio_config": "audio.rpf",
+    "prd0_rpf": "data.rpf",
+    "script_rpf": "script.rpf",
+}
+_BARE = "\0bare"  # argparse const for a bare optional-path flag
 
 
 # ---------------------------------------------------------------------------
@@ -1014,28 +1029,51 @@ def cmd_ptfx_scan(args: argparse.Namespace) -> int:
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+def resolve_paths(args: argparse.Namespace) -> None:
+    """Fill an omitted archive positional with <game-dir>\\<default for the subcommand>.
+
+    dialogue-link --audio-config / --prd0-rpf / --script-rpf: a bare flag means
+    <game-dir>\\audio.rpf / data.rpf / script.rpf; a relative name that only exists
+    under the game dir (e.g. `data.rpf`) resolves there; omitted stays "" (off).
+    """
+    gd = args.game_dir
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_ARCHIVES[args.cmd])
+    for attr, rel in CROSS_LINK_DEFAULTS.items():
+        val = getattr(args, attr, "")
+        if val:
+            setattr(args, attr, gta6_paths.resolve_archive(None if val == _BARE else val, gd, rel))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="RAGE 9 (GTA VI) Speech/Dialogue Cross-Linker & ptxFxList (.ypt) Deep Inspector."
     )
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_dl = sub.add_parser("dialogue-link", help="Inspect speech AWCs (Opus + 0x5C facial + 0xBD markers) and cross-link PRD0/script")
-    p_dl.add_argument("rpf", help="Path to audio.rpf or story000.rpf")
+    p_dl.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["dialogue-link"], "audio.rpf or story000.rpf"))
     p_dl.add_argument("--offset", default="", help="Inspect a single AWC at this hex/dec offset")
     p_dl.add_argument("--sample-regions", type=int, default=12, help="Sample N regions when --offset is omitted")
     p_dl.add_argument("--limit", type=int, default=5, help="Max speech AWCs to inspect in scan mode")
     p_dl.add_argument("--streams", type=int, default=20, help="Max streams per AWC to inspect (0 = all)")
-    p_dl.add_argument("--audio-config", default="", help="Optional path to audio.rpf to cross-link sounds_common (v0x245)")
-    p_dl.add_argument("--prd0-rpf", default="", help="Optional path to data.rpf or story000.rpf for PRD0 subtitle lookup")
+    p_dl.add_argument("--audio-config", nargs="?", const=_BARE, default="", metavar="AUDIO_RPF",
+                      help="Optional path to audio.rpf to cross-link sounds_common (v0x245) "
+                           "(bare flag: <game-dir>\\audio.rpf)")
+    p_dl.add_argument("--prd0-rpf", nargs="?", const=_BARE, default="", metavar="RPF",
+                      help="Optional path to data.rpf or story000.rpf for PRD0 subtitle lookup "
+                           "(bare flag: <game-dir>\\data.rpf)")
     p_dl.add_argument("--prd0-lang-index", type=int, default=0, help="PRD0 language index (0 = american)")
     p_dl.add_argument("--prd0-offset", default="", help="Optional explicit offset of PRD0 language RPF (e.g. 0x3578A8000)")
-    p_dl.add_argument("--script-rpf", default="", help="Optional path to script.rpf or story000_script.rpf for PSO<->PRD0 cross-link")
+    p_dl.add_argument("--script-rpf", nargs="?", const=_BARE, default="", metavar="RPF",
+                      help="Optional path to script.rpf or story000_script.rpf for PSO<->PRD0 cross-link "
+                           "(bare flag: <game-dir>\\script.rpf)")
     p_dl.add_argument("--script-samples", type=int, default=10, help="Max script PSO<->PRD0 sample matches to print")
     p_dl.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_dl, suppress=True)
 
     p_pi = sub.add_parser("ptfx-inspect", help="Dump full ptxFxList (.ypt) hierarchy (EffectRule -> Events -> EmitterRule -> ParticleRule -> Keyframes)")
-    p_pi.add_argument("rpf", help="Path to RPF9 archive (e.g. data.rpf, core_restofworld.rpf)")
+    p_pi.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["ptfx-inspect"], "RPF9 archive (e.g. data.rpf, core_restofworld.rpf)"))
     p_pi.add_argument("--offset", default="", help="Exact offset of .ypt resource (e.g. 0xB13000)")
     p_pi.add_argument("--scan-offset", default="0xB07000", help="Start offset when searching by --name")
     p_pi.add_argument("--max-mb", type=int, default=16, help="Max MB to scan when searching by --name")
@@ -1043,15 +1081,18 @@ def main() -> int:
     p_pi.add_argument("--effect", default="", help="Filter effects by substring")
     p_pi.add_argument("--show-keyframes", action="store_true", help="Print decoded keyframe curve points")
     p_pi.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_pi, suppress=True)
 
     p_ps = sub.add_parser("ptfx-scan", help="Survey .ypt (ptxFxList) resources across an RPF9 archive")
-    p_ps.add_argument("rpf", help="Path to RPF9 archive (e.g. data.rpf, core_restofworld.rpf)")
+    p_ps.add_argument("rpf", nargs="?", help=gta6_paths.archive_help(DEFAULT_ARCHIVES["ptfx-scan"], "RPF9 archive (e.g. data.rpf, core_restofworld.rpf)"))
     p_ps.add_argument("--offset", default="0", help="Start scan offset (e.g. 0xB07000 for data.rpf fxlists.rpf)")
     p_ps.add_argument("--max-mb", type=int, default=16, help="Max MB to scan (0 = to EOF)")
     p_ps.add_argument("--limit", type=int, default=0, help="Max fxlists to return (0 = unlimited)")
     p_ps.add_argument("--json", action="store_true", help="Output JSON")
+    gta6_paths.add_game_dir_arg(p_ps, suppress=True)
 
     args = ap.parse_args()
+    resolve_paths(args)
     if args.cmd == "dialogue-link":
         return cmd_dialogue_link(args)
     if args.cmd == "ptfx-inspect":

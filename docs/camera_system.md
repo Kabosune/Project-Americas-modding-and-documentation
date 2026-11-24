@@ -22,7 +22,7 @@ Key findings for **Noclip / Free-Cam** and **FPV** modding:
 
 1. **Native Free-Cam & Debug Director metadata already ship in `data.rpf`:** `camDebugDirectorMetadata` (`DEBUG_DIRECTOR`, `0x0065F000`) directly references `camFreeCameraMetadata` (`DEFAULT_FREE_CAMERA`, `0x0063F000`) via `FreeCameraRef = 0x3FCFD27A`, alongside `camMarketingDirectorMetadata`, `camReplayDirectorMetadata`, `camScriptedFlyCameraMetadata`, and a full **Photo Mode** director enum (`PhotoMode` in 15 PSOs, `sc_PhotoModeShowExtraOptions`, and 31 `PhotoMode_*` timecycle modifiers in `common.rpf`).
 2. **Native First-Person View (FPV) is deeply wired into shipped assets:** `data.rpf` defines `FirstPerson` in view-mode enum `0x4BFBE561` (`0x006C6000`) and plaintext flag `cam_EnableFPVehicleEnterWithStates`; `common.rpf` ships a dedicated 10-line `motionblur.fpv.*` / `defaultmotionblur.fpv.*` block (`defaultmotionblur.fpv.enabled 1`, `strength 0.2`) and XML flags (`FIRST_PERSON_VIEW`, `UseFirstPersonCameraMatrix`, `FirstPersonDirectionDot = 0.900000`); and a `16 MB` (`8 × 2 MB`) sample of `anim.rpf` shows **293 / 661 (44.3%)** `crAnimation`s carry `FirstPersonCameraWeight` (`0x60D0644C`) paired 1:1 with companion tracks `0x103CA38A` (`Quat`) and `0x7E58C0A0` (`Vec3`), plus `defaultfirstperson` / `defaultshouldersoftfirstperson` joint limits.
-3. **Executable `.rdata` is heavily stripped:** `game_scarlett_master.exe` is a Master retail build (`-fno-rtti`), leaving only **11** camera/focus strings out of `45,426` unique `.rdata` ASCII strings (e.g., `CameraSetting`, `Camera_Move`, `EntityInteractionCamera`, `PrevCamMode`, `CamFlg`, `core_cameras_cinematic`, `focusPed`, and world-limit check `"The active camera is positioned outside the (expanded) world limits (%f, %f, %f)"`). Neither `script.rpf` (`1,012` PSOs) nor `story000_script.rpf` (`2,309` PSOs) contains camera plaintext strings.
+3. **Executable `.rdata` is heavily stripped:** `game_scarlett_master.exe` is a Master retail build, leaving only **11** camera/focus strings out of `45,426` unique `.rdata` ASCII strings (e.g., `CameraSetting`, `Camera_Move`, `EntityInteractionCamera`, `PrevCamMode`, `CamFlg`, `core_cameras_cinematic`, `focusPed`, and world-limit check `"The active camera is positioned outside the (expanded) world limits (%f, %f, %f)"`). Neither `script.rpf` (`1,012` PSOs) nor `story000_script.rpf` (`2,309` PSOs) contains camera plaintext strings. **Hypothesis:** the game code is compiled without RTTI (`-fno-rtti`); the flag itself is not recorded in the image. The evidence is **209** MSVC `TypeDescriptor` names in the exe with **0** in a `rage` namespace (see [executable_scarlett.md](executable_scarlett.md) §4 and §6.4).
 
 ---
 
@@ -175,7 +175,7 @@ Additional resolved camera & helper structs across the 205 PSOs:
 
 ## 5. Verification
 
-Every count, offset, hash, and value above was produced directly by [`tools/camera_inspect.py`](../tools/camera_inspect.py):
+Every count, offset, hash, and value above was produced directly by [`tools/camera_inspect.py`](../tools/camera_inspect.py) (step 7, the RTTI check, uses [`tools/doc_verify_exe.py`](../tools/doc_verify_exe.py)):
 
 ```powershell
 # 1. CLI help works without game files
@@ -208,6 +208,11 @@ python -B tools/camera_inspect.py fpv-audit --sample-windows 8 --window-mb 2
 python -B tools/camera_inspect.py dump-params
 # Observed: camDebugDirectorMetadata.FreeCameraRef == camFreeCameraMetadata.Name == DEFAULT_FREE_CAMERA (0x3FCFD27A),
 #           camFreeCameraMetadata.MaxPitch = 89.5, camScriptedCameraMetadata.DefaultFov = 70.0.
+
+# 7. RTTI evidence for the -fno-rtti Hypothesis (§1 item 3; details in executable_scarlett.md §4 / §6.4)
+python -B tools/doc_verify_exe.py rtti
+# Observed: "TypeDescriptor-name regex matches: 209 (209 unique)", "Unique names containing a '@rage@@' namespace: 0",
+#           "Occurrences of '@rage@@' anywhere in the file: 0"
 ```
 
 ---

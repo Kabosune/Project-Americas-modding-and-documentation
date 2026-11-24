@@ -29,6 +29,15 @@ import time
 import zlib
 from collections import Counter
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import gta6_paths  # noqa: E402
+
+TOOL = "heightmesh_export"
+DEFAULT_REL = "navmeshes.rpf"
+
 
 NAVMESH_VERSION_RAGE9 = 0x00010015
 TILE_SIZE_M = 128.0
@@ -937,39 +946,72 @@ def cmd_export_obj(args):
     print(f"\nWrote {args.out}: total_verts={tot_v:,}, total_faces={tot_f:,}")
 
 
+def default_export_path(args) -> str:
+    """D:\\GTA6-work\\heightmesh_export\\<archive>_{grid_GX_GY | yhm_<OFF> | nav_<OFF>}[_aux].obj"""
+    parts = [os.path.splitext(os.path.basename(args.rpf))[0]]
+    if args.grid:
+        parts.append(f"grid_{args.grid[0]}_{args.grid[1]}")
+    if args.yhm_offset:
+        parts.append(f"yhm_{int(args.yhm_offset, 0):X}")
+    if args.nav_offset:
+        parts.append(f"nav_{int(args.nav_offset, 0):X}")
+    if args.aux_only:
+        parts.append("aux")
+    return os.path.join(gta6_paths.default_out_dir(TOOL), "_".join(parts) + ".obj")
+
+
+def resolve_paths(args) -> None:
+    """Fill path defaults after parsing: archive under --game-dir, export-obj --out, read-only guard."""
+    args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
+    if args.cmd == "export-obj":
+        if not (args.grid or args.yhm_offset or args.nav_offset):
+            return  # cmd_export_obj reports the missing selector
+        if not args.out:
+            args.out = default_export_path(args)
+        gta6_paths.ensure_parent_dir(args.out, args.game_dir)
+
+
 def main():
     ap = argparse.ArgumentParser(description="RAGE 9 CNavMeshHeightMesh (.yhm) & CNavMesh +0xB8 / Poly-Flag Tool")
+    gta6_paths.add_game_dir_arg(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    rpf_help = gta6_paths.archive_help(DEFAULT_REL, "navmeshes.rpf")
 
     p_y = sub.add_parser("inspect-yhm", help="Inspect a CNavMeshHeightMesh (.yhm) tile")
-    p_y.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_y.add_argument("rpf", nargs="?", help=rpf_help)
     p_y.add_argument("--offset", help="File offset of .yhm resource (hex or dec)")
     p_y.add_argument("--grid", nargs=2, type=int, metavar=("GX", "GY"), help="World grid coordinates")
     p_y.add_argument("--verify-navmesh", action="store_true", help="Compute Z residuals vs paired CNavMesh")
+    gta6_paths.add_game_dir_arg(p_y, suppress=True)
     p_y.set_defaults(func=cmd_inspect_yhm)
 
     p_a = sub.add_parser("inspect-aux", help="Inspect CNavMesh +0xB8 96-byte dynamic obstacle records")
-    p_a.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_a.add_argument("rpf", nargs="?", help=rpf_help)
     p_a.add_argument("--offset", help="File offset of CNavMesh resource")
     p_a.add_argument("--grid", nargs=2, type=int, metavar=("GX", "GY"), help="World grid coordinates")
     p_a.add_argument("--build-id", help="Optional build_id filter")
     p_a.add_argument("--limit", type=int, default=10, help="Max sample pairs to print")
+    gta6_paths.add_game_dir_arg(p_a, suppress=True)
     p_a.set_defaults(func=cmd_inspect_aux)
 
     p_f = sub.add_parser("poly-flags", help="Analyze TNavMeshPoly +0x24 and +0x28 bitfields")
-    p_f.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_f.add_argument("rpf", nargs="?", help=rpf_help)
     p_f.add_argument("--offset", help="Single CNavMesh file offset")
     p_f.add_argument("--grid", nargs=2, type=int, metavar=("GX", "GY"), help="Single world grid tile")
     p_f.add_argument("--sample", type=int, default=40, help="Number of diverse tiles to sample if no tile given")
+    gta6_paths.add_game_dir_arg(p_f, suppress=True)
     p_f.set_defaults(func=cmd_poly_flags)
 
     p_s = sub.add_parser("stats", help="Full-archive scan of .yhm SVOs and +0xB8 obstacle totals")
-    p_s.add_argument("rpf", help="Path to navmeshes.rpf")
+    p_s.add_argument("rpf", nargs="?", help=rpf_help)
+    gta6_paths.add_game_dir_arg(p_s, suppress=True)
     p_s.set_defaults(func=cmd_stats)
 
     p_e = sub.add_parser("export-obj", help="Export .yhm heightmesh and/or +0xB8 obstacles to Wavefront .obj")
-    p_e.add_argument("rpf", help="Path to navmeshes.rpf")
-    p_e.add_argument("-o", "--out", required=True, help="Output .obj path")
+    p_e.add_argument("rpf", nargs="?", help=rpf_help)
+    p_e.add_argument("-o", "--out", default=None, metavar="PATH",
+                     help="Output .obj path (default: "
+                          + gta6_paths.default_out_dir(TOOL, "<archive>_<grid_GX_GY|yhm_OFF|nav_OFF>.obj") + ")")
     p_e.add_argument("--grid", nargs=2, type=int, metavar=("GX", "GY"), help="World grid coordinates")
     p_e.add_argument("--yhm-offset", help="Direct .yhm file offset")
     p_e.add_argument("--nav-offset", help="Direct CNavMesh file offset")
@@ -981,9 +1023,11 @@ def main():
     p_e.add_argument("--aux-only", action="store_true", help="Export only +0xB8 obstacles (skip .yhm)")
     p_e.add_argument("--overlay-navmesh", action="store_true", help="Overlay paired CNavMesh polygons")
     p_e.add_argument("--no-water", action="store_true", help="Exclude water polygons from navmesh overlay")
+    gta6_paths.add_game_dir_arg(p_e, suppress=True)
     p_e.set_defaults(func=cmd_export_obj)
 
     args = ap.parse_args()
+    resolve_paths(args)
     args.func(args)
 
 

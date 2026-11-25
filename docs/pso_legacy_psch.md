@@ -249,7 +249,7 @@ V1  python -B tools/pso_legacy_inspect.py scan data.rpf
        "Offsets: 0x1AD3E000..0x1C2B8690"
     (same 54 with --start 0x1AD3E000 --end 0x1C2B9000)
 
-V2  python -B tools/pso_legacy_inspect.py verify data.rpf --names      (exit 0)
+V2  python -B tools/pso_legacy_inspect.py verify data.rpf --names      # exit 0
     -> "Legacy PSOs: 54 (0 parse error(s))", every one of the 29 checks "54/54";
        Totals: pmap_blocks=287, psch_entries=835, structs=689, members=3250, enums=146,
                enum_values=662, psig=835
@@ -268,7 +268,7 @@ V3  python -B tools/pso_legacy_inspect.py crosscheck data.rpf
     -> "PSOs found by pso_decode.iter_rpf_psos: 2135 (legacy PSCH layout: 54)"
        "legacy 54  ValueError: Missing required section LSCH"
        "rage9 2081  parse OK"
-    python -B tools/pso_decode.py verify data.rpf --max-mb 0 --limit 0      (exit 1)
+    python -B tools/pso_decode.py verify data.rpf --max-mb 0 --limit 0      # exit 1
     -> "data.rpf: 1944/2135 passed", "Failures (191):"  (54 legacy + 137 RAGE 9 decode failures)
 
 V4  python -B tools/pso_legacy_inspect.py inspect --offset 0x1C27CAC0 --members --names
@@ -284,10 +284,10 @@ V4  python -B tools/pso_legacy_inspect.py inspect --offset 0x1C27CAC0 --members 
     python -B tools/pso_legacy_inspect.py inspect --offset 0x1B9164A0 --members --names
     -> member 0xAFD5E93E(Archetypes) type=0x0D/0x00
 
-V5  python -B tools/pso_legacy_inspect.py crosscheck common.rpf   -> 0 PSOs
-    python -B tools/pso_legacy_inspect.py crosscheck script.rpf   -> 1009 PSOs, 0 legacy, 1009 parse OK
+V5  python -B tools/pso_legacy_inspect.py crosscheck common.rpf   # -> 0 PSOs
+    python -B tools/pso_legacy_inspect.py crosscheck script.rpf   # -> 1009 PSOs, 0 legacy, 1009 parse OK
 
-Offline: python -B -m unittest tests.test_pso_legacy_inspect   (synthetic PSO, 7 tests)
+Offline: python -B -m unittest tests.test_pso_legacy_inspect   # synthetic PSO, 7 tests
 ```
 
 `--names` loads the existing `hash_resolver` cache

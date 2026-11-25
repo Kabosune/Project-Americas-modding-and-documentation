@@ -59,8 +59,8 @@ def count_zero_blocks(f, size: int, blk: int = 65536) -> int:
     f.seek(0)
     for off in range(0, size, blk):
         b = f.read(min(blk, size - off))
-        if b.count(0) == min(blk, size - off):
-            zero_bytes += blk
+        if b.count(0) == len(b):
+            zero_bytes += len(b)  # count the real length (the last block may be short)
     return zero_bytes
 
 
@@ -151,6 +151,161 @@ def _extract(data, out_dir: str, pattern: str, limit: int):
     print(f"Extracted {extracted:,} DXBC shaders to {out_dir} (failed/truncated: {failed:,}).")
 
 
+# DXIL program types (ProgramVersion >> 16), per the public DXIL spec.
+DXIL_PROG_TYPES = {
+    0: "ps", 1: "vs", 2: "gs", 3: "hs", 4: "ds", 5: "cs", 6: "lib",
+    7: "raygen", 8: "intersection", 9: "anyhit", 10: "closesthit", 11: "miss", 12: "callable",
+    13: "ms", 14: "as",
+}
+
+
+def parse_dxbc(blob: bytes):
+    """Parse a DXBC container header + chunk table.
+
+    Returns dict(total_size, chunks=[(fourcc, offset, size)], dxil=(major, minor, prog_type,
+    dxil_magic, bitcode_magic, bitcode_size, after_header_tag) or None), where after_header_tag
+    is the 4 bytes right after the 24-byte DXIL program header. Raises ValueError on a
+    malformed container.
+    """
+    if len(blob) < 32 or blob[:4] != b"DXBC":
+        raise ValueError("no DXBC magic")
+    total, count = struct.unpack_from("<II", blob, 24)
+    if 32 + 4 * count > len(blob):
+        raise ValueError("chunk table out of range")
+    offs = struct.unpack_from(f"<{count}I", blob, 32)
+    chunks = []
+    dxil = None
+    for off in offs:
+        if off + 8 > len(blob):
+            raise ValueError(f"chunk header out of range @0x{off:X}")
+        fourcc = blob[off : off + 4].decode("latin-1")
+        (size,) = struct.unpack_from("<I", blob, off + 4)
+        if off + 8 + size > len(blob):
+            raise ValueError(f"chunk {fourcc!r} overruns container")
+        chunks.append((fourcc, off, size))
+        if fourcc == "DXIL" and size >= 24:
+            prog_ver, _dwords, magic, _dxil_ver, bc_off, bc_size = struct.unpack_from("<II4sIII", blob, off + 8)
+            bc_pos = off + 8 + 8 + bc_off  # bitcode offset is relative to the DXIL magic
+            dxil = ((prog_ver >> 4) & 0xF, prog_ver & 0xF, prog_ver >> 16, magic,
+                    blob[bc_pos : bc_pos + 4], bc_size, blob[off + 32 : off + 36])
+    return {"total_size": total, "chunks": chunks, "dxil": dxil}
+
+
+def cmd_verify(rpf_path: str, examples: int):
+    with stream_scan.FileView.open_path(rpf_path) as data:
+        _verify(data, examples)
+
+
+def _verify(data, examples: int = 2):
+    """Print every fact docs/shaders_sgd5.md cites (framing, DXBC chunks, DXIL stage/SM per flag)."""
+    n = len(data)
+    print(f"file_size={n} key_id(+0x28)=0x{data.unpack_from('<I', 0x28)[0]:08X}")
+
+    # SGD5 magic occurrences (all positions, then 4 KiB-aligned ones).
+    sgd5 = []
+    pos = 0
+    while (i := data.find(b"SGD5", pos)) != -1:
+        sgd5.append(i)
+        pos = i + 1
+    aligned = [o for o in sgd5 if o % 0x1000 == 0]
+    first = f"0x{sgd5[0]:X}" if sgd5 else "-"
+    print(f"SGD5 magic: {len(sgd5)} occurrences, {len(aligned)} 4KiB-aligned, first @ {first}")
+
+    # Raw marker hits vs. accepted records (framing checks).
+    markers = 0
+    pos = 0
+    while (i := data.find(SHADER_MARKER, pos)) != -1:
+        markers += 1
+        pos = i + 4
+    records = list(iter_shaders(data))
+    print(f"marker E7 DC 0D 00 hits: {markers}; accepted SGD5 records: {len(records)}")
+    nl_ok = sum(1 for idx, _f, name, *_ in records
+                if data[idx - 6 - len(name) - 1] == len(name) + 1 and data[idx - 6] == 0)
+    dup_ok = sum(1 for idx, *_r in records
+                 if data[idx - 4 : idx] == data[idx + 4 : idx + 8])
+    print(f"framing: name_len_plus_1 + NUL ok {nl_ok}/{len(records)}; comp_size_1 == comp_size_2 {dup_ok}/{len(records)}")
+
+    ok = 0
+    fails = []
+    chunk_sets = Counter()
+    chunk_any = Counter()
+    sm = Counter()
+    dxil_magic = Counter()
+    bc_magic = Counter()
+    bc_sizes = Counter()
+    after_tag = Counter()
+    bc_at_end = 0
+    size_match = 0
+    cell = Counter()
+    cell_ex = {}
+    flags_ok = Counter()
+    for idx, flag, name, csz, usz, coff in records:
+        try:
+            out = zlib.decompress(data[coff : coff + csz], -15)
+        except zlib.error as e:
+            fails.append((idx, flag, name, f"inflate error: {e}"))
+            continue
+        if len(out) != usz or out[:4] != b"DXBC":
+            fails.append((idx, flag, name, f"inflated {len(out)} B (declared {usz}), magic {out[:4]!r}"))
+            continue
+        ok += 1
+        flags_ok[flag] += 1
+        try:
+            info = parse_dxbc(out)
+        except ValueError as e:
+            fails.append((idx, flag, name, f"DXBC parse: {e}"))
+            continue
+        if info["total_size"] == usz:
+            size_match += 1
+        names = tuple(c[0] for c in info["chunks"])
+        chunk_sets[names] += 1
+        for c in set(names):
+            chunk_any[c] += 1
+        d = info["dxil"]
+        if d is None:
+            key = (flag, None)
+        else:
+            major, minor, pt, magic, bc, bcs, tag = d
+            sm[(major, minor)] += 1
+            dxil_magic[magic] += 1
+            bc_magic[bc] += 1
+            bc_sizes[bcs] += 1
+            after_tag[tag] += 1
+            doff, dsz = next((c[1], c[2]) for c in info["chunks"] if c[0] == "DXIL")
+            bc_off = struct.unpack_from("<I", out, doff + 24)[0]
+            if doff + 16 + bc_off + bcs == doff + 8 + dsz:
+                bc_at_end += 1
+            key = (flag, pt)
+        cell[key] += 1
+        cell_ex.setdefault(key, [])
+        if len(cell_ex[key]) < examples:
+            cell_ex[key].append(name)
+
+    print(f"inflate -> DXBC of declared size: {ok}/{len(records)}")
+    print(f"DXBC header total_size == uncomp_size: {size_match}/{ok}")
+    print("verified per flag:", {f"0x{k:02X}": v for k, v in sorted(flags_ok.items())})
+    print("all records per flag:", {f"0x{k:02X}": v for k, v in sorted(Counter(r[1] for r in records).items())})
+    print("failed records:")
+    for idx, flag, name, why in fails:
+        print(f"  0x{idx:08X} flag=0x{flag:02X} {name}: {why}")
+    print("chunk presence (shaders containing each FourCC):")
+    for k, v in chunk_any.most_common():
+        print(f"  {k}  {v}")
+    print("chunk order sets:")
+    for k, v in chunk_sets.most_common():
+        print(f"  {v:5d}  {' '.join(k)}")
+    print("DXIL shader model:", {f"{a}.{b}": v for (a, b), v in sorted(sm.items())})
+    print("DXIL part magic:", {k.decode('latin-1'): v for k, v in dxil_magic.items()})
+    print("bitcode magic:", {f"{k.hex(' ')} ({k.decode('latin-1')})": v for k, v in bc_magic.items()})
+    print("bitcode size (bytes):", dict(bc_sizes.most_common()))
+    print(f"bitcode is the last bytes of the DXIL chunk: {bc_at_end}/{sum(bc_sizes.values())}")
+    print("tag after 24-byte DXIL header:", {k.decode('latin-1'): v for k, v in after_tag.items()})
+    print("flag x DXIL program type (count, examples):")
+    for (flag, pt), v in sorted(cell.items(), key=lambda kv: (kv[0][0], -1 if kv[0][1] is None else kv[0][1])):
+        label = "none" if pt is None else f"{pt} ({DXIL_PROG_TYPES.get(pt, '?')})"
+        print(f"  flag=0x{flag:02X} prog_type={label:<18s} {v:5d}  {', '.join(cell_ex[(flag, pt)])}")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Inspect and extract shaders from GTA6 Xbox shaders.rpf (RPF9/SGD5)")
     ap.add_argument("--rpf", default=None, help=gta6_paths.archive_help(DEFAULT_REL, "shaders.rpf"))
@@ -176,12 +331,18 @@ def main():
     p_ext.add_argument("--limit", type=int, default=0, help="Max shaders to extract (0 = all)")
     _common(p_ext)
 
+    p_ver = sub.add_parser("verify", help="Print the framing/DXBC/DXIL facts docs/shaders_sgd5.md cites")
+    p_ver.add_argument("--examples", type=int, default=2, help="Example names per flag x stage cell")
+    _common(p_ver)
+
     args = ap.parse_args()
     rpf = gta6_paths.resolve_archive(args.rpf_pos or args.rpf, args.game_dir, DEFAULT_REL)
     if args.cmd == "summary":
         cmd_summary(rpf)
     elif args.cmd == "list":
         cmd_list(rpf, args.filter, args.limit)
+    elif args.cmd == "verify":
+        cmd_verify(rpf, args.examples)
     elif args.cmd == "extract":
         gta6_paths.check_out_path(args.out, args.game_dir)
         cmd_extract(rpf, args.out, args.filter, args.limit)

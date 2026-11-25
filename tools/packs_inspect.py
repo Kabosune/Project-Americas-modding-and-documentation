@@ -38,6 +38,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 import gta6_paths  # noqa: E402
+import rpf9_scan  # noqa: E402
 
 # Default archive per subcommand when the positional is omitted (<game-dir>\<rel>).
 DEFAULT_ARCHIVES = {
@@ -57,13 +58,8 @@ RPF9_MAGIC = b"9FPR"
 RPF9_CONST_A = 0x00047A00
 RPF9_CONST_B = 0x00000150
 
-KEY_NAMES: Dict[int, str] = {
-    0xD98004D5: "KEY_A (levels/anim/nav/bvh/packs)",
-    0xDA72573E: "KEY_B (common/movies/shaders/appdata/meta)",
-    0xD5C19F6B: "KEY_C (data/textures/story/restofworld)",
-    0xC0A92754: "KEY_D (audio/script/drawables)",
-    0x5A5B4C6F: "KEY_E (localization/lang/nested-packs)",
-}
+# Root-header key_id -> identifier label (not key material); single source in rpf9_scan.
+KEY_NAMES = rpf9_scan.KEY_NAMES
 
 KNOWN_LANGUAGES_13 = [
     "american",

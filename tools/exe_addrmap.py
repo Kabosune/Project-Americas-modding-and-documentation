@@ -39,7 +39,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from exe_inspect import Pe64Image, PeSection  # noqa: E402
+from exe_inspect import Pe64Image, PeSection, store_name_rvas  # noqa: E402
 
 DEFAULT_GAME_DIR = os.environ.get("GTA6_DIR", r"D:\Games\GTA6")
 DEFAULT_OUT_DIR = r"D:\GTA6-work\exe_addrmap"
@@ -2445,20 +2445,18 @@ def registry_slots(img: AddrImage) -> Dict[str, List[Tuple[int, int, int]]]:
     return out
 
 
-def cmd_stores(args: argparse.Namespace) -> int:
-    """Store map: name string, name function, caller, registry slot of the (hypothesised) extension."""
-    img = load(args)
+StoreMapRow = Tuple[str, int, Optional[Tuple[int, int]], List[int], str, List[Tuple[int, int, int]], str, str]
+
+
+def store_map(img: AddrImage) -> Tuple[List[StoreMapRow], Dict[str, List[Tuple[int, int, int]]]]:
+    """Store rows (sorted by name, case-insensitive) and the extension registry map.
+
+    Row: (store, name_rva, name_fn, callers, ext, registry_slots, evidence, doc). Store names
+    come from `exe_inspect.store_name_rvas` (36 run starts + 7 tail-merged here).
+    """
     hits, rtargets = img.riprel_index()
     sites, callees = img.call_index()
-    store_re = re.compile(r"[A-Za-z0-9_]+Store")
-    names = {r: t for r, e, t in img.strings() if e == "ascii" and store_re.fullmatch(t)
-             and t != "RemoveFromStore"}
-    # Tail-merged store names (e.g. "DrawableStore" = "BvhDrawableStore" + 3).
-    for x in set(rtargets):
-        if x not in names:
-            cs = img.cstr_at(x, 6)
-            if cs and store_re.fullmatch(cs) and cs != "RemoveFromStore":
-                names[x] = cs
+    names = {rva: name for rva, (name, _tail) in store_name_rvas(img).items()}
     name_fns: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
     for h, x in zip(hits, rtargets):
         if x in names:
@@ -2479,7 +2477,7 @@ def cmd_stores(args: argparse.Namespace) -> int:
     for e, lst in reg.items():
         for _, s, _ in lst:
             ext_str_rvas[e].add(slot_map[s])
-    rows = []
+    rows: List[StoreMapRow] = []
     for rva, store in sorted(names.items(), key=lambda kv: kv[1].lower()):
         fns = name_fns.get(store, [])
         fn = fns[0] if fns else None
@@ -2501,13 +2499,26 @@ def cmd_stores(args: argparse.Namespace) -> int:
                 if any(rtargets[i] in ext_str_rvas.get(ext, ()) for i in range(lo, hi)):
                     evidence = "addr"
         rows.append((store, rva, fn, cl, ext, z_slot, evidence, doc))
+    return rows, reg
+
+
+def store_summary_lines(rows: List[StoreMapRow]) -> List[str]:
+    """The two `Stores:` / `Extension links:` summary lines printed by `cmd_stores`."""
     n_addr = sum(1 for r in rows if r[6] == "addr")
     n_name = sum(1 for r in rows if r[6] == "name")
     n_slot = sum(1 for r in rows if r[5])
-    print(f"Stores: {len(rows)}  with name function: {sum(1 for r in rows if r[2])}  "
-          f"with direct caller: {sum(1 for r in rows if r[3])}")
-    print(f"Extension links: {n_name + n_addr} (addr {n_addr}, name/Hypothesis {n_name}); "
-          f"extension present in a registry: {n_slot}")
+    return [f"Stores: {len(rows)}  with name function: {sum(1 for r in rows if r[2])}  "
+            f"with direct caller: {sum(1 for r in rows if r[3])}",
+            f"Extension links: {n_name + n_addr} (addr {n_addr}, name/Hypothesis {n_name}); "
+            f"extension present in a registry: {n_slot}"]
+
+
+def cmd_stores(args: argparse.Namespace) -> int:
+    """Store map: name string, name function, caller, registry slot of the (hypothesised) extension."""
+    img = load(args)
+    rows, reg = store_map(img)
+    for ln in store_summary_lines(rows):
+        print(ln)
     print(f"{'store':28s} {'name_str':>10s} {'name_fn':>10s} {'caller':>10s} {'ext':6s} {'reg_slot':>10s} {'idx':>4s} ev    doc")
     for store, rva, fn, cl, ext, zs, ev, doc in rows:
         slot = zs[0] if zs else None

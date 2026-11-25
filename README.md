@@ -12,6 +12,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | :--- | :--- | :--- |
 | [docs/rpf9.md](docs/rpf9.md) | **RPF9 (`9FPR`)** archive header (22/22 invariants), 4 top-level `key_id` values (+ `0x5A5B4C6F` in 174 nested headers), **2,637** nested RPF9 headers in 17/22 archives, and plaintext zlib/`SGD5` payloads | Documented & verified (TOC encrypted; payloads scannable) |
 | [docs/pso_rage9.md](docs/pso_rage9.md) | **RAGE 9 PSO** (`PSIN`/`LSCH`/`LENM`/`LSNS`/`LGID`/`LRSC`/`CHKS`), `PRD0` v122, 64-bit `psoStructId`, all 22 `psoType`s incl. Swiss-table `MAP_ATFLATHASHMAP` (`0x75`), RFC 4122 UUIDv4 `LGID` | Fully decoded (**507/507 = 100%** verified) |
+| [docs/pso_legacy_psch.md](docs/pso_legacy_psch.md) | **Legacy-layout PSOs** in `data.rpf` (`PSIN`/`PMAP`/`PSCH`/`PSIG`/`STNS`/`CHKS`, + `STDN`/`STFN`): 54 PSOs, mixed endianness, `PSCH` struct/enum records | Header-level layout verified (29 checks, 54/54) |
 | [docs/ttpf_rds5_etpf.md](docs/ttpf_rds5_etpf.md) | **TTDB / `.ttpf` (`RDS5` + `ETPF`)** — 57 files (`57.94 GB` disk / `141.18 GB` uncomp, **357,115 textures**), Zlib + Xbox **BCPack**, trailing sorted `uint64[N]` hashes, dual `4KB_S` / `64KB_S` Scarlett deswizzle | Fully decoded & `.dds` extractable |
 | [docs/rage9_resources_pso.md](docs/rage9_resources_pso.md) | **RAGE 9 `RSC` & `.ytd` (`pgDictionary<grcTexture>`)** — 1,356 YTDs / 4,447 textures in `textures.rpf`, `0x70`-byte `grcTexture`, verified `ADDR_SW_4KB_S` deswizzle (**0/4,096 pixel errors** on `lut_identity`) | Fully decoded & `.dds` extractable |
 | [docs/scripts_rage9.md](docs/scripts_rage9.md) | **Scripts (`script.rpf` & `story000_script.rpf`)** — nested RPF9 layout, 32-key-slot stream transform on 741 encrypted `.ysc`s, 2.70 MB RAGE 9 object graph (`30,683` objs), 3,321 `CHKS`-verified script PSOs | Documented & inspectable |
@@ -50,6 +51,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | Script | Purpose |
 | :--- | :--- |
 | [tools/pso_decode.py](tools/pso_decode.py) | Full RAGE 9 PSO (`PSIN`/`LSCH`/`LENM`/`LSNS`/`LGID`/`LRSC`/`CHKS`) inspector, JSON decoder, and batch verifier (`scan`, `inspect`, `decode`, `verify`). `scan` records per-PSO parse errors by kind and keeps going (`--json` stays a list; summary on stderr; `--errors-json` writes the full report). |
+| [tools/pso_legacy_inspect.py](tools/pso_legacy_inspect.py) | Header-level inspector for the legacy `PMAP`/`PSCH` PSO layout (`scan`, `inspect`, `verify`, `crosscheck`); imports `pso_decode`. |
 | [tools/pso_inspect.py](tools/pso_inspect.py) | Lightweight RAGE 9 PSO section scanner. |
 | [tools/ytd_scan.py](tools/ytd_scan.py) | Scan `textures.rpf` for RAGE 9 `pgDictionary<grcTexture>` (`.ytd`) resources and export deswizzled (`ADDR_SW_4KB_S`) DX10 `.dds` textures (`extract-dds`). |
 | [tools/ttpf_inspect.py](tools/ttpf_inspect.py) | Summarize `.ttpf` (`RDS5`/`ETPF`) files, list textures, decompress `RDS5` streams, and export deswizzled (`4KB_S`/`64KB_S`) DX10 `.dds` textures (`extract-dds`). |

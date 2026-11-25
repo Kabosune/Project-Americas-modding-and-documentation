@@ -144,6 +144,13 @@ def parse_int(s: str) -> int:
 # 1. rmcDrawable (.ydr) & pgDictionary<rmcDrawable> (.ydd)
 # ---------------------------------------------------------------------------
 
+def vb_buffer_offset(virt: bytes, geom_off: int):
+    """Virtual offset of a grmGeometry's vertex grcBuffer (+0x08 pointer; fallback inline +0x50)."""
+    p = struct.unpack_from("<Q", virt, geom_off + 0x08)[0]
+    vbo = (p & 0x0FFFFFFF) if is_virt_ptr(p) else geom_off + 0x50
+    return vbo if vbo + 0x20 <= len(virt) else None
+
+
 def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
     """Decode one RAGE 9 grmGeometry (0xA0 B) from virtual + physical segments.
     Returns a dict with positions, uvs, normals, triangles, meshlet stats, and stream formats.
@@ -152,9 +159,14 @@ def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
         return None
 
     ml_info_ptr = struct.unpack_from("<Q", virt, geom_off + 0x40)[0]
-    vb_elem_cnt, vb_bpe, vb_align = struct.unpack_from("<IHH", virt, geom_off + 0x58)
-    vb_flags = struct.unpack_from("<I", virt, geom_off + 0x60)[0]
-    vb_phys_ptr = struct.unpack_from("<Q", virt, geom_off + 0x68)[0]
+    # +0x08 points to the vertex grcBuffer: normally inline at this+0x50, but moved to the start of
+    # the next virtual page when it would straddle a page boundary (e.g. geom @0x5FF80 -> 0x60000).
+    vbo = vb_buffer_offset(virt, geom_off)
+    if vbo is None:
+        return None
+    vb_elem_cnt, vb_bpe, vb_align = struct.unpack_from("<IHH", virt, vbo + 0x08)
+    vb_flags = struct.unpack_from("<I", virt, vbo + 0x10)[0]
+    vb_phys_ptr = struct.unpack_from("<Q", virt, vbo + 0x18)[0]
 
     if not is_virt_ptr(ml_info_ptr) or not is_phys_ptr(vb_phys_ptr):
         return None
@@ -249,8 +261,9 @@ def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
         axis_mode = axis
         for i in range(vert_count):
             q = struct.unpack_from("<Q", phys, vb_off + pos_rel_off + i * 8)[0]
-            u = ox + (q & 0xFFFFFF) * sx
-            v = oy + ((q >> 24) & 0xFFFFFF) * sy
+            # Byte layout: [v bits 0-7][u bits 0-23][v bits 8-23][w bits 0-15]
+            u = ox + ((q >> 8) & 0xFFFFFF) * sx
+            v = oy + ((q & 0xFF) | (((q >> 32) & 0xFFFF) << 8)) * sy
             w = oz + ((q >> 48) & 0xFFFF) * sz
             if axis == 2:
                 positions.append((u, v, w))
@@ -948,9 +961,11 @@ def ydr_geometry_fields(virt: bytes, phys: bytes, geom_off: int, n_verts: int):
     r = {"geom_off": geom_off}
     r["vb_self_ptr"] = struct.unpack_from("<Q", virt, geom_off + 0x08)[0]
     r["ml_info_ptr"] = struct.unpack_from("<Q", virt, geom_off + 0x40)[0]
-    r["vb_elem"], r["vb_bpe"], r["vb_align"] = struct.unpack_from("<IHH", virt, geom_off + 0x58)
-    r["vb_flags"] = struct.unpack_from("<I", virt, geom_off + 0x60)[0]
-    r["vb_phys_ptr"] = struct.unpack_from("<Q", virt, geom_off + 0x68)[0]
+    vbo = vb_buffer_offset(virt, geom_off)
+    r["vb_off"] = vbo
+    r["vb_elem"], r["vb_bpe"], r["vb_align"] = struct.unpack_from("<IHH", virt, vbo + 0x08)
+    r["vb_flags"] = struct.unpack_from("<I", virt, vbo + 0x10)[0]
+    r["vb_phys_ptr"] = struct.unpack_from("<Q", virt, vbo + 0x18)[0]
     vb = r["vb_phys_ptr"] & 0x0FFFFFFF
     descs = struct.unpack_from("<22I", phys, vb)
     streams = sorted((d >> 7, d & 0x7F, si) for si, d in enumerate(descs) if d)
@@ -1032,11 +1047,14 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
         f"lod_dists={[round(x, 3) for x in drw['lod_dists']]}  lod_bucket_mask=0x{bucket:08X}  avail_lods={drw['avail_lods']}"
     )
     lo = struct.unpack_from("<Q", virt, base_off + 0x50 + 8 * drw["lod_index"])[0] & 0x0FFFFFFF
+    d_err = compute_aabb_error((p for g in drw["geoms"] for p in g["positions"]), drw["aabb_min"], drw["aabb_max"])[2]
     m_ptr, m_cnt, _ = struct.unpack_from("<QHH", virt, lo)
     s = {"geoms": 0, "self_ptr_ok": 0, "vb_bytes_ok": 0, "first_stream_ok": 0, "gaps_zero": 0,
          "ib_bytes_ok": 0, "mi_ok": 0, "q_const_4": 0, "q42": 0, "ml_le_128": 0, "local_ok": 0,
          "geom_aabb_err": 0.0, "geom_aabb_n": 0, "pos_fmts": {}, "stream_fmts": {}, "ml_flags": {},
-         "axes": {}, "geom_stride_a0": 0, "geom_pairs": 0}
+         "axes": {}, "geom_stride_a0": 0, "geom_pairs": 0, "own_frame_n": 0, "own_frame_ok": 0,
+         "own_frame_err": 0.0, "shared_frame_n": 0, "shared_frame_ok": 0, "shared_frame_err": 0.0,
+         "drawable_aabb_err": d_err, "vb_moved_page_start": 0, "geoms_undecodable": 0}
     decoded = {(g["model_index"], g["geom_index"]): g for g in drw["geoms"]}
     for mi in range(m_cnt):
         mo = struct.unpack_from("<Q", virt, (m_ptr & 0x0FFFFFFF) + mi * 8)[0] & 0x0FFFFFFF
@@ -1049,6 +1067,7 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
         for gi, go in enumerate(gptrs):
             g = decoded.get((mi, gi))
             if g is None:
+                s["geoms_undecodable"] += 1
                 lines.append(f"    geom[{gi}] @virt+0x{go:X}: not decodable")
                 continue
             nv = len(g["positions"])
@@ -1060,6 +1079,8 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
             flag = r["ib_hdr0"] >> 24
             s["ml_flags"][flag] = s["ml_flags"].get(flag, 0) + 1
             self_ok = (r["vb_self_ptr"] & 0x0FFFFFFF) == go + 0x50 and is_virt_ptr(r["vb_self_ptr"])
+            if not self_ok:  # out-of-line buffer: must start a virtual page (multiple of 0x10000)
+                s["vb_moved_page_start"] += r["vb_off"] % 0x10000 == 0
             first_exp = 0x80 if r["pos_fmt"] == 0x42 else 0x60
             vb_ok = r["vb_bytes"] == r["vb_end_calc"]
             ib_ok = r["ib_bytes"] == align16(r["ib_bytes_calc"])
@@ -1086,14 +1107,24 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
                 s["geom_aabb_err"] = max(s["geom_aabb_err"], gerr)
                 s["geom_aabb_n"] += 1
                 gerr_txt = f"  geom_aabb_err={gerr:.5f}m"
+                if r["pos_fmt"] == 0x42:
+                    # Quantization frame: origin (u, v, w) mapped to (x, y, z) like the positions
+                    u, v, w = r["q_origin"]
+                    o = {0: (w, v, u), 1: (v, w, u)}.get(r["q_axis"], (u, v, w))
+                    own = all(abs(o[k] - ab[0][k]) < 1e-3 for k in range(3))
+                    key = "own_frame" if own else "shared_frame"
+                    s[key + "_n"] += 1
+                    s[key + "_ok"] += gerr < 0.001
+                    s[key + "_err"] = max(s[key + "_err"], gerr)
+                    gerr_txt += f" frame={'own' if own else 'shared'}"
             if verbose:
                 lines.append(
-                    f"    geom[{gi}] @virt+0x{go:X}: +0x08 vb_self_ptr=0x{r['vb_self_ptr']:08X} ({_ok(self_ok)} this+0x50)  "
+                    f"    geom[{gi}] @virt+0x{go:X}: +0x08 vb_self_ptr=0x{r['vb_self_ptr']:08X} ({'inline this+0x50' if self_ok else 'out-of-line'})  "
                     f"+0x40 meshlet_info_ptr=0x{r['ml_info_ptr']:08X} {{meshlets={r['mi_meshlets']}, prims={r['mi_prims']}}} ({_ok(mi_ok)})"
                 )
                 lines.append(
-                    f"      VB: +0x58 elem=0x{r['vb_elem']:X} ({r['vb_elem']:,}) +0x5C bpe={r['vb_bpe']} +0x5E align={r['vb_align']} "
-                    f"+0x60 flags=0x{r['vb_flags']:08X} +0x68 phys=0x{r['vb_phys_ptr']:08X}  vb_bytes={r['vb_bytes']:,} "
+                    f"      VB grcBuffer @virt+0x{r['vb_off']:X}: +0x08 elem=0x{r['vb_elem']:X} ({r['vb_elem']:,}) +0x0C bpe={r['vb_bpe']} "
+                    f"+0x0E align={r['vb_align']} +0x10 flags=0x{r['vb_flags']:08X} +0x18 phys=0x{r['vb_phys_ptr']:08X}  vb_bytes={r['vb_bytes']:,} "
                     f"calc_end={r['vb_end_calc']:,} ({_ok(vb_ok)})  verts={nv}"
                 )
                 lines.append(

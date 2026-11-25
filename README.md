@@ -49,7 +49,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 
 | Script | Purpose |
 | :--- | :--- |
-| [tools/pso_decode.py](tools/pso_decode.py) | Full RAGE 9 PSO (`PSIN`/`LSCH`/`LENM`/`LSNS`/`LGID`/`LRSC`/`CHKS`) inspector, JSON decoder, and batch verifier (`scan`, `inspect`, `decode`, `verify`). |
+| [tools/pso_decode.py](tools/pso_decode.py) | Full RAGE 9 PSO (`PSIN`/`LSCH`/`LENM`/`LSNS`/`LGID`/`LRSC`/`CHKS`) inspector, JSON decoder, and batch verifier (`scan`, `inspect`, `decode`, `verify`). `scan` records per-PSO parse errors by kind and keeps going (`--json` stays a list; summary on stderr; `--errors-json` writes the full report). |
 | [tools/pso_inspect.py](tools/pso_inspect.py) | Lightweight RAGE 9 PSO section scanner. |
 | [tools/ytd_scan.py](tools/ytd_scan.py) | Scan `textures.rpf` for RAGE 9 `pgDictionary<grcTexture>` (`.ytd`) resources and export deswizzled (`ADDR_SW_4KB_S`) DX10 `.dds` textures (`extract-dds`). |
 | [tools/ttpf_inspect.py](tools/ttpf_inspect.py) | Summarize `.ttpf` (`RDS5`/`ETPF`) files, list textures, decompress `RDS5` streams, and export deswizzled (`4KB_S`/`64KB_S`) DX10 `.dds` textures (`extract-dds`). |

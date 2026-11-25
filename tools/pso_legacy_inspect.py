@@ -216,7 +216,8 @@ def parse_legacy_pso(raw: bytes) -> Dict[str, Any]:
         "stns": parse_stns(by["STNS"]),
     }
     psin = by["PSIN"]
-    info["psin"] = {"size": len(psin), "lead_pad_ok": psin[8:16] == bytes([PAD]) * 8}
+    info["psin"] = {"size": len(psin), "lead_pad_ok": psin[8:16] == bytes([PAD]) * 8,
+                    "gaps_pad_ok": _psin_gaps_ok(psin, info["pmap"]["entries"])}
     chks = by["CHKS"]
     if len(chks) == 20:
         total, csum, tag = struct.unpack_from(">II4s", chks, 8)
@@ -243,7 +244,16 @@ def parse_legacy_pso(raw: bytes) -> Dict[str, Any]:
 # Checks
 # ---------------------------------------------------------------------------
 
-def _psin_checks(info: Dict[str, Any], psin_bytes: Optional[bytes] = None) -> Tuple[bool, bool]:
+def _psin_gaps_ok(psin: bytes, entries: List[Dict[str, Any]]) -> bool:
+    """Every PSIN byte from +0x10 that no PMAP block covers is the 0x70 pad byte."""
+    covered = bytearray(len(psin))
+    for e in entries:
+        a, b = e["offset"], min(len(psin), e["offset"] + e["size"])
+        covered[a:b] = bytes([1]) * max(0, b - a)
+    return all(psin[i] == PAD for i in range(16, len(psin)) if not covered[i])
+
+
+def _psin_checks(info: Dict[str, Any]) -> Tuple[bool, bool]:
     """(all PMAP blocks lie inside PSIN, blocks start 16-aligned and in ascending order)."""
     size = info["psin"]["size"]
     ents = info["pmap"]["entries"]
@@ -319,6 +329,7 @@ def run_checks(info: Dict[str, Any]) -> Dict[str, bool]:
         "pmap_root_is_struct": root_ok,
         "pmap_blocks_inside_psin": inside,
         "pmap_blocks_aligned_ordered": ordered,
+        "psin_gaps_pad": info["psin"]["gaps_pad_ok"],
         "pmap_struct_blocks_whole": blocks_mult,
         "psch_exact": ps["exact"],
         "psch_kinds_0_or_1": not ps["other"],
@@ -537,6 +548,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     ns_ids = Counter()
     sref = Counter()
     enum_unk = Counter()
+    enum_unk_psos: set = set()
     anon_unk01 = Counter()
     uniq: Dict[str, set] = {"struct": set(), "enum": set(), "member": set(), "enum_value": set()}
     tot: Counter = Counter()
@@ -590,6 +602,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         for e in info["psch"]["enums"]:
             for v in e["values"]:
                 enum_unk[f"0x{v['pad']:08X}"] += 1
+                if v["pad"]:
+                    enum_unk_psos.add(off)
         for st in info["psch"]["structs"]:
             anon_unk01[("anon" if st["name_hash"] == ANON_HASH else "named", st["unk_01"])] += 1
     ok_all = n - errors
@@ -603,7 +617,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
           + ", ".join(f"{h32(h)}={c}" for h, c in sorted(root_hashes.items(), key=lambda kv: (-kv[1], kv[0]))) + ")")
     print("STNS namespace ids: " + ", ".join(f"0x{k:04X}={v}" for k, v in sorted(ns_ids.items())))
     print("Struct records by (name, unk_01): " + ", ".join(f"{k[0]}/{k[1]}={v}" for k, v in sorted(anon_unk01.items())))
-    print("Enum value +0x04 field: " + ", ".join(f"{k}={v}" for k, v in sorted(enum_unk.items())))
+    print("Enum value +0x04 field: " + ", ".join(f"{k}={v}" for k, v in sorted(enum_unk.items()))
+          + "; non-zero in PSO(s): " + (", ".join(f"0x{o:08X}" for o in sorted(enum_unk_psos)) or "-"))
     print("0x0C member refs by (sub_type, kind): " + ", ".join(f"0x{k[0]:02X} {k[1]}={v}" for k, v in sorted(sref.items())))
     print("PSCH member (type/sub_type) histogram:")
     for (t, s), c in sorted(mtypes.items()):

@@ -110,6 +110,11 @@ class ParseTests(unittest.TestCase):
         info = L.parse_legacy_pso(legacy_pso(bad_psig=True))
         self.assertFalse(info["checks"]["psig_count_eq_psch_count"])
 
+    def test_psin_gap_not_pad_detected(self):
+        raw = bytearray(legacy_pso())
+        raw[0x16] = 0x00  # inside the 'p' gap after the 6-byte text block at PSIN+0x10
+        self.assertFalse(L.parse_legacy_pso(bytes(raw))["checks"]["psin_gaps_pad"])
+
     def test_rage9_is_not_legacy(self):
         with self.assertRaisesRegex(ValueError, "Not a legacy"):
             L.parse_legacy_pso(rage9_pso())
@@ -151,7 +156,7 @@ class CliTests(unittest.TestCase):
             rc, out = self._run(["inspect", path, "--members"])
             self.assertEqual(rc, 0)
             self.assertIn("PSCH: 2 entries = 1 structs (7 members), 1 enums (3 values)", out)
-            self.assertIn("Checks: 28/28 passed", out)
+            self.assertIn("Checks: 29/29 passed", out)
 
 
 if __name__ == "__main__":

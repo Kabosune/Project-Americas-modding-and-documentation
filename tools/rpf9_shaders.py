@@ -208,8 +208,8 @@ def _verify(data, examples: int = 2):
         sgd5.append(i)
         pos = i + 1
     aligned = [o for o in sgd5 if o % 0x1000 == 0]
-    first = f"0x{sgd5[0]:X}" if sgd5 else "-"
-    print(f"SGD5 magic: {len(sgd5)} occurrences, {len(aligned)} 4KiB-aligned, first @ {first}")
+    shown = ", ".join(f"0x{o:X}" for o in sgd5[:8]) + (" ..." if len(sgd5) > 8 else "")
+    print(f"SGD5 magic: {len(sgd5)} occurrences, {len(aligned)} 4KiB-aligned, @ {shown or '-'}")
 
     # Raw marker hits vs. accepted records (framing checks).
     markers = 0

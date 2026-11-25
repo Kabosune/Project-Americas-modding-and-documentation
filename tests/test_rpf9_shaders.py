@@ -109,7 +109,7 @@ class TestRpf9Shaders(unittest.TestCase):
             rpf9_shaders._verify(fv, examples=1)
         out = buf.getvalue()
         self.assertIn("key_id(+0x28)=0xDA72573E", out)
-        self.assertIn("SGD5 magic: 1 occurrences, 1 4KiB-aligned, first @ 0x1000", out)
+        self.assertIn("SGD5 magic: 1 occurrences, 1 4KiB-aligned, @ 0x1000", out)
         self.assertIn("accepted SGD5 records: 3", out)
         self.assertIn("inflate -> DXBC of declared size: 2/3", out)
         self.assertIn("CS_Broken_0003_Wrapped", out)

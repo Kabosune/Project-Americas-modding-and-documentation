@@ -13,9 +13,11 @@ against GTA VI RPF9 archives (no executables or DLLs touched):
   3. 64-bit atHash64            : MurmurHash3_x64_128(s.lower().encode('utf-8'), seed=0).h1
                                   Used for 0x4F ATHASHSTRING64 fields in PSO and 0DRP assets.
 
-Dynamically harvests plaintext identifiers on the fly from d:\\Games\\GTA6 archives
-(XMLs, shaders, textures, clips, drawables, PSO strings) and caches only in %TEMP%
-(or in-memory). No game text dumps are stored in the repository.
+Dynamically harvests plaintext identifiers on the fly from the game archives
+(--game-dir, default env GTA6_DIR else D:\\Games\\GTA6: XMLs, shaders, textures, clips,
+drawables, PSO strings) and caches them outside the repo in
+D:\\GTA6-work\\hash_resolver\\gta6_hash_cache.json (or in-memory with --no-cache).
+No game text dumps are stored in the repository.
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ import os
 import re
 import struct
 import sys
-import tempfile
 import zlib
 from collections import Counter
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -36,6 +37,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+import gta6_paths  # noqa: E402
 import pso_decode  # noqa: E402
 import script_inspect  # noqa: E402
 import awc_inspect  # noqa: E402
@@ -359,6 +361,7 @@ class HashDatabase:
         return self.awc29.get(h29 & 0x1FFFFFFF)
 
     def save_cache(self, cache_path: str) -> None:
+        gta6_paths.ensure_parent_dir(cache_path)
         payload = {
             "sources": self.sources,
             "strings": sorted(self.all_strings),
@@ -374,7 +377,8 @@ class HashDatabase:
 
 
 def default_cache_path() -> str:
-    return os.path.join(tempfile.gettempdir(), "gta6_hash_cache.json")
+    """D:\\GTA6-work\\hash_resolver\\gta6_hash_cache.json (outside the repo and game dir)."""
+    return gta6_paths.default_out_dir("hash_resolver", "gta6_hash_cache.json")
 
 
 # --- Archive Harvesters ---
@@ -1225,14 +1229,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description="RAGE 9 (GTA VI) JOAAT / MurmurHash3 Hash Harvester & Resolver"
     )
-    ap.add_argument("--game-dir", default=r"d:\Games\GTA6", help="Path to GTA VI game directory (default: d:\\Games\\GTA6)")
-    ap.add_argument("--cache", default=None, help="Path to temporary hash cache JSON (default: %%TEMP%%\\gta6_hash_cache.json)")
+    gta6_paths.add_game_dir_arg(ap)
+    ap.add_argument("--cache", default=None, metavar="PATH",
+                    help=f"Path to hash cache JSON (default: {default_cache_path()})")
     ap.add_argument("--no-cache", action="store_true", help="Ignore existing cache and harvest fresh in memory")
     ap.add_argument("--fast", action="store_true", help="Use smaller sample windows for faster harvesting")
 
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_harv = sub.add_parser("harvest", help="Dynamically harvest plaintext identifiers from GTA VI archives into %%TEMP%% cache")
+    p_harv = sub.add_parser("harvest", help="Dynamically harvest plaintext identifiers from GTA VI archives into the hash cache")
     p_harv.add_argument("--no-save", action="store_true", help="Do not write cache file to disk")
 
     p_pso = sub.add_parser("resolve-pso", help="Resolve LSCH/LENM/string hashes in RAGE 9 PSIN or 0DRP PSOs")

@@ -46,3 +46,10 @@ The owner asked for a single-player time/weather control mod on Fireball. Scope 
 - **T034 merged.** `state_scan_diff.py` (`info`, `weather`, `clock`), 7 synthetic tests. A Fireball-only snapshot is too slow: a guarded read cost 1,257 ns (VirtualQuery per u32, scratch benchmark), so a `.data` snapshot (17.8 M u32) would take ≥22 s. Snapshots therefore come from a new VIctory diagnostics hook.
 - **Outside this repo (branches, not merged anywhere):** VIctory `claude-lead/state-snapshot` (`VICTORY_SNAPSHOT=<dir>`, diagnostics feature, clippy clean). fireball-core `claude-lead/time-weather`: `time_weather.fbplugin.dll` (hotkeys + F8 control window), `plugins/time_weather.py` reference, `state_scan.fbplugin.dll` research helper, CTest `fireball_plugin_examples_native` + 6 Python tests, all passing.
 - **Rows added:** T036 (live scan session, needs the owner at the keyboard). T035 (doc) stays blocked on T036.
+
+## Swarm run 2, wave 1 (prep) — claude-lead (2026-11-24)
+Did T032 myself (hot files) before launching any workers, as the owner asked.
+
+- **T032 done on main.** `hash_resolver.py`: `--cache` default `%TEMP%\gta6_hash_cache.json` → `D:\GTA6-work\hash_resolver\gta6_hash_cache.json` (`gta6_paths.default_out_dir`; `save_cache` creates the parent dir through `ensure_parent_dir`, which refuses paths inside the game dir). `--game-dir` now comes from `gta6_paths.add_game_dir_arg` and honours `GTA6_DIR`. Dropped `import tempfile`. `world_linker` follows automatically through `default_cache_path()`. `docs/resolved_schemas.md` lines 54/68/232 updated. I skipped the optional `gta6_paths` helpers because no tool needs them yet.
+- **Checks.** Test list (9 modules incl. `test_state_scan_diff`): 86 tests OK. `hash_resolver.py --fast harvest` wrote `D:\GTA6-work\hash_resolver\gta6_hash_cache.json` (3,944,192 B, 242,795 unique strings in that `--fast` run). `lookup CMapData` runs without the game.
+- **Follow-up row added:** T037. The `resolved_schemas.md` §2.1 harvest table leaves out the `exe_rdata:game_scarlett_master.exe` source (+106,603 strings in the `--fast` run).

@@ -51,7 +51,7 @@ Across all `data.rpf` `0x4F` fields, `MurmurHash3_x64_128(s.lower(), 0).h1` reso
 
 ### 2.1 Dynamic Harvester (`tools/hash_resolver.py harvest`)
 
-No copyrighted string dumps are stored in this repository. Running `harvest` dynamically extracts **139,198 unique strings** (`139,196` `atLiteralStringHash`, `138,130` `atStringHash`, `138,122` 29-bit AWC IDs, `138,132` `atHash64`) into `%TEMP%\gta6_hash_cache.json`:
+No copyrighted string dumps are stored in this repository. Running `harvest` dynamically extracts **139,198 unique strings** (`139,196` `atLiteralStringHash`, `138,130` `atStringHash`, `138,122` 29-bit AWC IDs, `138,132` `atHash64`) into `D:\GTA6-work\hash_resolver\gta6_hash_cache.json` (the `--cache` default; `--no-cache` keeps everything in memory):
 
 | Harvest Source | Unique Strings Added | Extraction Method |
 | :--- | ---: | :--- |
@@ -65,7 +65,7 @@ No copyrighted string dumps are stored in this repository. Running `harvest` dyn
 | `anim:anim.rpf` | 1,199 | Sampled `crClipDictionary` paths & `@`-split tokens |
 | `drawables:levels.rpf` | 374 | Sampled `.#dr`/`.#dd`/`.#ft`/`.#bn`/`.#td` names + stems |
 | `drawables:shared_minigame000.rpf` | 112 | Sampled `.#dr`/`.#dd`/`.#ft` names + stems |
-| **Total** | **139,198** | Cached transiently in `%TEMP%` only |
+| **Total** | **139,198** | Cached outside the repo in `D:\GTA6-work\hash_resolver\` only |
 
 ### 2.2 Resolution Hit Rates Across Archives
 
@@ -229,7 +229,8 @@ Root `0xC182020B` (`199` structs, `34` enums, `120` blocks) is the largest PSO i
 ## 4. CLI Usage ([tools/hash_resolver.py](../tools/hash_resolver.py))
 
 ```powershell
-# 1. Dynamically harvest plaintext identifiers from d:\Games\GTA6 into %TEMP%\gta6_hash_cache.json
+# 1. Harvest plaintext identifiers from --game-dir (default: env GTA6_DIR, else D:\Games\GTA6)
+#    into D:\GTA6-work\hash_resolver\gta6_hash_cache.json (override with --cache PATH)
 python tools/hash_resolver.py harvest
 
 # 2. Compute all RAGE 9 hashes for arbitrary strings or reverse-lookup hex hashes

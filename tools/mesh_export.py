@@ -760,6 +760,20 @@ def cmd_ybn(args):
 # 3. Raytracing BVH4 BLAS (core_bvh4.rpf — 0x81020006)
 # ---------------------------------------------------------------------------
 
+def predict_qexp(bmin, bmax) -> list:
+    """Predicted BLAS quant_exponents[0..2] (docs/geometry_and_bounds.md section 3.3):
+    143 - e where r = m * 2^e, 0.5 <= m < 1 (math.frexp; i.e. 142 - floor(log2(r))), with
+    r = max(|min|, |max|) when the axis range contains 0, else the half-extent; 0x7F when r == 0."""
+    out = []
+    for k in range(3):
+        if bmin[k] <= 0.0 <= bmax[k]:
+            r = max(abs(bmin[k]), abs(bmax[k]))
+        else:
+            r = (bmax[k] - bmin[k]) * 0.5
+        out.append(0x7F if r <= 0.0 else 143 - math.frexp(r)[1])
+    return out
+
+
 def parse_bvh4_resource(virt: bytes, phys: bytes):
     if len(virt) < 0xD0:
         return None
@@ -821,16 +835,7 @@ def parse_bvh4_resource(virt: bytes, phys: bytes):
             rem -= cnt
             stripe_idx += 1
 
-        # Verify quant_exponents formula: 143 - e with r = m * 2^e, 0.5 <= m < 1 (frexp, i.e.
-        # 142 - floor(log2(r))); r = max(|min|, |max|) when the axis range contains 0, else the
-        # half-extent (see docs/geometry_and_bounds.md section 3.3)
-        qexp_pred = []
-        for k in range(3):
-            if bmin[k] <= 0.0 <= bmax[k]:
-                m = max(abs(bmin[k]), abs(bmax[k]))
-            else:
-                m = (bmax[k] - bmin[k]) * 0.5
-            qexp_pred.append(0x7F if m <= 0.0 else (143 - math.frexp(m)[1]))
+        qexp_pred = predict_qexp(bmin, bmax)
 
         num_levels = struct.unpack_from("<I", phys, phys_cur + data_end - 4)[0] if (phys_cur + data_end <= len(phys)) else 0
 

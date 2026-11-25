@@ -805,11 +805,16 @@ def parse_bvh4_resource(virt: bytes, phys: bytes):
             rem -= cnt
             stripe_idx += 1
 
-        # Verify quant_exponents formula: 127 + 16 - ceil(log2(half_extent))
+        # Verify quant_exponents formula: 143 - e with r = m * 2^e, 0.5 <= m < 1 (frexp, i.e.
+        # 142 - floor(log2(r))); r = max(|min|, |max|) when the axis range contains 0, else the
+        # half-extent (see docs/geometry_and_bounds.md section 3.3)
         qexp_pred = []
         for k in range(3):
-            m = (bmax[k] - bmin[k]) * 0.5
-            qexp_pred.append(0x7F if m <= 0.0 else (127 + 16 - math.ceil(math.log2(m))))
+            if bmin[k] <= 0.0 <= bmax[k]:
+                m = max(abs(bmin[k]), abs(bmax[k]))
+            else:
+                m = (bmax[k] - bmin[k]) * 0.5
+            qexp_pred.append(0x7F if m <= 0.0 else (143 - math.frexp(m)[1]))
 
         num_levels = struct.unpack_from("<I", phys, phys_cur + data_end - 4)[0] if (phys_cur + data_end <= len(phys)) else 0
 
@@ -1214,7 +1219,7 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
     s = {"blases": 0, "magic_ok": 0, "payload_ok": 0, "prim_span_ok": 0, "stripe_region_ok": 0,
          "box16_zero": 0, "tail_zero": 0, "tail16_zero": 0, "qexp_axes": 0, "qexp_axes_ok": 0,
          "qexp_blas_ok": 0, "levels_ok": 0, "tri_nodes": 0, "prim0_unused": 0, "prim1_unused": 0,
-         "flag80_iff_pair": 0, "prim_span_m12": 0}
+         "flag80_iff_pair": 0, "prim_span_m12": 0, "prim_span_lvl_rule": 0}
     cur = 0
     for b in res["blases"]:
         s["blases"] += 1
@@ -1270,6 +1275,7 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
         s["prim1_unused"] += single
         s["flag80_iff_pair"] += flag_pair_match
         s["prim_span_m12"] += b["prim_span"] == 8 * b["slot_count"] - 12
+        s["prim_span_lvl_rule"] += b["prim_span"] == 8 * b["slot_count"] - 4 - 8 * (b["num_levels"] // 8)
         _merge(s, {"node_flags": flags})
         if verbose:
             lines.append(
@@ -1286,7 +1292,7 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
             lines.append(
                 f"      box16_region_nonzero={box16_nz}B  stripe_meta+0..16_nonzero={tail16_nz}B  "
                 f"stripe_tail_nonzero={tail_nz}B  level_table={lt_end - lt}B num_levels={n_lv} ({_ok(levels_ok)})  "
-                f"qexp={b['qexp']} pred(half-extent)={b['qexp_pred']} axes_ok={axes_ok}/3"
+                f"qexp={b['qexp']} pred={b['qexp_pred']} axes_ok={axes_ok}/3"
             )
             lines.append(
                 f"      node flags={{{', '.join(f'0x{k:02X}:{v}' for k, v in sorted(flags.items()))}}}  "

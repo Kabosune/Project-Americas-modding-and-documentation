@@ -12,13 +12,14 @@ Subcommands:
   dlc-tree        GDK identity, layout chunks, all RPF9 archives (header only), pack .ttpf files.
   datafile-types  CDataFileMgr `<fileType>` values from unencrypted zlib XMLs.
   stores-crossref Streaming `*Store` names (43 = 36 run starts + 7 tail-merged), derived
-                  from `exe_addrmap.py stores` when the exe is present.
+                  in-process from `exe_addrmap.store_map` (names via `exe_inspect.store_name_rvas`)
+                  when the exe is present; no pre-generated `stores.csv` is needed.
   mod-check       Short modding-readiness summary.
 
 The XML scan reuses `doc_verify_rpf9.iter_zlib_streams` / `xml_root` (streamed,
 UTF-8-BOM aware), so its counts match `doc_verify_rpf9.py zlib-scan` over the same
 archives. Store names, tail-merge offsets and the store -> extension pairing come
-from `exe_addrmap.py` (`cmd_stores`, `STORE_EXT_HYPOTHESES`).
+from `exe_addrmap.py` (`store_map`, `STORE_EXT_HYPOTHESES`).
 
 Read-only: nothing is written inside --game-dir. Python 3 standard library only.
 """
@@ -26,9 +27,7 @@ Read-only: nothing is written inside --game-dir. Python 3 standard library only.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import csv
-import io
 import os
 import re
 import struct
@@ -67,7 +66,7 @@ RE_FILENAME = re.compile(r"<filename>\s*([^<]+?)\s*</filename>")
 # 43 store names = 36 run-start strings (the 37 `^...Store$` run starts minus
 # `RemoveFromStore`, which is not a store) + 7 tail-merged names that code references
 # at an offset into a longer run start (docs/executable_scarlett.md section 5).
-# With the exe present, `stores-crossref` takes the names from `exe_addrmap.cmd_stores`
+# With the exe present, `stores-crossref` takes the names from `exe_addrmap.store_map`
 # and this table only supplies the group / archive / format columns.
 #
 # group: subsystem grouping used in docs/executable_scarlett.md section 5 (by name only).
@@ -159,19 +158,18 @@ class StoreRow(NamedTuple):
     evidence: str
 
 
-def exe_store_rows(game_dir: str, out_dir: str) -> Optional[Tuple[List[StoreRow], List[str]]]:
-    """Run `exe_addrmap.py stores` in-process; return its rows and summary lines (None if no exe)."""
+def exe_store_rows(game_dir: str) -> Optional[Tuple[List[StoreRow], List[str]]]:
+    """Store rows and summary lines from `exe_addrmap.store_map` in-process (None if no exe).
+
+    Same rows/evidence as `exe_addrmap.py stores` (names via `exe_inspect.store_name_rvas`);
+    no `stores.csv` is written or read.
+    """
     exe = os.path.join(game_dir, exe_addrmap.EXE_NAME)
     if not os.path.isfile(exe):
         return None
-    sub_out = os.path.join(out_dir, "exe_addrmap")
-    ns = argparse.Namespace(game_dir=game_dir, exe=exe, out=sub_out, verbose=False, leaf_sources=None)
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        exe_addrmap.cmd_stores(ns)
-    summary = [ln for ln in buf.getvalue().splitlines() if ln.startswith(("Stores:", "Extension links:"))]
-    with open(os.path.join(sub_out, "stores.csv"), newline="", encoding="utf-8") as f:
-        raw = [(r["store"], int(r["name_string_rva"], 16), r["evidence"]) for r in csv.DictReader(f)]
+    map_rows, _reg = exe_addrmap.store_map(exe_addrmap.AddrImage(exe))
+    summary = exe_addrmap.store_summary_lines(map_rows)
+    raw = [(r[0], r[1], r[6]) for r in map_rows]
     rva_of = {s: rva for s, rva, _ in raw}
     rows: List[StoreRow] = []
     for s, rva, ev in raw:
@@ -447,7 +445,8 @@ def cmd_datafile_types(args: argparse.Namespace) -> int:
 
 
 def cmd_stores_crossref(args: argparse.Namespace) -> int:
-    got = exe_store_rows(args.game_dir, gta6_paths.ensure_out_dir(args.out, args.game_dir))
+    gta6_paths.ensure_out_dir(args.out, args.game_dir)
+    got = exe_store_rows(args.game_dir)
     if got is None:
         print(f"(exe not found under {args.game_dir}; using the static 43-name table)")
         rows, summary = static_store_rows(), []

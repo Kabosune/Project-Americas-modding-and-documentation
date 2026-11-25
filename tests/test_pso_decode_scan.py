@@ -13,6 +13,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
@@ -98,17 +99,26 @@ class ScanErrorTests(unittest.TestCase):
 
 
 class CmdScanTests(unittest.TestCase):
-    def _run(self, data: bytes, as_json: bool) -> str:
+    def _run_full(self, data: bytes, as_json: bool, errors_json: bool = False) -> tuple:
+        """Returns (stdout, stderr, parsed --errors-json report or None)."""
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "fake.rpf")
             with open(path, "wb") as f:
                 f.write(data)
-            args = argparse.Namespace(rpf=path, max_mb=0, limit=0, json=as_json)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
+            ej = os.path.join(td, "errs.json") if errors_json else None
+            args = argparse.Namespace(rpf=path, max_mb=0, limit=0, json=as_json, errors_json=ej)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = pso_decode.cmd_scan(args)
             self.assertEqual(rc, 0)
-            return buf.getvalue()
+            report = None
+            if ej:
+                with open(ej, encoding="utf-8") as f:
+                    report = json.load(f)
+            return out.getvalue(), err.getvalue(), report
+
+    def _run(self, data: bytes, as_json: bool) -> str:
+        return self._run_full(data, as_json)[0]
 
     def test_text_reports_and_continues(self):
         data, offs = fake_archive(valid_pso(), no_lsch_pso(), valid_pso())
@@ -120,17 +130,43 @@ class CmdScanTests(unittest.TestCase):
         self.assertIn("Parse errors: 1 PSO(s) failed to parse", out)
         self.assertIn("     1  ValueError: Missing required section LSCH", out)
 
-    def test_json_with_errors(self):
+    def test_json_with_errors_stays_a_list(self):
         data, offs = fake_archive(valid_pso(), no_lsch_pso())
-        d = json.loads(self._run(data, True))
-        self.assertEqual(sorted(d), ["parse_errors", "psos"])
-        self.assertEqual(len(d["psos"]), 1)
-        self.assertEqual(sorted(d["psos"][0]), sorted(
+        out, err, report = self._run_full(data, True, errors_json=True)
+        d = json.loads(out)
+        self.assertIsInstance(d, list)
+        self.assertEqual(len(d), 1)
+        self.assertEqual(sorted(d[0]), sorted(
             ["index", "offset", "size", "root_id", "root_struct", "structs", "enums", "blocks", "guids", "namespaces"]))
-        pe = d["parse_errors"]
-        self.assertEqual(pe["count"], 1)
-        self.assertEqual(pe["by_kind"], {"ValueError: Missing required section LSCH": 1})
-        self.assertEqual(pe["errors"][0]["offset"], f"0x{offs[1]:08X}")
+        self.assertIn("Parse errors: 1 PSO(s) failed to parse", err)
+        self.assertIn("     1  ValueError: Missing required section LSCH", err)
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["by_kind"], {"ValueError: Missing required section LSCH": 1})
+        self.assertEqual(report["errors"][0]["offset"], f"0x{offs[1]:08X}")
+        self.assertEqual(report["errors"][0]["index"], 2)
+
+    def test_errors_json_empty_report(self):
+        data, _ = fake_archive(valid_pso())
+        _, _, report = self._run_full(data, False, errors_json=True)
+        self.assertEqual(report, {"count": 0, "by_kind": {}, "errors": []})
+
+    def test_errors_json_cli_bare_flag_and_guard(self):
+        # Bare --errors-json resolves under D:\GTA6-work\pso_decode; a path in the game dir is refused.
+        ns = argparse.Namespace(cmd="scan", game_dir=r"C:\nonexistent-game", rpf=r"C:\x\data.rpf", errors_json="")
+        with unittest.mock.patch.object(pso_decode.gta6_paths, "ensure_parent_dir", lambda p, gd=None: p):
+            pso_decode._resolve_cli_paths(ns)
+        self.assertEqual(ns.errors_json, os.path.join(pso_decode.gta6_paths.default_out_dir("pso_decode"),
+                                                      "data_scan_errors.json"))
+        ns = argparse.Namespace(cmd="scan", game_dir=r"C:\nonexistent-game", rpf=r"C:\x\data.rpf",
+                                errors_json=r"C:\nonexistent-game\e.json")
+        with self.assertRaises(SystemExit):
+            pso_decode._resolve_cli_paths(ns)
+
+    def test_text_errors_on_stdout_not_stderr(self):
+        data, _ = fake_archive(valid_pso(), no_lsch_pso())
+        out, err, _ = self._run_full(data, False)
+        self.assertIn("Parse errors: 1", out)
+        self.assertEqual(err, "")
 
     def test_json_without_errors_is_plain_list(self):
         data, _ = fake_archive(valid_pso(), valid_pso())

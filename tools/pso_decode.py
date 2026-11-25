@@ -847,30 +847,37 @@ def error_summary(errors: List[Dict[str, Any]]) -> Dict[str, int]:
     return dict(sorted(c.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
+def error_report(errors: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The --errors-json document: {count, by_kind, errors}."""
+    return {"count": len(errors), "by_kind": error_summary(errors), "errors": errors}
+
+
+def _print_error_summary(errors: List[Dict[str, Any]], file=None) -> None:
+    print(f"Parse errors: {len(errors)} PSO(s) failed to parse (scan continued):", file=file)
+    for kind, n in error_summary(errors).items():
+        print(f"  {n:6,d}  {kind}", file=file)
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     rows, errors = scan_rows(iter_rpf_psos(args.rpf, args.max_mb, args.limit),
                              emit=None if args.json else print)
+    errors_json = getattr(args, "errors_json", None)
+    if errors_json:
+        with open(errors_json, "w", encoding="utf-8") as f:
+            json.dump(error_report(errors), f, indent=2)
+            f.write("\n")
     if args.json:
-        # Without parse errors the output is the same top-level list as before.
-        # With errors it becomes {"psos": <that list>, "parse_errors": {...}}.
-        if not errors:
-            print(json.dumps(rows, indent=2))
-        else:
-            out = {
-                "psos": rows,
-                "parse_errors": {
-                    "count": len(errors),
-                    "by_kind": error_summary(errors),
-                    "errors": errors,
-                },
-            }
-            print(json.dumps(out, indent=2))
-        return 0
-    print(f"\nFound {len(rows)} complete RAGE 9 PSO files in {args.rpf}.")
-    if errors:
-        print(f"Parse errors: {len(errors)} PSO(s) failed to parse (scan continued):")
-        for kind, n in error_summary(errors).items():
-            print(f"  {n:6,d}  {kind}")
+        # stdout is always the same top-level list of parsed-PSO rows; parse
+        # errors never change its shape (summary -> stderr, details -> --errors-json).
+        print(json.dumps(rows, indent=2))
+        if errors:
+            _print_error_summary(errors, file=sys.stderr)
+    else:
+        print(f"\nFound {len(rows)} complete RAGE 9 PSO files in {args.rpf}.")
+        if errors:
+            _print_error_summary(errors)
+    if errors_json:
+        print(f"Wrote parse-error report ({len(errors)} error(s)) to {errors_json}", file=sys.stderr)
     return 0
 
 
@@ -1041,6 +1048,11 @@ def _resolve_cli_paths(args: argparse.Namespace) -> None:
     gd = args.game_dir
     if args.cmd == "scan":
         args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_REL)
+        if args.errors_json is not None:
+            if args.errors_json == "":  # bare --errors-json
+                stem = os.path.splitext(os.path.basename(args.rpf))[0]
+                args.errors_json = os.path.join(gta6_paths.default_out_dir(TOOL), f"{stem}_scan_errors.json")
+            gta6_paths.ensure_parent_dir(args.errors_json, gd)
     elif args.cmd in ("inspect", "decode"):
         if not args.input and args.offset is None:
             sys.exit(f"error: {args.cmd}: give an input file, or --offset into <game-dir>\\{DEFAULT_REL}")
@@ -1066,8 +1078,11 @@ def main() -> int:
     p_scan.add_argument("rpf", nargs="?", help=arch_help)
     p_scan.add_argument("--max-mb", type=int, default=32, help="Max MB to scan (0 = entire file)")
     p_scan.add_argument("--limit", type=int, default=25, help="Max PSO files to list (0 = unlimited)")
-    p_scan.add_argument("--json", action="store_true", help="Output JSON: a list of PSO rows; if any PSO fails to parse, "
-                        "an object {psos: [rows], parse_errors: {count, by_kind, errors}}")
+    p_scan.add_argument("--json", action="store_true", help="Output JSON: a list of parsed-PSO rows (shape never changes; "
+                        "a parse-error summary goes to stderr)")
+    p_scan.add_argument("--errors-json", nargs="?", const="", default=None, metavar="PATH",
+                        help="Also write the parse-error report {count, by_kind, errors} as JSON "
+                        f"(bare flag: {gta6_paths.default_out_dir(TOOL)}\\<archive>_scan_errors.json)")
     gta6_paths.add_game_dir_arg(p_scan, suppress=True)
     p_scan.set_defaults(func=cmd_scan)
 

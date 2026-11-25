@@ -9,6 +9,7 @@ fragment resources (.yft / gtaFragType) from unencrypted RPF9 archives in the ga
   - inspect : Dump full gtaFragType hierarchy: header, phArchetypeDamp, rmcDrawable,
               crSkeletonData, fragTypeGroup tree, fragTypeChild / phBoundComposite bounds,
               bgPaneModelInfoBase glass panes, HWGV/CWGV vehicle windows, and vehicle part links.
+  - verify  : Print the raw header/group/child/HWGV facts that docs/fragments_yft.md cites.
   - export  : Export structured JSON hierarchy summary + combined drawable (.obj) +
               transformed phBoundComposite collision mesh (.obj) to an output directory.
 """
@@ -1257,6 +1258,157 @@ def cmd_export(args):
         print(f"Exported bounds  : {bnd_path} ({len(frag['children'])} children, {bv:,} verts, {bf:,} faces, oob={boob})")
 
 
+def _hist(values) -> str:
+    """Render a Counter as '{value: count, ...}' sorted by descending count."""
+    c = Counter(values)
+    items = sorted(c.items(), key=lambda kv: (-kv[1], str(kv[0])))
+    return "{" + ", ".join(f"{k}: {v}" for k, v in items) + "}"
+
+
+def _hx(v: int, width: int = 8) -> str:
+    return "0x" + format(v, f"0{width}X")
+
+
+def cmd_verify(args):
+    """Print the raw facts docs/fragments_yft.md claims for one .yft (header, groups, children, ...)."""
+    off = int(args.offset, 0)
+    with open(args.rpf, "rb") as f:
+        virt, phys, cmeta = read_rsc_full(f, off, read_phys=True)
+    if not virt:
+        sys.exit(f"Error: no valid RSC resource at 0x{off:X}")
+    frag = parse_gta_frag_type(virt, phys, decode_mesh=True, decode_bounds=False, verify_skel=True)
+    if not frag:
+        sys.exit(f"Error: resource at 0x{off:X} is not a RAGE 9 gtaFragType (.yft)")
+
+    def u64(o):
+        return struct.unpack_from("<Q", virt, o)[0]
+
+    bones = frag["skeleton"]["bones"] if frag["skeleton"] else []
+    nb = len(bones)
+    gs = frag["groups"]
+    chs = frag["children"]
+    a = frag["archetype"]
+
+    print(f"=== verify .yft @ 0x{off:010X}: {frag['name']} [{frag['kind']}] ===")
+    # -- header -------------------------------------------------------------
+    same = (cmeta["virt_chunks"] == cmeta["blockmap_virt_chunks"]
+            and cmeta["phys_chunks"] == cmeta["blockmap_phys_chunks"])
+    print(f"[hdr] virt=0x{len(virt):X} ({len(virt):,}B)  phys=0x{len(phys):X} ({len(phys):,}B)  "
+          f"chunks virt={cmeta['virt_chunks']} phys={cmeta['phys_chunks']}  "
+          f"blockMap@0x{voff(u64(0x08)):X} +0x08=(v={cmeta['blockmap_virt_chunks']}, p={cmeta['blockmap_phys_chunks']})  "
+          f"chunks==blockMap: {same}")
+    print("[hdr] ptrs " + " ".join(f"+0x{o:02X}=0x{u64(o):X}"
+                                   for o in (0x08, 0x10, 0x18, 0x20, 0x28, 0x38, 0x90, 0x98, 0xA8, 0xF0)))
+    print(f"[hdr] +0x30 u16[4]={struct.unpack_from('<4H', virt, 0x30)}")
+    cg_w = struct.unpack_from("<I", virt, 0x6C)[0]
+    root_bone = bones[0]["name"] if bones else ""
+    print(f"[hdr] +0x6C origCG.w={_hx(cg_w)}  joaat(bone[0]={root_bone!r})={_hx(joaat(root_bone))}  "
+          f"match={bool(root_bone) and joaat(root_bone) == cg_w}")
+    ub = frag["cg_unbroken"]
+    print(f"[hdr] +0x70 unbrokenCG=({ub[0]:+.3f},{ub[1]:+.3f},{ub[2]:+.3f})  nonzero={any(x != 0 for x in ub)}")
+    b8 = struct.unpack_from("<II", virt, 0xB8)
+    grav = struct.unpack_from("<f", virt, 0xD0)[0]
+    grav_raw = struct.unpack_from("<I", virt, 0xD0)[0]
+    d8 = struct.unpack_from("<HH", virt, 0xD8)
+    u100 = struct.unpack_from("<I", virt, 0x100)[0]
+    print(f"[hdr] +0xB8 u32[2]=({_hx(b8[0])}, {_hx(b8[1])})  +0xD0 gravity={grav:.4f} ({_hx(grav_raw)})  "
+          f"+0xD8 u16[2]=({_hx(d8[0], 4)}, {_hx(d8[1], 4)})  +0x100 u32={u100}  bones={nb}")
+    print(f"[hdr] +0x90 undamaged_mats={frag['undamaged_matrices_count']}  "
+          f"equals bones: {frag['undamaged_matrices_count'] == nb}")
+
+    # -- archetype ----------------------------------------------------------
+    if a:
+        ao = a["off"]
+        inv = struct.unpack_from("<4f", virt, ao + 0x50)
+        bp = u64(ao + 0x20)
+        btype = virt[voff(bp) + 0x10] if is_vptr(bp) and voff(bp) + 0x11 <= len(virt) else -1
+        iner = a["ang_inertia"]
+        inv_m = 1.0 / a["mass"] if a["mass"] else 0.0
+        print(f"[arch] @0x{ao:X} type={a['type']} name={a['name']!r} bounds@0x{voff(bp):X} bound_type={btype}  "
+              f"inertia=({iner[0]:.3f},{iner[1]:.3f},{iner[2]:.3f}) mass={a['mass']:.3f}  "
+              f"inv=({inv[0]:.3f},{inv[1]:.3f},{inv[2]:.3f}) inv_mass={inv[3]:.4f} (1/mass={inv_m:.4f})")
+
+    # -- groups -------------------------------------------------------------
+    if gs:
+        go = voff(u64(0x20))
+        flags1 = [struct.unpack_from("<I", virt, go + g["index"] * 0x70 + 4)[0] for g in gs]
+        print(f"[grp] n={len(gs)}  joaat(bone_name)==+0x08: {frag['joaat_matches']}/{len(gs)}  "
+              f"roots(parent=-1)={sum(1 for g in gs if g['parent'] == -1)}")
+        print(f"[grp] flags0 hist={_hist(_hx(g['flags0']) for g in gs)}")
+        print(f"[grp] flags1 hist={_hist(_hx(v) for v in flags1)}")
+        for key in ("strength", "force_trans_up", "force_trans_down", "min_damage_force",
+                    "damage_health", "weapon_health"):
+            print(f"[grp] {key} hist={_hist(g[key] for g in gs)}")
+        direct = Counter(g["parent"] for g in gs)
+        ncg_ok = sum(1 for g in gs if g["num_child_groups"] == direct.get(g["index"], 0))
+        fcg_ok = sum(1 for g in gs if (g["first_child_group"] == 0xFFFF) == (direct.get(g["index"], 0) == 0))
+        span = sum(max(0, g["end_child"] - g["first_child"]) for g in gs)
+        print(f"[grp] num_child_groups == #groups naming it parent: {ncg_ok}/{len(gs)}  "
+              f"first_child_group==0xFFFF iff leaf: {fcg_ok}/{len(gs)}  "
+              f"G[0].num_child_groups={gs[0]['num_child_groups']}  "
+              f"sum(end-first)={span} (children={frag['num_children']})")
+
+    # -- children -----------------------------------------------------------
+    if chs:
+        owner_ok = sum(1 for ch in chs if ch["owner_group"] < len(gs)
+                       and gs[ch["owner_group"]]["first_child"] <= ch["index"] < gs[ch["owner_group"]]["end_child"])
+        slots = a["bound_composite"]["num_children"] if a and a["bound_composite"] else 0
+        print(f"[ch] n={len(chs)}  child_id==index: {sum(1 for ch in chs if ch['child_id'] == ch['index'])}/{len(chs)}  "
+              f"owner_group range contains child: {owner_ok}/{len(chs)}")
+        print(f"[ch] composite ptr by index: {frag['bound_ptr_matches']}/{len(chs)}  "
+              f"by ptr: {frag['bound_ptr_found']}/{len(chs)}  composite slots={slots}")
+        print(f"[ch] bound types={_hist(ch['bound']['type_name'] for ch in chs if ch['bound'])}")
+        print(f"[ch] +0x1C flags hist={_hist(ch['child_flags'] for ch in chs)}")
+        print(f"[ch] +0x40 type_flags hist={_hist(_hx(ch['type_flags']) for ch in chs)}")
+        print(f"[ch] +0x44 include_flags hist={_hist(_hx(ch['include_flags']) for ch in chs)}")
+
+    # -- secondary bounds (+0x38) ------------------------------------------
+    sb = frag["secondary_bounds"]
+    if sb:
+        io = sb["items_off"]
+        types = []
+        for i in range(sb["count"]):
+            e = io + i * 0x30
+            if not io or e + 0x30 > len(virt):
+                break
+            bp = u64(e + 0x20)
+            if is_vptr(bp) and voff(bp) + 0x11 <= len(virt):
+                bt = virt[voff(bp) + 0x10]
+                types.append(BOUND_TYPE_NAMES.get(bt, f"Type{bt}"))
+        print(f"[sec] count={sb['count']}  entries (0x30 stride) with phBound* at +0x20: {len(types)}/{sb['count']}  "
+              f"types={_hist(types)}")
+
+    # -- vehicle glass ------------------------------------------------------
+    vh = frag["vgw_hdr"]
+    if vh:
+        ws = frag["vehicle_windows"]
+        print(f"[hwgv] @0x{vh['off']:X} win_hdr_size=0x{vh['win_hdr_size']:X} num={vh['num_windows']} "
+              f"total=0x{vh['total_size']:X}  CWGV magic ok: {sum(1 for w in ws if 'rows' in w)}/{len(ws)}")
+        spans = sorted((w["rel_off"], w.get("data_size", 0)) for w in ws)
+        fits = 0
+        for i, (ro, ds) in enumerate(spans):
+            nxt = spans[i + 1][0] if i + 1 < len(spans) else vh["total_size"]
+            if ro + 0x70 + ds <= nxt:
+                fits += 1
+        cid_ok = 0
+        for w in ws:
+            wo = vh["off"] + w["rel_off"]
+            if "rows" in w and struct.unpack_from("<H", virt, wo + 0x44)[0] == w["comp_id"]:
+                cid_ok += 1
+        print(f"[hwgv] rel_off+0x70+data_size <= next window/total_size: {fits}/{len(ws)}  "
+              f"comp_id < num_children: {sum(1 for w in ws if w['comp_id'] < len(chs))}/{len(ws)}  "
+              f"CWGV+0x44 == dir comp_id: {cid_ok}/{len(ws)}")
+
+    # -- drawable meshlets --------------------------------------------------
+    d = frag["drawable"]
+    if d and d["geoms"]:
+        geoms = d["geoms"]
+        print(f"[mesh] LOD0 geoms={len(geoms)}  ml_hdr0 hist={_hist(_hx(g['ml_hdr0']) for g in geoms)}  "
+              f"bit30: {sum(1 for g in geoms if g['ml_hdr0'] & 0x40000000)}/{len(geoms)}  "
+              f"bit31(u16 idx): {sum(1 for g in geoms if g['ml_hdr0'] & 0x80000000)}/{len(geoms)}  "
+              f"oob={sum(g['oob_indices'] for g in geoms)}")
+
+
 def resolve_paths(args) -> None:
     """Fill path defaults after parsing: archive under --game-dir, export --out, read-only guard."""
     args.rpf = gta6_paths.resolve_archive(args.rpf, args.game_dir, DEFAULT_REL)
@@ -1294,6 +1446,12 @@ def main():
     pi.add_argument("--no-mesh", action="store_true", help="Skip physical segment / drawable mesh decoding")
     gta6_paths.add_game_dir_arg(pi, suppress=True)
     pi.set_defaults(func=cmd_inspect)
+
+    pv = sub.add_parser("verify", help="Print the raw header/group/child/HWGV facts docs/fragments_yft.md cites")
+    pv.add_argument("rpf", nargs="?", help=rpf_help)
+    pv.add_argument("--offset", required=True, help="Hex or decimal byte offset of RSC resource in archive")
+    gta6_paths.add_game_dir_arg(pv, suppress=True)
+    pv.set_defaults(func=cmd_verify)
 
     pe = sub.add_parser("export", help="Export .yft hierarchy JSON + drawable .obj + bounds .obj")
     pe.add_argument("rpf", nargs="?", help=rpf_help)

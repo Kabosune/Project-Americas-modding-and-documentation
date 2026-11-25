@@ -461,6 +461,16 @@ def cmd_scan(args: argparse.Namespace) -> int:
               + (f" ({len(errors)} parse error(s))" if errors else "") + ".")
         for lay, n in layouts.most_common():
             print(f"  {n:4d}  {lay}")
+        ranges: Dict[str, List[int]] = {}
+        for r in rows:
+            for m, sz in list(r["sections"].items()) + [("total", r["size"])]:
+                ranges.setdefault(m, []).append(sz)
+        print("Size ranges in bytes (section sizes include the 8-byte header): "
+              + ", ".join(f"{m} {min(v)}..{max(v)} (n={len(v)})" for m, v in ranges.items()))
+        print("PMAP block counts: " + ", ".join(f"{k}={v}" for k, v in sorted(Counter(r["pmap_blocks"] for r in rows).items())))
+        print("PSCH entry counts: " + ", ".join(f"{k}={v}" for k, v in sorted(Counter(r["psch_entries"] for r in rows).items())))
+        if rows:
+            print(f"Offsets: {rows[0]['offset']}..{rows[-1]['offset']}")
     return 0
 
 
@@ -529,6 +539,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     enum_unk = Counter()
     anon_unk01 = Counter()
     uniq: Dict[str, set] = {"struct": set(), "enum": set(), "member": set(), "enum_value": set()}
+    tot: Counter = Counter()
     text_blocks = [0, 0]  # PMAP blocks named 0x01: total, printable ASCII/NUL and NUL-terminated
     for off, raw in iter_legacy(iter_archive_psos(args.rpf, args.start, args.end)):
         n += 1
@@ -557,6 +568,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
         for b in info["stns"]["namespaces"]:
             ns_ids[b["ns_id"]] += 1
         sref.update(struct_ref_stats(info["psch"]["structs"]))
+        tot["pmap_blocks"] += pm["count"]
+        tot["psch_entries"] += info["psch"]["count"]
+        tot["structs"] += len(info["psch"]["structs"])
+        tot["members"] += sum(len(x["members"]) for x in info["psch"]["structs"])
+        tot["enums"] += len(info["psch"]["enums"])
+        tot["enum_values"] += sum(len(x["values"]) for x in info["psch"]["enums"])
+        tot["psig"] += info["psig"]["count"]
         for st in info["psch"]["structs"]:
             uniq["struct"].add(st["name_hash"])
             uniq["member"].update(m["name_hash"] for m in st["members"] if m["name_hash"] != ANON_HASH)
@@ -578,6 +596,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     print(f"Legacy PSOs: {n} ({errors} parse error(s))")
     for k in names or []:
         print(f"  {passed[k]:4d}/{ok_all}  {k}")
+    print("Totals: " + ", ".join(f"{k}={v}" for k, v in tot.items()))
     print("PMAP block names: " + ", ".join(f"{k}={v}" for k, v in sorted(psin_structs.items())))
     print(f"PMAP blocks named 0x01: {text_blocks[0]}, printable-ASCII and NUL-terminated: {text_blocks[1]}")
     print(f"Distinct root struct hashes: {len(root_hashes)} ("

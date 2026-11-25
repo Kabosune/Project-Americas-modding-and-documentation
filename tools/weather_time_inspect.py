@@ -598,6 +598,177 @@ def cmd_rdata_weather(args: argparse.Namespace) -> int:
 # CLI entry point
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Subcommand: hashes (anchor table for live state discovery)
+# ---------------------------------------------------------------------------
+
+MOD_LIST_NAMES = (
+    "ModAtmosphereList",
+    "ModPrecipitationList",
+    "ModTemperatureList",
+    "ModHumidityList",
+    "ModWindList",
+    "ModFetchList",
+    "ModMiscList",
+    "ModNicenessList",
+)
+
+
+def _hash_entry(name: str, **extra) -> dict:
+    return {"name": name, "joaat": joaat_literal(name), "joaat_lower": joaat_lower(name), **extra}
+
+
+def build_anchor_table(files: List[LogicalFile]) -> dict:
+    """Name hashes and indices a runtime weather/clock state may hold."""
+    wfiles = find_by_root(files, "CContentsOfWeatherXmlFile")
+    tfiles = find_by_root(files, "time_data")
+    if not wfiles or not tfiles:
+        raise LookupError("CContentsOfWeatherXmlFile or <time_data> not found in common.rpf")
+    wroot = decode_xml(wfiles[0])
+
+    def text(node, tag: str) -> str:
+        return (node.findtext(tag) or "").strip()
+
+    weather_types = [
+        _hash_entry(text(it, "Name"), index=i, short_name=text(it, "ShortName"), data_name=text(it, "DataName"))
+        for i, it in enumerate(wroot.find("WeatherTypes"))
+    ]
+    type_datas = [
+        _hash_entry(text(it, "Name"), index=i, timecycle_name=text(it, "TimeCycleName"))
+        for i, it in enumerate(wroot.find("WeatherTypeDatas"))
+    ]
+    indirections = []
+    for i, it in enumerate(wroot.find("WeatherTypeIndirectionList")):
+        src, dst = text(it, "From"), text(it, "To")
+        indirections.append(
+            {
+                "index": i,
+                "from": _hash_entry(src),
+                "to": _hash_entry(dst),
+            }
+        )
+    cycles = []
+    for i, it in enumerate(wroot.find("WeatherCycles")):
+        tm = it.find("TimeMult")
+        cycles.append(_hash_entry(text(it, "CycleName"), index=i, time_mult=tm.attrib.get("value") if tm is not None else None))
+    mod_lists = {}
+    for lname in MOD_LIST_NAMES:
+        sec = wroot.find(lname)
+        mod_lists[lname] = [_hash_entry((n.text or "").strip(), index=i) for i, n in enumerate(sec)] if sec is not None else []
+
+    troot = decode_xml(tfiles[0])
+    samples = [
+        {"index": i, "name": s.attrib.get("name", ""), "hour": int(s.attrib.get("hour", "0"))}
+        for i, s in enumerate(troot.findall("sample"))
+    ]
+
+    # Distinct hash values per variant across all names (collisions make a scan hit ambiguous).
+    all_names = {e["name"] for e in weather_types + type_datas + cycles}
+    all_names |= {d[k]["name"] for d in indirections for k in ("from", "to")}
+    all_names |= {e["name"] for v in mod_lists.values() for e in v}
+    all_names.discard("")
+    # joaat_lower folds case, so names differing only in case (HIGHPRESSURE / HighPressure) are one key.
+    collisions = {}
+    case_dupes = sorted({nm.lower() for nm in all_names if sum(1 for o in all_names if o.lower() == nm.lower()) > 1})
+    for variant, fn, keys in (
+        ("joaat", joaat_literal, sorted(all_names)),
+        ("joaat_lower", joaat_lower, sorted({nm.lower() for nm in all_names})),
+    ):
+        by_hash: Dict[int, List[str]] = collections.defaultdict(list)
+        for nm in keys:
+            by_hash[fn(nm)].append(nm)
+        collisions[variant] = {f"0x{h:08X}": v for h, v in by_hash.items() if len(v) > 1}
+
+    return {
+        "source": {
+            "archive": "common.rpf",
+            "weather_xml_offset": f"0x{wfiles[0].offset:06X}",
+            "time_data_offset": f"0x{tfiles[0].offset:06X}",
+        },
+        "hash_variants": {
+            "joaat": "Jenkins one-at-a-time over the name as written",
+            "joaat_lower": "atStringHash: Jenkins one-at-a-time over the ASCII-lowercased name",
+        },
+        "counts": {
+            "weather_types": len(weather_types),
+            "weather_type_datas": len(type_datas),
+            "indirections": len(indirections),
+            "cycles": len(cycles),
+            "mod_names": sum(len(v) for v in mod_lists.values()),
+            "distinct_names": len(all_names),
+            "distinct_names_casefold": len({nm.lower() for nm in all_names}),
+            "time_samples": len(samples),
+        },
+        "collisions": collisions,
+        "case_only_duplicates": case_dupes,
+        "weather_types": weather_types,
+        "weather_type_datas": type_datas,
+        "indirections": indirections,
+        "cycles": cycles,
+        "mod_lists": mod_lists,
+        "time_data": {"samples": samples, "hours": [s["hour"] for s in samples]},
+    }
+
+
+def cmd_hashes(args: argparse.Namespace) -> int:
+    common_rpf = os.path.join(args.game_dir, "common.rpf")
+    if not os.path.isfile(common_rpf):
+        print(f"ERROR: common.rpf not found at {common_rpf}", file=sys.stderr)
+        return 1
+    _, files = reassemble_common_files(common_rpf)
+    try:
+        table = build_anchor_table(files)
+    except LookupError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        os.makedirs(args.out, exist_ok=True)
+        path = os.path.join(args.out, args.json_name)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(table, f, indent=1)
+        print(f"Wrote {path}")
+        # Flat list for native plugins (Fireball time_weather_control): "<index> <joaat_lower hex> <joaat hex> <name>"
+        txt = os.path.join(args.out, "weather_types.txt")
+        with open(txt, "w", encoding="ascii", newline="\n") as f:
+            f.write("# index joaat_lower joaat name  (WeatherTypes, CContentsOfWeatherXmlFile order)\n")
+            for e in table["weather_types"]:
+                f.write(f"{e['index']} 0x{e['joaat_lower']:08X} 0x{e['joaat']:08X} {e['name']}\n")
+        print(f"Wrote {txt} ({len(table['weather_types'])} lines)")
+
+    c = table["counts"]
+    print(
+        f"CContentsOfWeatherXmlFile @ common.rpf {table['source']['weather_xml_offset']}: "
+        f"{c['weather_types']} WeatherTypes, {c['weather_type_datas']} WeatherTypeDatas, "
+        f"{c['indirections']} indirections, {c['cycles']} cycles, {c['mod_names']} modifier names"
+    )
+    print(
+        f"  distinct names: {c['distinct_names']} ({c['distinct_names_casefold']} ignoring case); colliding hash values: "
+        f"joaat {len(table['collisions']['joaat'])}, joaat_lower {len(table['collisions']['joaat_lower'])}"
+    )
+    print(f"<time_data> @ common.rpf {table['source']['time_data_offset']}: {c['time_samples']} samples, hours {table['time_data']['hours']}")
+    if args.quiet:
+        return 0
+    flt = args.filter.lower()
+    print(f"\n  {'Idx':>3s}  {'WeatherType':<28s} {'joaat':>10s} {'joaat_lower':>11s}  DataName")
+    for e in table["weather_types"]:
+        if flt and flt not in e["name"].lower():
+            continue
+        print(f"  {e['index']:3d}  {e['name']:<28s} 0x{e['joaat']:08X}  0x{e['joaat_lower']:08X}  {e['data_name']}")
+    print(f"\n  {'Idx':>3s}  {'WeatherTypeData':<28s} {'joaat':>10s} {'joaat_lower':>11s}")
+    for e in table["weather_type_datas"]:
+        if flt and flt not in e["name"].lower():
+            continue
+        print(f"  {e['index']:3d}  {e['name']:<28s} 0x{e['joaat']:08X}  0x{e['joaat_lower']:08X}")
+    print("\n  Cycles:")
+    for e in table["cycles"]:
+        print(f"  {e['index']:3d}  {e['name']:<28s} 0x{e['joaat']:08X}  0x{e['joaat_lower']:08X}  TimeMult={e['time_mult']}")
+    print("\n  Indirections (From -> To, joaat_lower):")
+    for d in table["indirections"]:
+        print(f"  {d['index']:3d}  {d['from']['name']:<18s} 0x{d['from']['joaat_lower']:08X} -> {d['to']['name']:<22s} 0x{d['to']['joaat_lower']:08X}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Inspect GTA VI (RAGE 9) weather, time-of-day clock, and timecycle assets."
@@ -635,6 +806,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rd = sub.add_parser("rdata-weather", help="Scan game_scarlett_master.exe .rdata strings and script RPFs (read-only)")
     p_rd.set_defaults(func=cmd_rdata_weather)
+
+    p_h = sub.add_parser(
+        "hashes",
+        help="Hash anchor table (joaat / joaat_lower) of weather names and time_data hours for live state scans",
+    )
+    p_h.add_argument("--json", action="store_true", help="Also write the anchor table JSON and weather_types.txt to --out")
+    p_h.add_argument("--json-name", default="time_weather_anchors.json", help="File name under --out (default: %(default)s)")
+    p_h.add_argument("--filter", default="", help="Substring filter for the printed weather tables")
+    p_h.add_argument("--quiet", action="store_true", help="Print counts only")
+    p_h.set_defaults(func=cmd_hashes)
 
     return ap
 

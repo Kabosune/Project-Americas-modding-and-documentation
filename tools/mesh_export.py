@@ -101,21 +101,24 @@ def read_rsc(f, base: int, max_virt_chunks: int = 16, max_phys_chunks: int = 32,
 
     cur = base + 16
     virt = bytearray()
+    n_streams = 0
     for _ in range(max_virt_chunks):
         part, comp_len = _decompress_one_stream(f, cur, init_read=512 * 1024, max_read=16 * 1024 * 1024)
         if part is None:
             break
         virt.extend(part)
+        n_streams += 1
         cur = align16(cur + comp_len)
         if len(virt) >= 16:
             pmap = struct.unpack_from("<Q", virt, 8)[0]
-            if is_virt_ptr(pmap) and (pmap & 0x0FFFFFFF) < len(virt):
-                # Multi-chunk virtual segments use full 128KB (0x20000) chunks before the final tail chunk
-                if len(part) < 0x20000:
+            pm = pmap & 0x0FFFFFFF
+            if is_virt_ptr(pmap) and pm < len(virt):
+                # Page map +0x08: u8 virtual-page count (one zlib stream per page), +0x09: u8 physical-page
+                # count. A virtual segment can span several streams (e.g. 0x10000 + tail) with the page map
+                # inside the first one, so keep reading until all virtual pages are in.
+                n_virt = virt[pm + 8] if pm + 9 < len(virt) else 0
+                if n_streams >= n_virt:
                     break
-                # If part == 0x20000, peek whether next stream starts with a valid physical header or continues virt
-                # For safety, break when pmap is already inside virt unless caller requests more
-                break
 
     if not virt:
         return None, None, base
@@ -1122,7 +1125,8 @@ def verify_ybn(virt: bytes, verbose: bool = True):
         f"+0x98 num_children={n_child} max_children={max_child}"
     )
     s = {"children": 0, "verts": 0, "polys": 0, "oob": 0, "vc_dup_ok": 0, "adj_oob": 0, "boundary_edges": 0,
-         "mat_idx_oob": 0, "leaf_sum_ok": 0, "zext_1": 0, "transformed": 0, "w0_high": {}, "node_cap_eq": 0}
+         "mat_idx_oob": 0, "leaf_sum_ok": 0, "zext_1": 0, "transformed": 0, "w0_high": {}, "node_cap_eq": 0,
+         "children_declared": n_child, "leaves_half_nodes": 0}
     for i in range(n_child):
         cp = struct.unpack_from("<Q", virt, (struct.unpack_from("<Q", virt, 0x70)[0] & 0x0FFFFFFF) + i * 8)[0]
         co = cp & 0x0FFFFFFF
@@ -1167,7 +1171,7 @@ def verify_ybn(virt: bytes, verbose: bool = True):
             mat_oob = sum(1 for b in virt[pmo:pmo + pc] if b >= num_mats)
         s["mat_idx_oob"] += mat_oob
         # phOptimizedBvh nodes: sum of leaf poly counts vs poly_count
-        node_cnt = node_cap = leaves = leaf_polys = 0
+        node_cnt = node_cap = leaves = leaf_polys = nodes_ptr = 0
         if is_virt_ptr(bvh_ptr):
             bo = bvh_ptr & 0x0FFFFFFF
             nodes_ptr = struct.unpack_from("<Q", virt, bo + 0x50)[0]
@@ -1180,6 +1184,7 @@ def verify_ybn(virt: bytes, verbose: bool = True):
                         leaves += 1
                         leaf_polys += pcnt
         s["leaf_sum_ok"] += leaf_polys == pc
+        s["leaves_half_nodes"] += leaves == (node_cnt + 1) // 2
         s["node_cap_eq"] += node_cnt == node_cap
         mn, mx, _ = compute_aabb_error(ch["positions"], ch["aabb_min"], ch["aabb_max"])
         zdiff = (mn[2] - ch["aabb_min"][2]) if mn else 0.0
@@ -1207,6 +1212,8 @@ def verify_ybn(virt: bytes, verbose: bool = True):
                 f"adj_oob={adj_oob} mat_idx_oob={mat_oob}  decoded_zmin-box_min.z={zdiff:.4f}m  "
                 f"transformed={bool(ch.get('transformed'))}"
             )
+    if not s["children"]:  # same rule as `scan --kind ybn`: needs >= 1 decodable phBoundBVH child
+        return None, lines
     return s, lines
 
 
@@ -1313,6 +1320,23 @@ def _rsc_comp_len(f, start: int) -> int:
         cur = align16(cur + comp_len)
 
 
+def _pagemap_check(f, off: int, virt: bytes) -> int:
+    """1 if page-map counts (+0x08 virt pages, +0x09 phys pages) match the zlib streams at `off`
+    (virt pages decompress to exactly len(virt) bytes, phys pages are the remaining streams), else 0."""
+    pm = struct.unpack_from("<Q", virt, 8)[0] & 0x0FFFFFFF
+    if pm + 10 > len(virt):
+        return 0
+    n_virt, n_phys = virt[pm + 8], virt[pm + 9]
+    sizes, cur = [], off + 16
+    while len(sizes) < 64:
+        part, comp_len = _decompress_one_stream(f, cur, init_read=2 * 1024 * 1024, max_read=32 * 1024 * 1024)
+        if part is None:
+            break
+        sizes.append(len(part))
+        cur = align16(cur + comp_len)
+    return int(len(sizes) == n_virt + n_phys and sum(sizes[:n_virt]) == len(virt))
+
+
 def _iter_rsc_offsets(f, start: int, length: int):
     """Yield 0x1000-aligned offsets in [start, start+length) where an RSC (16 zero bytes + 78 DA) begins.
     Same candidate rule as `scan`, but streamed through stream_scan.FileView (bounded memory)."""
@@ -1371,6 +1395,7 @@ def _verify_one(f, kind: str, off: int, verbose: bool):
         if not n_ok:
             return None, []
         total["drawables"] = n_ok
+        total["pagemap_ok"] = _pagemap_check(f, off, virt)
         return total, lines
     if kind == "ybn":
         virt, _, _ = read_rsc(f, off, max_virt_chunks=16, read_phys=False)
@@ -1379,6 +1404,7 @@ def _verify_one(f, kind: str, off: int, verbose: bool):
         s, ls = verify_ybn(virt, verbose)
         if not s:
             return None, []
+        s["pagemap_ok"] = _pagemap_check(f, off, virt)
         return s, [f"YBN @ 0x{off:X}  virt={len(virt):,}B"] + ls
     virt, phys, pfo = read_rsc(f, off, max_virt_chunks=4, max_phys_chunks=32, read_phys=True)
     if not virt or not phys:
@@ -1387,6 +1413,7 @@ def _verify_one(f, kind: str, off: int, verbose: bool):
     if not s:
         return None, []
     comp = _rsc_comp_len(f, pfo)
+    s["pagemap_ok"] = _pagemap_check(f, off, virt)
     s["phys_bytes"] = len(phys)
     s["phys_comp_bytes"] = comp
     return s, [f"BVH4 @ 0x{off:X}  virt={len(virt)}B  phys={len(phys):,}B  phys_compressed={comp:,}B "

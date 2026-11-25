@@ -1213,7 +1213,8 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
         return None, lines
     s = {"blases": 0, "magic_ok": 0, "payload_ok": 0, "prim_span_ok": 0, "stripe_region_ok": 0,
          "box16_zero": 0, "tail_zero": 0, "tail16_zero": 0, "qexp_axes": 0, "qexp_axes_ok": 0,
-         "qexp_blas_ok": 0, "levels_ok": 0, "child_cnt_2_4": 0, "child_cnt_total": 0}
+         "qexp_blas_ok": 0, "levels_ok": 0, "tri_nodes": 0, "prim0_unused": 0, "prim1_unused": 0,
+         "flag80_iff_pair": 0, "prim_span_m12": 0}
     cur = 0
     for b in res["blases"]:
         s["blases"] += 1
@@ -1222,9 +1223,14 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
         payload_ok = payload == data_end - 0x100
         span_ok = b["prim_span"] == 8 * b["slot_count"] - 4
         n_stripes = -(-b["tri_nodes"] // 2048)
-        region_ok = (b["leaf_off"] - b["node_off"]) == n_stripes * 0x20000
+        last_cnt = b["tri_nodes"] - (n_stripes - 1) * 2048
+        # Full 0x20000-B stripes, then the last stripe trimmed to its node count rounded up to even x 64 B
+        region_calc = (n_stripes - 1) * 0x20000 + ((last_cnt + 1) & ~1) * 64
+        region_ok = (b["leaf_off"] - b["node_off"]) == region_calc
         box16_nz = _nonzero(phys, cur + 0x140, cur + 0x100 + b["node_off"])
         tail_nz = tail16_nz = 0
+        flags = {}
+        p0_unused = single = flag_pair_match = 0
         rem = b["tri_nodes"]
         for si in range(n_stripes):
             cnt = min(rem, 2048)
@@ -1233,6 +1239,14 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
             end = min(cur + 0x100 + b["leaf_off"], st + 0x20000)
             tail16_nz += _nonzero(phys, meta_end, min(end, meta_end + 16))
             tail_nz += _nonzero(phys, meta_end + 16, end)
+            for i in range(cnt):
+                fl = phys[st + cnt * 3 + i]
+                p0 = _u24(phys, st + cnt * 4 + i * 3)
+                p1 = _u24(phys, st + cnt * 7 + i * 3)
+                flags[fl] = flags.get(fl, 0) + 1
+                p0_unused += p0 == 0xFFFFFF
+                single += p1 == 0xFFFFFF
+                flag_pair_match += bool(fl & 0x80) == (p1 != 0xFFFFFF)
             rem -= cnt
         # Level table at +0x100+leaf_off .. data_end: last u32 = num_levels
         lt = cur + 0x100 + b["leaf_off"]
@@ -1251,6 +1265,12 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
         s["qexp_axes_ok"] += axes_ok
         s["qexp_blas_ok"] += axes_ok == 3
         s["levels_ok"] += levels_ok
+        s["tri_nodes"] += b["tri_nodes"]
+        s["prim0_unused"] += p0_unused
+        s["prim1_unused"] += single
+        s["flag80_iff_pair"] += flag_pair_match
+        s["prim_span_m12"] += b["prim_span"] == 8 * b["slot_count"] - 12
+        _merge(s, {"node_flags": flags})
         if verbose:
             lines.append(
                 f"  BLAS[{b['index']}] @phys+0x{cur:X}: +0x20 data_end=0x{data_end:X} +0x28 payload_size=0x{payload:X} "
@@ -1260,12 +1280,18 @@ def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
             lines.append(
                 f"      +0x128 leaf_off=0x{b['leaf_off']:X} +0x12C=0x{f12c:X} +0x130 prim_span=0x{b['prim_span']:X} "
                 f"({_ok(span_ok)} 8*slot_count-4) +0x134 node_off=0x{b['node_off']:X} +0x138 rel_off={b['rel_off']}  "
-                f"stripes={n_stripes} leaf_off-node_off=0x{b['leaf_off'] - b['node_off']:X} ({_ok(region_ok)} stripes*0x20000)"
+                f"stripes={n_stripes} leaf_off-node_off=0x{b['leaf_off'] - b['node_off']:X} "
+                f"({_ok(region_ok)} (stripes-1)*0x20000+even(last_cnt)*64)"
             )
             lines.append(
                 f"      box16_region_nonzero={box16_nz}B  stripe_meta+0..16_nonzero={tail16_nz}B  "
                 f"stripe_tail_nonzero={tail_nz}B  level_table={lt_end - lt}B num_levels={n_lv} ({_ok(levels_ok)})  "
                 f"qexp={b['qexp']} pred(half-extent)={b['qexp_pred']} axes_ok={axes_ok}/3"
+            )
+            lines.append(
+                f"      node flags={{{', '.join(f'0x{k:02X}:{v}' for k, v in sorted(flags.items()))}}}  "
+                f"prim0=0xFFFFFF:{p0_unused}  prim1=0xFFFFFF:{single}  (flag&0x80)<=>(prim1 used): "
+                f"{flag_pair_match}/{b['tri_nodes']}  active_tris={b['active_tris']} geoms={b['geom_count']}"
             )
         cur += b["phys_size"]
     return s, lines

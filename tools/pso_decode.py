@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import struct
 import sys
 import uuid
@@ -758,10 +759,64 @@ def load_pso_input(path: str, offset: Optional[int]) -> bytes:
 # CLI Subcommands
 # ---------------------------------------------------------------------------
 
-def cmd_scan(args: argparse.Namespace) -> int:
-    rows = []
-    for i, (off, raw) in enumerate(iter_rpf_psos(args.rpf, args.max_mb, args.limit), 1):
-        pso = parse_pso_bytes(raw)
+_ERR_NUM_RE = re.compile(r"0x[0-9A-Fa-f]+|\d+")
+
+
+def pso_error_kind(exc: BaseException) -> str:
+    """Stable, count-friendly label for a PSO parse error (numbers collapsed to 'N').
+
+    'Missing required section LSCH' -> 'ValueError: Missing required section LSCH'
+    'LSCH size mismatch: expected 96, got 80' -> 'ValueError: LSCH size mismatch: expected N, got N'
+    """
+    return f"{type(exc).__name__}: {_ERR_NUM_RE.sub('N', str(exc))}"
+
+
+def pso_section_walk(raw: bytes) -> List[Tuple[str, int]]:
+    """Top-level (magic, size) list of a PSO buffer (header facts only; stops at the first bad header)."""
+    out: List[Tuple[str, int]] = []
+    p = 0
+    while p + 8 <= len(raw):
+        m = raw[p : p + 4]
+        sz = struct.unpack_from(">I", raw, p + 4)[0]
+        if not all(32 <= b < 127 for b in m) or sz < 8 or p + sz > len(raw):
+            break
+        out.append((m.decode("ascii"), sz))
+        p += sz
+    return out
+
+
+def scan_rows(items, emit=None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Parse each (offset, raw) PSO; return (ok_rows, error_rows) in scan order.
+
+    `emit`, if given, is called with one text line per PSO as soon as it is parsed.
+
+    A PSO that fails `parse_pso_bytes` becomes an error row instead of aborting the scan.
+    Indexes count every yielded PSO (ok or not), so they match `--limit`.
+    """
+    rows: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
+    emit = emit or (lambda _line: None)
+    for i, (off, raw) in enumerate(items, 1):
+        try:
+            pso = parse_pso_bytes(raw)
+        except Exception as e:  # any per-PSO parse failure: record it, keep scanning
+            kind = pso_error_kind(e)
+            secs = pso_section_walk(raw)
+            errors.append(
+                {
+                    "index": i,
+                    "offset": f"0x{off:08X}",
+                    "size": len(raw),
+                    "kind": kind,
+                    "error": str(e),
+                    "sections": [{"magic": m, "size": s} for m, s in secs],
+                }
+            )
+            emit(
+                f"[#{i:4d}] @ 0x{off:08X}  {len(raw):7,d}B  PARSE ERROR: {e}  "
+                f"sections={','.join(m for m, _ in secs)}"
+            )
+            continue
         root_bid, _ = decode_struct_id(pso.root_id)
         root_hash = pso.blocks[root_bid].struct_hash if root_bid in pso.blocks else 0
         rows.append(
@@ -778,16 +833,51 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 "namespaces": len(pso.namespaces),
             }
         )
-        if not args.json:
-            print(
-                f"[#{i:4d}] @ 0x{off:08X}  {pso.total_size:7,d}B  root={h32(root_hash)} (id={pso.root_id})  "
-                f"structs={pso.num_structs:3d}  enums={pso.num_enums:2d}  blocks={pso.num_blocks:3d}  "
-                f"ns={len(pso.namespaces)}  guids={len(pso.guids)}"
-            )
+        emit(
+            f"[#{i:4d}] @ 0x{off:08X}  {pso.total_size:7,d}B  root={h32(root_hash)} (id={pso.root_id})  "
+            f"structs={pso.num_structs:3d}  enums={pso.num_enums:2d}  blocks={pso.num_blocks:3d}  "
+            f"ns={len(pso.namespaces)}  guids={len(pso.guids)}"
+        )
+    return rows, errors
+
+
+def error_summary(errors: List[Dict[str, Any]]) -> Dict[str, int]:
+    """{kind: count}, most frequent first (ties by kind)."""
+    c = Counter(e["kind"] for e in errors)
+    return dict(sorted(c.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def error_report(errors: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The --errors-json document: {count, by_kind, errors}."""
+    return {"count": len(errors), "by_kind": error_summary(errors), "errors": errors}
+
+
+def _print_error_summary(errors: List[Dict[str, Any]], file=None) -> None:
+    print(f"Parse errors: {len(errors)} PSO(s) failed to parse (scan continued):", file=file)
+    for kind, n in error_summary(errors).items():
+        print(f"  {n:6,d}  {kind}", file=file)
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    rows, errors = scan_rows(iter_rpf_psos(args.rpf, args.max_mb, args.limit),
+                             emit=None if args.json else print)
+    errors_json = getattr(args, "errors_json", None)
+    if errors_json:
+        with open(errors_json, "w", encoding="utf-8") as f:
+            json.dump(error_report(errors), f, indent=2)
+            f.write("\n")
     if args.json:
+        # stdout is always the same top-level list of parsed-PSO rows; parse
+        # errors never change its shape (summary -> stderr, details -> --errors-json).
         print(json.dumps(rows, indent=2))
+        if errors:
+            _print_error_summary(errors, file=sys.stderr)
     else:
         print(f"\nFound {len(rows)} complete RAGE 9 PSO files in {args.rpf}.")
+        if errors:
+            _print_error_summary(errors)
+    if errors_json:
+        print(f"Wrote parse-error report ({len(errors)} error(s)) to {errors_json}", file=sys.stderr)
     return 0
 
 
@@ -958,6 +1048,11 @@ def _resolve_cli_paths(args: argparse.Namespace) -> None:
     gd = args.game_dir
     if args.cmd == "scan":
         args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_REL)
+        if args.errors_json is not None:
+            if args.errors_json == "":  # bare --errors-json
+                stem = os.path.splitext(os.path.basename(args.rpf))[0]
+                args.errors_json = os.path.join(gta6_paths.default_out_dir(TOOL), f"{stem}_scan_errors.json")
+            gta6_paths.ensure_parent_dir(args.errors_json, gd)
     elif args.cmd in ("inspect", "decode"):
         if not args.input and args.offset is None:
             sys.exit(f"error: {args.cmd}: give an input file, or --offset into <game-dir>\\{DEFAULT_REL}")
@@ -983,7 +1078,11 @@ def main() -> int:
     p_scan.add_argument("rpf", nargs="?", help=arch_help)
     p_scan.add_argument("--max-mb", type=int, default=32, help="Max MB to scan (0 = entire file)")
     p_scan.add_argument("--limit", type=int, default=25, help="Max PSO files to list (0 = unlimited)")
-    p_scan.add_argument("--json", action="store_true", help="Output JSON")
+    p_scan.add_argument("--json", action="store_true", help="Output JSON: a list of parsed-PSO rows (shape never changes; "
+                        "a parse-error summary goes to stderr)")
+    p_scan.add_argument("--errors-json", nargs="?", const="", default=None, metavar="PATH",
+                        help="Also write the parse-error report {count, by_kind, errors} as JSON "
+                        f"(bare flag: {gta6_paths.default_out_dir(TOOL)}\\<archive>_scan_errors.json)")
     gta6_paths.add_game_dir_arg(p_scan, suppress=True)
     p_scan.set_defaults(func=cmd_scan)
 

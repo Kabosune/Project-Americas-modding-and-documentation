@@ -1042,6 +1042,7 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
     if not drw:
         return None, lines
     bucket = struct.unpack_from("<I", virt, base_off + 0x80)[0]
+    skel = struct.unpack_from("<Q", virt, base_off + 0x18)[0]
     lines.append(
         f"  rmcDrawable @virt+0x{base_off:X} '{drw['name']}'  sphere=({', '.join(f'{x:.3f}' for x in drw['sphere'])})  "
         f"lod_dists={[round(x, 3) for x in drw['lod_dists']]}  lod_bucket_mask=0x{bucket:08X}  avail_lods={drw['avail_lods']}"
@@ -1054,7 +1055,10 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
          "geom_aabb_err": 0.0, "geom_aabb_n": 0, "pos_fmts": {}, "stream_fmts": {}, "ml_flags": {},
          "axes": {}, "geom_stride_a0": 0, "geom_pairs": 0, "own_frame_n": 0, "own_frame_ok": 0,
          "own_frame_err": 0.0, "shared_frame_n": 0, "shared_frame_ok": 0, "shared_frame_err": 0.0,
-         "drawable_aabb_err": d_err, "vb_moved_page_start": 0, "geoms_undecodable": 0}
+         "drawable_aabb_err": d_err, "vb_moved_page_start": 0, "geoms_undecodable": 0,
+         "own_frame_scale_ok": 0, "drawable_aabb_ok": int(d_err < 0.001), "skeleton_ptr_zero": int(skel == 0),
+         "lod_dists_all_9998": int(all(x == 9998.0 for x in drw["lod_dists"])), "lod_bucket_masks": {bucket: 1},
+         "vb_bpe_align_flags": {}, "ib_bpe": {}, "model_aabb0_ok": 0, "models": 0}
     decoded = {(g["model_index"], g["geom_index"]): g for g in drw["geoms"]}
     for mi in range(m_cnt):
         mo = struct.unpack_from("<Q", virt, (m_ptr & 0x0FFFFFFF) + mi * 8)[0] & 0x0FFFFFFF
@@ -1064,6 +1068,11 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
             s["geom_pairs"] += 1
             s["geom_stride_a0"] += (b - a) == 0xA0
         lines.append(f"   grmModel[{mi}] @virt+0x{mo:X}  geoms={g_cnt}  geom_ptr_deltas={[hex(b - a) for a, b in zip(gptrs, gptrs[1:])]}")
+        s["models"] += 1
+        mg = [p for (m_, _), g in decoded.items() if m_ == mi for p in g["positions"]]
+        a0 = _geom_aabb(virt, mo, 1, 0)
+        if a0 and mg:
+            s["model_aabb0_ok"] += compute_aabb_error(mg, a0[0], a0[1])[2] < 0.001
         for gi, go in enumerate(gptrs):
             g = decoded.get((mi, gi))
             if g is None:
@@ -1076,6 +1085,9 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
             s["pos_fmts"][r["pos_fmt"]] = s["pos_fmts"].get(r["pos_fmt"], 0) + 1
             for si, _, f in r["streams"]:
                 s["stream_fmts"][(si, f)] = s["stream_fmts"].get((si, f), 0) + 1
+            k_vb = f"{r['vb_bpe']}/{r['vb_align']}/0x{r['vb_flags']:X}"
+            s["vb_bpe_align_flags"][k_vb] = s["vb_bpe_align_flags"].get(k_vb, 0) + 1
+            s["ib_bpe"][r["ib_bpe"]] = s["ib_bpe"].get(r["ib_bpe"], 0) + 1
             flag = r["ib_hdr0"] >> 24
             s["ml_flags"][flag] = s["ml_flags"].get(flag, 0) + 1
             self_ok = (r["vb_self_ptr"] & 0x0FFFFFFF) == go + 0x50 and is_virt_ptr(r["vb_self_ptr"])
@@ -1112,6 +1124,11 @@ def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = Tru
                     u, v, w = r["q_origin"]
                     o = {0: (w, v, u), 1: (v, w, u)}.get(r["q_axis"], (u, v, w))
                     own = all(abs(o[k] - ab[0][k]) < 1e-3 for k in range(3))
+                    if own:  # frame max = origin + scale * (2^24 - 1) (24-bit axes) / * 65535 (16-bit axis)
+                        su, sv, sw = r["q_scale"]
+                        top = (u + su * 0xFFFFFF, v + sv * 0xFFFFFF, w + sw * 0xFFFF)
+                        t = {0: (top[2], top[1], top[0]), 1: (top[1], top[2], top[0])}.get(r["q_axis"], top)
+                        s["own_frame_scale_ok"] += all(abs(t[k] - ab[1][k]) < 1e-3 for k in range(3))
                     key = "own_frame" if own else "shared_frame"
                     s[key + "_n"] += 1
                     s[key + "_ok"] += gerr < 0.001
@@ -1157,7 +1174,7 @@ def verify_ybn(virt: bytes, verbose: bool = True):
     )
     s = {"children": 0, "verts": 0, "polys": 0, "oob": 0, "vc_dup_ok": 0, "adj_oob": 0, "boundary_edges": 0,
          "mat_idx_oob": 0, "leaf_sum_ok": 0, "zext_1": 0, "transformed": 0, "w0_high": {}, "node_cap_eq": 0,
-         "children_declared": n_child, "leaves_half_nodes": 0}
+         "children_declared": n_child, "leaves_half_nodes": 0, "leaf_ranges_tile": 0}
     for i in range(n_child):
         cp = struct.unpack_from("<Q", virt, (struct.unpack_from("<Q", virt, 0x70)[0] & 0x0FFFFFFF) + i * 8)[0]
         co = cp & 0x0FFFFFFF
@@ -1209,11 +1226,20 @@ def verify_ybn(virt: bytes, verbose: bool = True):
             node_cnt, node_cap = struct.unpack_from("<II", virt, bo + 0x58)
             if is_virt_ptr(nodes_ptr):
                 no = nodes_ptr & 0x0FFFFFFF
+                ranges = []
                 for n in range(min(node_cnt, (len(virt) - no) // 16)):
                     pcnt = virt[no + n * 16 + 0x0E]
                     if pcnt:
                         leaves += 1
                         leaf_polys += pcnt
+                        ranges.append((struct.unpack_from("<H", virt, no + n * 16 + 0x0C)[0], pcnt))
+                ranges.sort()
+                pos = 0
+                for st, c in ranges:
+                    if st != pos:
+                        break
+                    pos += c
+                s["leaf_ranges_tile"] += pos == pc
         s["leaf_sum_ok"] += leaf_polys == pc
         s["leaves_half_nodes"] += leaves == (node_cnt + 1) // 2
         s["node_cap_eq"] += node_cnt == node_cap
@@ -1351,12 +1377,12 @@ def _rsc_comp_len(f, start: int) -> int:
         cur = align16(cur + comp_len)
 
 
-def _pagemap_check(f, off: int, virt: bytes) -> int:
-    """1 if page-map counts (+0x08 virt pages, +0x09 phys pages) match the zlib streams at `off`
+def _pagemap_check(f, off: int, virt: bytes) -> dict:
+    """pagemap_ok = 1 if page-map counts (+0x08 virt pages, +0x09 phys pages) match the zlib streams at `off`
     (virt pages decompress to exactly len(virt) bytes, phys pages are the remaining streams), else 0."""
     pm = struct.unpack_from("<Q", virt, 8)[0] & 0x0FFFFFFF
     if pm + 10 > len(virt):
-        return 0
+        return {"pagemap_ok": 0}
     n_virt, n_phys = virt[pm + 8], virt[pm + 9]
     sizes, cur = [], off + 16
     while len(sizes) < 64:
@@ -1365,7 +1391,8 @@ def _pagemap_check(f, off: int, virt: bytes) -> int:
             break
         sizes.append(len(part))
         cur = align16(cur + comp_len)
-    return int(len(sizes) == n_virt + n_phys and sum(sizes[:n_virt]) == len(virt))
+    return {"pagemap_ok": int(len(sizes) == n_virt + n_phys and sum(sizes[:n_virt]) == len(virt)),
+            "virt_pages": n_virt, "phys_pages": n_phys}
 
 
 def _iter_rsc_offsets(f, start: int, length: int):
@@ -1426,7 +1453,7 @@ def _verify_one(f, kind: str, off: int, verbose: bool):
         if not n_ok:
             return None, []
         total["drawables"] = n_ok
-        total["pagemap_ok"] = _pagemap_check(f, off, virt)
+        total.update(_pagemap_check(f, off, virt))
         return total, lines
     if kind == "ybn":
         virt, _, _ = read_rsc(f, off, max_virt_chunks=16, read_phys=False)
@@ -1435,7 +1462,7 @@ def _verify_one(f, kind: str, off: int, verbose: bool):
         s, ls = verify_ybn(virt, verbose)
         if not s:
             return None, []
-        s["pagemap_ok"] = _pagemap_check(f, off, virt)
+        s.update(_pagemap_check(f, off, virt))
         return s, [f"YBN @ 0x{off:X}  virt={len(virt):,}B"] + ls
     virt, phys, pfo = read_rsc(f, off, max_virt_chunks=4, max_phys_chunks=32, read_phys=True)
     if not virt or not phys:
@@ -1444,7 +1471,7 @@ def _verify_one(f, kind: str, off: int, verbose: bool):
     if not s:
         return None, []
     comp = _rsc_comp_len(f, pfo)
-    s["pagemap_ok"] = _pagemap_check(f, off, virt)
+    s.update(_pagemap_check(f, off, virt))
     s["phys_bytes"] = len(phys)
     s["phys_comp_bytes"] = comp
     return s, [f"BVH4 @ 0x{off:X}  virt={len(virt)}B  phys={len(phys):,}B  phys_compressed={comp:,}B "

@@ -400,6 +400,7 @@ def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
         "uvs": uvs,
         "triangles": triangles,
         "meshlet_count": ml_cnt,
+        "ml_hdr0": ml_hdr0,
         "meshlet_flag": ml_flag,
         "pos_fmt": pos_fmt,
         "axis_mode": axis_mode,
@@ -775,6 +776,10 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
     # 4. fragTypeChild[] (+0x28, 0x50 B stride)
     children = []
     bound_ptr_matches = 0
+    bound_ptr_found = 0
+    comp_slot_by_ptr = {}
+    for si, cp in enumerate(comp_bound_ptrs):
+        comp_slot_by_ptr.setdefault(cp, si)
     bound_type_hist = Counter()
     if is_vptr(p28) and num_children > 0:
         co = voff(p28)
@@ -790,10 +795,15 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
                 owner_group, child_idx = struct.unpack_from("<HH", virt, o + 0x48)
                 if ci < len(comp_bound_ptrs) and comp_bound_ptrs[ci] == bptr:
                     bound_ptr_matches += 1
+                # Map child -> composite slot by bound pointer (not by index): on some vehicles
+                # (e.g. supervolito, 87 children vs 78 composite slots) the arrays are not 1:1.
+                slot = comp_slot_by_ptr.get(bptr) if is_vptr(bptr) else None
+                if slot is not None:
+                    bound_ptr_found += 1
                 binfo = parse_ph_bound_generic(virt, voff(bptr), decode_geom=decode_bounds) if is_vptr(bptr) else None
                 if binfo:
                     bound_type_hist[binfo["type_name"]] += 1
-                mat = comp_matrices[ci] if ci < len(comp_matrices) else None
+                mat = comp_matrices[slot] if slot is not None and slot < len(comp_matrices) else None
                 trn = (mat[12], mat[13], mat[14]) if mat else (0.0, 0.0, 0.0)
                 children.append({
                     "index": ci,
@@ -805,6 +815,9 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
                     "local_rot": rot,
                     "type_flags": type_flags,
                     "include_flags": inc_flags,
+                    "child_flags": u1c,
+                    "bound_ptr": bptr,
+                    "composite_slot": slot,
                     "bound": binfo,
                     "composite_matrix": mat,
                     "composite_trn": trn,
@@ -921,6 +934,7 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
         "joaat_matches": joaat_matches,
         "children": children,
         "bound_ptr_matches": bound_ptr_matches,
+        "bound_ptr_found": bound_ptr_found,
         "bound_type_hist": dict(bound_type_hist),
         "secondary_bounds": secondary_bounds,
         "undamaged_matrices_count": undamaged_matrices_count,
@@ -1088,6 +1102,8 @@ def cmd_inspect(args):
         print(
             f"  Bound Links  : composite==child ptrs {frag['bound_ptr_matches']}/{frag['num_children']}  "
             f"types={frag['bound_type_hist']}"
+            + (f"  (in composite by ptr {frag['bound_ptr_found']}/{frag['num_children']})"
+               if frag["bound_ptr_found"] != frag["bound_ptr_matches"] else "")
         )
 
     if frag["drawable"]:

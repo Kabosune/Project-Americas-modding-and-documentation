@@ -2,7 +2,7 @@
 
 This specification documents the binary layout of RAGE 9 destructible & vehicle fragment resources (`.yft` / `gtaFragType`), verified directly against unencrypted RPF9-embedded `RSC` payloads in `d:\Games\GTA6\levels.rpf` and `d:\Games\GTA6\packs.rpf` (no executables or DLLs inspected).
 
-Companion CLI tool: [tools/yft_inspect.py](../tools/yft_inspect.py) (`scan`, `inspect`, `verify`, `export`). Every number below is reproduced by a command in [Verification](#8-verification).
+Companion CLI tool: [tools/yft_inspect.py](../tools/yft_inspect.py) (`scan`, `inspect`, `verify`, `export`). Every number below is reproduced by a command in [Verification](#verification).
 
 ---
 
@@ -221,3 +221,118 @@ python -B tools/yft_inspect.py verify d:\Games\GTA6\levels.rpf --offset 0x10D84D
 # Export JSON hierarchy summary + LOD0 drawable .obj + transformed phBoundComposite .obj
 python -B tools/yft_inspect.py export d:\Games\GTA6\levels.rpf --offset 0x10D84D6000
 ```
+
+---
+
+## Verification
+
+All commands are read-only against the game dir (`--game-dir` / `GTA6_DIR` override `D:\Games\GTA6`). Only `export` writes, under `D:\GTA6-work\yft_inspect\...` by default. Re-run on 2026-11-24 with `tools/yft_inspect.py` at this commit.
+
+**Sample set (7 `.yft`).** The scan lines locate the offsets of the two props that are not in §6.1:
+
+```powershell
+python -B tools/yft_inspect.py scan D:\Games\GTA6\levels.rpf --offset-mb 66800 --max-mb 32 --filter prop_am_bin_27 --limit 3
+python -B tools/yft_inspect.py scan D:\Games\GTA6\levels.rpf --offset-mb 67000 --max-mb 1000 --filter mopbucket --limit 3
+```
+→ `0x1050105000 prop_am_bin_27a`, `0x107D7A2000 prop_am_mopbucket_01a` (`prop_am_mopbucket_02a` follows at `0x107D7B1000`).
+
+**§6.1 table, §6.2 hierarchy, §5 glass panes / windows, §1.3 bound sharing.** `inspect` prints, per asset:
+- segment sizes and chunk/blockMap counts;
+- bones, `inv_bind_err` and `group_joaat_match`;
+- `composite==child ptrs` and the bound-type histogram;
+- LOD0 `geoms/verts/tris/oob/aabb_err`;
+- the `HWGV` windows (comp → group → bone, grid, geom, data size);
+- every group row (parent, bone index/name, and each child's bound type, poly count, mass and composite translation).
+
+```powershell
+python -B tools/yft_inspect.py inspect D:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --all-groups
+python -B tools/yft_inspect.py inspect D:\Games\GTA6\levels.rpf --offset 0x1160AB9000 --all-groups
+python -B tools/yft_inspect.py inspect D:\Games\GTA6\levels.rpf --offset 0x1050119000 --all-groups
+python -B tools/yft_inspect.py inspect D:\Games\GTA6\levels.rpf --offset 0x103995B000 --all-groups
+python -B tools/yft_inspect.py inspect D:\Games\GTA6\packs.rpf --offset 0x0044A3A000 --all-groups
+```
+
+Key lines observed:
+
+| Asset | `RSC Segments` | `Bound Links` | `Skeleton` |
+| :--- | :--- | :--- | :--- |
+| `zion2_mid` | `virt=476,640B (chunks=2/bm=2) phys=7,394,496B (chunks=2/bm=2)` | `54/54 {Geometry: 43, Box: 3, Disc: 8}` | `bones=378 inv_bind_err=1.38e-06 53/53` |
+| `supervolito` | `virt=812,960B (2/2) phys=324,272B (2/2)` | `41/87 … (in composite by ptr 78/87)`; composite `children=78` | `bones=225 1.24e-06 65/65` |
+| `prop_am_bin_30a` | `virt=64,208B (1/1) phys=296,080B (2/2)` | `26/26` (`Geometry 15, Sphere 4, Capsule 3, Box 2, Cylinder 2`) | `bones=11 4.47e-08 8/8` |
+| glass prop | `virt=15,264B (1/1) phys=11,504B (1/1)` | `6/6 {Box: 6}`; `pane[0] @ 0xF40 size=1.20m x 2.95m flags=(1, 4)` | `bones=4 0.00e+00 2/2` |
+| `char_bipedbounds_…` | `virt=16,608B (1/1) phys=1,040B (1/1)` | `28/28 {TaperedCapsule: 28}` | `bones=7 0.00e+00 6/6` |
+
+For `zion2_mid`, the `HWGV` block (`count=6, total=0xDF0B`) lists 6 windows with grids `24x11, 24x10, 61x37, 43x9, 51x20, 51x17` and `geom=11`. `supervolito` (`count=10, total=0x21A0B`) lists `geom=4`.
+
+**§2 header, §3 groups/children, §3.1 archetype, §4 secondary bounds, §5.2 CWGV, §1.5 meshlet flags.** `verify` prints:
+- raw header fields: the `+0x30` counts, `+0x6C` vs `joaat(bone[0])`, `+0x70`, `+0xB8`, `+0xD0`, `+0xD8`, `+0x100`, and the `+0x90` count vs bones;
+- archetype inertia and inverse values;
+- per-field histograms for groups and children, plus the group-tree consistency checks;
+- the secondary-bound stride check;
+- `HWGV`/`CWGV` consistency;
+- the LOD0 `ml_hdr0` histogram.
+
+```powershell
+python -B tools/yft_inspect.py verify D:\Games\GTA6\levels.rpf --offset 0x10D84D6000
+python -B tools/yft_inspect.py verify D:\Games\GTA6\levels.rpf --offset 0x1160AB9000
+python -B tools/yft_inspect.py verify D:\Games\GTA6\levels.rpf --offset 0x1050119000
+python -B tools/yft_inspect.py verify D:\Games\GTA6\levels.rpf --offset 0x103995B000
+python -B tools/yft_inspect.py verify D:\Games\GTA6\levels.rpf --offset 0x1050105000
+python -B tools/yft_inspect.py verify D:\Games\GTA6\levels.rpf --offset 0x107D7A2000
+python -B tools/yft_inspect.py verify D:\Games\GTA6\packs.rpf --offset 0x0044A3A000
+```
+
+Results, aggregated over the 7 runs (totals are plain sums of the per-asset lines):
+
+| Claim | Per-asset `verify` output | Total |
+| :--- | :--- | :--- |
+| chunks == blockMap `+0x08` | `chunks==blockMap: True` on each | `7/7` |
+| `+0x30` u16[0] | `1` ×5, `2` on glass prop + `supervolito` | — |
+| `+0x6C` == `joaat(bone[0])` | `match=True` on `zion2_mid`, `supervolito`; `False` on 5 others | `2/7` |
+| `+0x70` unbroken CG non-zero | glass prop only | `1/7` |
+| `+0xD0` gravity | `0.7000 (0x3F333333)` on each | `7/7` |
+| `+0xD8` | `(0xFFFF, 0)` ×5; glass `(1, 1)`; `supervolito` `(1, 0)` | — |
+| `+0x100` | `378` / `225` (= bones), `20` / `28` (= children), `2049`, `2359327`, `1057606083` | — |
+| `+0x90` count == bones | `True` ×6; `zion2_mid` pointer null (`undamaged_mats=0`) | `6/6` |
+| archetype `prop_am_bin_27a` | `@0x30F0 type=2 … inertia=(1.639,1.639,0.267) mass=28.000 inv=(0.610,0.610,3.748) inv_mass=0.0357` | — |
+| group JOAAT | `53/53, 65/65, 8/8, 2/2, 1/1, 10/10, 6/6` | `145/145` |
+| `num_child_groups` == #children-by-parent | same per-asset counts | `145/145` |
+| `first_child_group==0xFFFF` iff leaf | same per-asset counts | `145/145` |
+| `G[0].num_child_groups` on `zion2_mid` | `37` | — |
+| roots (`parent=-1`) | `1` ×6, `6` on biped bounds | — |
+| `sum(end-first)` == children | equal ×6; `supervolito` `78 (children=87)` | `6/7` |
+| `child_id==index` | all ×6; `supervolito` `41/87` | — |
+| child in owner group range | all ×6; `supervolito` `78/87` | — |
+| child `+0x1C` flags | values `0` and `1` only | — |
+| vehicle `type_flags` / `include_flags` | `0x07F33E40: 54` + `87`, `0x00000020: 54` + `87` | `141/141` |
+| bound types | `Type14: 2` on `prop_am_bin_27a`; `ConvexHull: 3` mopbucket, `8` bin_27a; no `BVH` | — |
+| secondary bounds | `count=262` with `66/262` valid `phBound*` at `+0x20`; `supervolito` `169` | — |
+| `CWGV` magic / `+0x44` comp id / data fits | `6/6` + `10/10` each | `16/16` |
+| `win_hdr_size` | `0x70` on both vehicles | — |
+| LOD0 `ml_hdr0` bit 30 | `34/38` zion, `5/5` supervolito, `0` on the 3+2+2+2+1 prop/glass/biped geoms | — |
+| LOD0 `ml_hdr0` bit 31 / `oob` | `38/38, 5/5, 3/3, 2/2, 2/2, 2/2, 1/1`, `oob=0` each | `53/53` |
+| `0xC0020022` present | in the `zion2_mid` histogram | — |
+
+**Export** (OBJ/JSON round-trip of the hierarchy; writes outside the repo):
+
+```powershell
+python -B tools/yft_inspect.py export D:\Games\GTA6\levels.rpf --offset 0x10D84D6000 --out D:\GTA6-work\T028b\export_zion2_mid
+```
+→ `38 geoms, 87,951 verts, 92,244 faces, oob=0, aabb_err=0.00004m`; bounds `54 children, 1,489 verts, 2,656 faces, oob=0`.
+
+**Doc scan lines (§7)** run unchanged. They list 12 props (`Scanned 16.00 MiB`) and 5 `char_bipedbounds_*` (`packs.rpf @ 0x0044A3A000` first, `Scanned 12.00 MiB`).
+
+**Offline tests** (no game needed): `python -B -m unittest tests.test_yft_inspect` checks the child → composite matching by pointer on a synthetic resource.
+
+---
+
+## Open questions
+
+- The 9 `supervolito` children that are not in the composite (`41, 64, 66, … 78`) have `child_index != index` and no owning group range. Are they damaged-state duplicates? (`+0x30 u16[0] = 2` may be a damaged/undamaged LOD count.)
+- `+0x6C` (`origCG.w`) matches the root bone JOAAT only on vehicles. On props it is a near-miss or float-like value (`0x7F800000` = +inf on the mopbucket). Is it a float there?
+- What does `+0x100` mean? It equals bones on vehicles and children on two other samples, and matches neither on the remaining three.
+- Secondary-bound array (`+0x38`): the `0x30`-stride entry layout fits only `66/262` entries on `zion2_mid`. The real stride/layout is unknown.
+- `phBound` type `0x0E` (`Type14`) layout.
+- `supervolito` has `+0xD8 = (1, 0)` with a null `+0x98`.
+- `ml_hdr0` bit 31: no `uint32`-index geometry has been observed yet. Bits `24..29` (e.g. `0xE1460001`) are undecoded.
+- The §2 hex example is 9 × 16 = 144 bytes of header (pointers/counts, no mesh or texture payload). That is above the 64-byte excerpt guideline in `AGENTS.md`, so the integrator should decide whether to trim it.

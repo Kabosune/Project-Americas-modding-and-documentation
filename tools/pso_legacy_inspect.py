@@ -15,6 +15,7 @@ Subcommands:
   scan     list every legacy PSO in an archive with its section sizes and table counts
   inspect  describe one PSO (by --offset inside an archive, or a standalone file)
   verify   run the layout checks over every legacy PSO and print per-check pass counts
+  crosscheck  tally how pso_decode's RAGE 9 parser handles legacy vs RAGE 9 PSOs
 """
 
 from __future__ import annotations
@@ -527,6 +528,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     sref = Counter()
     enum_unk = Counter()
     anon_unk01 = Counter()
+    text_blocks = [0, 0]  # PMAP blocks named 0x01: total, printable ASCII/NUL and NUL-terminated
     for off, raw in iter_legacy(iter_archive_psos(args.rpf, args.start, args.end)):
         n += 1
         try:
@@ -554,6 +556,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
         for b in info["stns"]["namespaces"]:
             ns_ids[b["ns_id"]] += 1
         sref.update(struct_ref_stats(info["psch"]["structs"]))
+        psin_off = next(x["offset"] for x in info["sections"] if x["magic"] == "PSIN")
+        for e in pm["entries"]:
+            if e["name_hash"] == 0x01:
+                blk = raw[psin_off + e["offset"] : psin_off + e["offset"] + e["size"]]
+                text_blocks[0] += 1
+                text_blocks[1] += bool(blk) and blk.endswith(bytes(1)) and all(c == 0 or 32 <= c < 127 for c in blk)
         for e in info["psch"]["enums"]:
             for v in e["values"]:
                 enum_unk[f"0x{v['pad']:08X}"] += 1
@@ -564,6 +572,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     for k in names or []:
         print(f"  {passed[k]:4d}/{ok_all}  {k}")
     print("PMAP block names: " + ", ".join(f"{k}={v}" for k, v in sorted(psin_structs.items())))
+    print(f"PMAP blocks named 0x01: {text_blocks[0]}, printable-ASCII and NUL-terminated: {text_blocks[1]}")
     print(f"Distinct root struct hashes: {len(root_hashes)}")
     print("STNS namespace ids: " + ", ".join(f"0x{k:04X}={v}" for k, v in sorted(ns_ids.items())))
     print("Struct records by (name, unk_01): " + ", ".join(f"{k[0]}/{k[1]}={v}" for k, v in sorted(anon_unk01.items())))
@@ -574,6 +583,26 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"  0x{t:02X}/0x{s:02X}: {c}")
     bad = errors or any(passed[k] != ok_all for k in names or [])
     return 1 if bad or n == 0 else 0
+
+
+def cmd_crosscheck(args: argparse.Namespace) -> int:
+    """How pso_decode's RAGE 9 parser (used first by `pso_decode verify`) handles the legacy PSOs."""
+    total = legacy = 0
+    by: Counter = Counter()
+    for _off, raw in iter_archive_psos(args.rpf, args.start, args.end):
+        total += 1
+        is_leg = is_legacy_sections(m for m, _ in pso_decode.pso_section_walk(raw))
+        legacy += is_leg
+        try:
+            pso_decode.parse_pso_bytes(raw)
+            kind = "parse OK"
+        except Exception as e:
+            kind = pso_decode.pso_error_kind(e)
+        by[("legacy" if is_leg else "rage9", kind)] += 1
+    print(f"PSOs found by pso_decode.iter_rpf_psos: {total} (legacy PSCH layout: {legacy})")
+    for (grp, kind), n in sorted(by.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1])):
+        print(f"  {grp:6s} {n:5d}  {kind}")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -616,9 +645,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     range_args(p)
     p.set_defaults(func=cmd_verify)
 
+    p = sub.add_parser("crosscheck", help="Tally pso_decode.parse_pso_bytes results for legacy vs RAGE 9 PSOs")
+    range_args(p)
+    p.set_defaults(func=cmd_crosscheck)
+
     args = ap.parse_args(argv)
     gd = args.game_dir
-    if args.cmd in ("scan", "verify"):
+    if args.cmd in ("scan", "verify", "crosscheck"):
         args.rpf = gta6_paths.resolve_archive(args.rpf, gd, DEFAULT_REL)
     elif args.cmd == "inspect":
         if not args.input and args.offset is None:

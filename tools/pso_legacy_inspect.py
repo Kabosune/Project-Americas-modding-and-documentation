@@ -528,6 +528,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     sref = Counter()
     enum_unk = Counter()
     anon_unk01 = Counter()
+    uniq: Dict[str, set] = {"struct": set(), "enum": set(), "member": set(), "enum_value": set()}
     text_blocks = [0, 0]  # PMAP blocks named 0x01: total, printable ASCII/NUL and NUL-terminated
     for off, raw in iter_legacy(iter_archive_psos(args.rpf, args.start, args.end)):
         n += 1
@@ -556,6 +557,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
         for b in info["stns"]["namespaces"]:
             ns_ids[b["ns_id"]] += 1
         sref.update(struct_ref_stats(info["psch"]["structs"]))
+        for st in info["psch"]["structs"]:
+            uniq["struct"].add(st["name_hash"])
+            uniq["member"].update(m["name_hash"] for m in st["members"] if m["name_hash"] != ANON_HASH)
+        for en in info["psch"]["enums"]:
+            uniq["enum"].add(en["name_hash"])
+            uniq["enum_value"].update(v["name_hash"] for v in en["values"])
         psin_off = next(x["offset"] for x in info["sections"] if x["magic"] == "PSIN")
         for e in pm["entries"]:
             if e["name_hash"] == 0x01:
@@ -573,7 +580,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"  {passed[k]:4d}/{ok_all}  {k}")
     print("PMAP block names: " + ", ".join(f"{k}={v}" for k, v in sorted(psin_structs.items())))
     print(f"PMAP blocks named 0x01: {text_blocks[0]}, printable-ASCII and NUL-terminated: {text_blocks[1]}")
-    print(f"Distinct root struct hashes: {len(root_hashes)}")
+    print(f"Distinct root struct hashes: {len(root_hashes)} ("
+          + ", ".join(f"{h32(h)}={c}" for h, c in sorted(root_hashes.items(), key=lambda kv: (-kv[1], kv[0]))) + ")")
     print("STNS namespace ids: " + ", ".join(f"0x{k:04X}={v}" for k, v in sorted(ns_ids.items())))
     print("Struct records by (name, unk_01): " + ", ".join(f"{k[0]}/{k[1]}={v}" for k, v in sorted(anon_unk01.items())))
     print("Enum value +0x04 field: " + ", ".join(f"{k}={v}" for k, v in sorted(enum_unk.items())))
@@ -581,6 +589,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
     print("PSCH member (type/sub_type) histogram:")
     for (t, s), c in sorted(mtypes.items()):
         print(f"  0x{t:02X}/0x{s:02X}: {c}")
+    if args.names:
+        db = load_names(args.cache)
+        print("Distinct hashes resolved via hash_resolver cache (atLiteralStringHash or atStringHash):")
+        for k, hs in uniq.items():
+            hit = sum(1 for h in hs if db.resolve_any32(h))
+            print(f"  {k:10s} {hit}/{len(hs)}")
     bad = errors or any(passed[k] != ok_all for k in names or [])
     return 1 if bad or n == 0 else 0
 
@@ -643,6 +657,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("verify", help="Run the layout checks over every legacy PSO; exit 1 if any fails")
     range_args(p)
+    p.add_argument("--names", action="store_true", help="Also report how many schema hashes hash_resolver's cache resolves")
+    p.add_argument("--cache", help="hash_resolver cache path (default: hash_resolver's default cache)")
     p.set_defaults(func=cmd_verify)
 
     p = sub.add_parser("crosscheck", help="Tally pso_decode.parse_pso_bytes results for legacy vs RAGE 9 PSOs")

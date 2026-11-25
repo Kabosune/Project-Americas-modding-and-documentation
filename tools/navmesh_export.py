@@ -13,6 +13,9 @@ Subcommands:
   grid-stats  Fast streaming scan of navmeshes.rpf (~7-10s for 6.71 GB) reporting
               archive counts, flags/build_id distributions, americas world bounds,
               totals, and an ASCII density/terrain minimap of the 512x512 grid.
+  verify      Re-runnable checks behind docs/navmesh_rage9.md: archive-wide header
+              invariants plus per-tile deep checks (split arrays, short_minmax,
+              adjacency agreement, special-link slices, quadtree, aux pairs).
 """
 
 import argparse
@@ -171,8 +174,11 @@ def parse_navmesh_header(hdr: bytes):
     is_global = bool(flags & FLAG_IS_HIERARCHICAL)
     is_world_tile = (not is_dynamic) and round(extents[0], 1) == TILE_SIZE_M and round(extents[1], 1) == TILE_SIZE_M
 
+    transform = struct.unpack_from("<16f", hdr, 0x20)
+
     return {
         "page_map_ptr": pmap,
+        "transform": transform,
         "flags": flags,
         "version": version,
         "extents": extents,
@@ -273,14 +279,16 @@ def parse_navmesh_full(virt: bytes):
             if eo + 32 > len(virt):
                 break
             x1, y1, z1, x2, y2, z2, fp, tp, fn, tn, flg, extra = struct.unpack_from("<6HHHIIII", virt, eo)
-            p1 = (ox + x1 * sx, oy + y1 * sy, oz + z1 * sz)
-            # If to_navmesh differs, target XY is in neighbor tile space
-            if tn == hdr["nav_idx"] or hdr["is_dynamic"]:
-                p2 = (ox + x2 * sx, oy + y2 * sy, oz + z2 * sz)
-            else:
-                ngx, ngy = decode_nav_idx(tn)
-                nox, noy = grid_to_world_min(ngx, ngy)
-                p2 = (nox + x2 * sx, noy + y2 * sy, oz + z2 * sz)
+            # Each endpoint's XY is quantized in its own navmesh's tile space: a link whose
+            # from_navmesh or to_navmesh is a neighbour tile uses that neighbour's origin.
+            def _endpoint(nav, qx, qy, qz):
+                if nav == hdr["nav_idx"] or hdr["is_dynamic"]:
+                    return (ox + qx * sx, oy + qy * sy, oz + qz * sz)
+                nox, noy = grid_to_world_min(*decode_nav_idx(nav))
+                return (nox + qx * sx, noy + qy * sy, oz + qz * sz)
+
+            p1 = _endpoint(fn, x1, y1, z1)
+            p2 = _endpoint(tn, x2, y2, z2)
             special_links.append({
                 "p1": p1,
                 "p2": p2,
@@ -778,6 +786,310 @@ def cmd_grid_stats(args):
         print(f"         |{wx0/1000:+.1f}km{' ' * max(1, args.cols - 14)}{wx1/1000:+.1f}km|")
 
 
+# ---------------------------------------------------------------------------
+# Subcommand: verify (re-runnable checks backing docs/navmesh_rage9.md)
+# ---------------------------------------------------------------------------
+
+# Tiles named in docs/navmesh_rage9.md (land, coastal, water, global).
+DOC_SAMPLE_OFFSETS = ("0x03BFA6000", "0x03C097000", "0x03C08F000", "0x174AF2000")
+IDENTITY_34 = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+PRIMARY_BUILD_ID = 0x09090516
+STITCH_FLAGS1 = 0x8800
+
+
+def short_minmax_rule(pts, eps: float = 0.005):
+    """Predicted TShortMinMax for a polygon's dequantized points: XY floor/ceil with a
+    half-quantization-step tolerance (128 m / 65535 ~= 0.002 m), Z plain floor/ceil."""
+    mn = [min(p[i] for p in pts) for i in range(3)]
+    mx = [max(p[i] for p in pts) for i in range(3)]
+    return (math.floor(mn[0] + eps), math.ceil(mx[0] - eps),
+            math.floor(mn[1] + eps), math.ceil(mx[1] - eps),
+            math.floor(mn[2]), math.ceil(mx[2]))
+
+
+def quadtree_leaf_polys(virt: bytes, root_ptr: int):
+    """Return (set of poly indices referenced by leaves, count of non-zero leaf reserved fields)."""
+    refs, reserved_nz = set(), 0
+    if not is_virt_ptr(root_ptr):
+        return refs, reserved_nz
+    stack = [root_ptr]
+    while stack:
+        o = stack.pop() & 0x0FFFFFFF
+        if o + 0x60 > len(virt):
+            continue
+        ld = struct.unpack_from("<Q", virt, o + 0x2C)[0]
+        if is_virt_ptr(ld):
+            lo = ld & 0x0FFFFFFF
+            r00, p_idx, r10, n = struct.unpack_from("<QQQH", virt, lo)
+            reserved_nz += (r00 != 0) + (r10 != 0)
+            if is_virt_ptr(p_idx) and n:
+                refs.update(struct.unpack_from(f"<{n}H", virt, p_idx & 0x0FFFFFFF))
+        else:
+            for ci in range(4):
+                cp = struct.unpack_from("<Q", virt, o + 0x34 + ci * 8)[0]
+                if is_virt_ptr(cp):
+                    stack.append(cp)
+    return refs, reserved_nz
+
+
+def tile_checks(virt: bytes, mesh: dict) -> dict:
+    """Compute every per-tile figure the doc quotes. Pure function of the decompressed segment."""
+    h = mesh["header"]
+    V, VI, P, A, L = mesh["verts"], mesh["vindices"], mesh["polys"], mesh["adj_polys"], mesh["special_links"]
+    tmin, tmax = mesh["tree_min"], mesh["tree_max"]
+    r = {}
+    r["page_map_ptr"] = h["page_map_ptr"]
+    r["p_uncompressed_verts"] = h["p_uncompressed_verts"]
+    r["transform_identity"] = tuple(h["transform"]) == IDENTITY_34
+
+    arrays = {}
+    for label, ptr, esz in (("compressed_verts", h["p_compressed_verts"], 6),
+                            ("vertex_indices", h["p_vertex_indices"], 2),
+                            ("adj_polys", h["p_adj_polys"], 12),
+                            ("polys", h["p_polys"], 44)):
+        info = read_split_array_info(virt, ptr)
+        if not info:
+            continue
+        cnts = [c for _, c, _ in info["chunks"]]
+        starts = [s for _, _, s in info["chunks"]]
+        cum = [sum(cnts[:i]) for i in range(len(cnts))]
+        arrays[label] = {
+            "type_tag": info["type_tag"], "total": info["total_count"], "chunks": info["chunk_count"],
+            "max_chunk": max(cnts) if cnts else 0, "cap": 16384 // esz,
+            "full_chunks_at_cap": all(c == 16384 // esz for c in cnts[:-1]),
+            "starts_cumulative": starts == cum, "sum_ok": sum(cnts) == info["total_count"],
+        }
+    r["arrays"] = arrays
+
+    # Vertex dequantization vs. quadtree root AABB (per vertex, 1 mm tolerance)
+    eps = 1e-3
+    r["verts_inside"] = sum(1 for v in V if all(tmin[i] - eps <= v[i] <= tmax[i] + eps for i in range(3)))
+    r["verts_total"] = len(V)
+
+    # Polygon vertex slices
+    r["sum_nverts"] = sum(p["num_verts"] for p in P)
+    expect, gaps = 0, 0
+    for p in P:
+        gaps += p["first_vidx"] != expect
+        expect = p["first_vidx"] + p["num_verts"]
+    r["slice_gaps"] = gaps
+    r["adj_poly_count"] = h["adj_poly_count"]
+    r["vidx_total"] = len(VI)
+
+    # TShortMinMax rule
+    mm_ok = mm_bad_stitch = 0
+    for p in P:
+        pts = [V[VI[p["first_vidx"] + k]] for k in range(p["num_verts"])]
+        if short_minmax_rule(pts) == p["short_minmax"]:
+            mm_ok += 1
+        elif p["flags1"] == STITCH_FLAGS1:
+            mm_bad_stitch += 1
+    r["minmax_ok"], r["minmax_bad_stitch"], r["polys_total"] = mm_ok, mm_bad_stitch, len(P)
+
+    # Poly flags
+    polys_raw, _ = read_split_array_bytes(virt, h["p_polys"], 44)
+    r["poly0_hex"] = polys_raw[:44].hex(" ").upper()
+    r["pad1e_nonzero"] = sum(1 for i in range(len(P)) if polys_raw[i * 44 + 0x1E: i * 44 + 0x20] != b"\x00\x00")
+    water = [p for p in P if p["is_water"]]
+    land = [p for p in P if not p["is_water"]]
+    r["water_polys"] = len(water)
+    r["f0_bit_counts"] = {b: sum(1 for p in P if p["flags0"] & (1 << b)) for b in range(8)}
+    r["u28_zero_on_water"] = sum(1 for p in water if p["u28"] == 0)
+    r["u28_nonzero_on_land"] = sum(1 for p in land if p["u28"] != 0)
+    r["land_polys"] = len(land)
+    r["f2_bits123_on_water"] = sum(1 for p in water if p["flags2"] & 0x0E)
+    r["f2_bit9_on_land"] = sum(1 for p in land if p["flags2"] & 0x200)
+    r["f2_bit9_on_water"] = sum(1 for p in water if p["flags2"] & 0x200)
+
+    stitch = [i for i, p in enumerate(P) if p["flags1"] == STITCH_FLAGS1]
+    leaf_refs, leaf_res_nz = quadtree_leaf_polys(virt, h["p_sector_tree"])
+    r["stitch_polys"] = len(stitch)
+    r["stitch_nverts"] = dict(sorted(Counter(P[i]["num_verts"] for i in stitch).items()))
+    r["stitch_trailing"] = (not stitch) or stitch == list(range(len(P) - len(stitch), len(P)))
+    r["stitch_in_leaves"] = sum(1 for i in stitch if i in leaf_refs)
+    r["nonstitch_in_leaves"] = sum(1 for i in range(len(P)) if i in leaf_refs and P[i]["flags1"] != STITCH_FLAGS1)
+    r["leaf_reserved_nonzero"] = leaf_res_nz
+    r["quadtree"] = mesh["quadtree"]
+
+    # Adjacency: shared-edge agreement for same-tile neighbours (positions, 1 mm)
+    def key(v):
+        return (round(v[0], 3), round(v[1], 3), round(v[2], 3))
+
+    edge_sets = []
+    for p in P:
+        ids = [VI[p["first_vidx"] + k] for k in range(p["num_verts"])]
+        edge_sets.append({frozenset((key(V[ids[k]]), key(V[ids[(k + 1) % len(ids)]]))) for k in range(len(ids))})
+    same = agree = 0
+    flag_cnt = Counter()
+    flag_noadj = Counter()
+    bnd = bnd_on_border = 0
+    upper = Counter()
+    for pi, p in enumerate(P):
+        ids = [VI[p["first_vidx"] + k] for k in range(p["num_verts"])]
+        for k in range(p["num_verts"]):
+            an, ap, _, _, ef = A[p["first_vidx"] + k]
+            noadj = an == 0xFFFFFFFF or ap == 0xFFFF
+            for bit in (0x02, 0x08, 0x10, 0x20):
+                if ef & bit:
+                    flag_cnt[bit] += 1
+                    flag_noadj[bit] += noadj
+            if an == h["nav_idx"] and ap != 0xFFFF and ap < len(P):
+                same += 1
+                e = frozenset((key(V[ids[k]]), key(V[ids[(k + 1) % len(ids)]])))
+                agree += e in edge_sets[ap]
+            if ef & 0x20:
+                bnd += 1
+                upper[ef >> 16] += 1
+                a, b = V[ids[k]], V[ids[(k + 1) % len(ids)]]
+                on = any(abs(a[i] - c) < eps and abs(b[i] - c) < eps
+                         for i in (0, 1) for c in (tmin[i], tmax[i]))
+                bnd_on_border += on
+    r["adj_same_tile"], r["adj_agree"] = same, agree
+    r["edge_flag_counts"] = {hex(b): flag_cnt[b] for b in (0x02, 0x08, 0x10, 0x20)}
+    r["edge_flag_noadj"] = {hex(b): flag_noadj[b] for b in (0x02, 0x08, 0x10, 0x20)}
+    r["bnd_edges"], r["bnd_on_tile_border"] = bnd, bnd_on_border
+    r["bnd_upper16"] = {hex(k): v for k, v in sorted(upper.items())}
+
+    # Special-link slices: each sliced link must reference this poly as from_poly or to_poly
+    sl_idx = []
+    if is_virt_ptr(h["p_special_link_indices"]) and h["num_special_link_indices"]:
+        so = h["p_special_link_indices"] & 0x0FFFFFFF
+        sl_idx = list(struct.unpack_from(f"<{h['num_special_link_indices']}H", virt, so))
+    refs = mism = 0
+    for pi, p in enumerate(P):
+        for j in range(p["num_special_links"]):
+            refs += 1
+            li = sl_idx[p["first_special_link_idx"] + j] if p["first_special_link_idx"] + j < len(sl_idx) else None
+            if li is None or li >= len(L) or pi not in (L[li]["from_poly"], L[li]["to_poly"]):
+                mism += 1
+    r["slink_slice_refs"], r["slink_slice_mismatch"] = refs, mism
+
+    # Special-link geometry per type
+    lt = {}
+    for s in L:
+        dz = s["p2"][2] - s["p1"][2]
+        dxy = math.hypot(s["p2"][0] - s["p1"][0], s["p2"][1] - s["p1"][1])
+        lt.setdefault(s["link_type"], []).append((dz, dxy))
+    r["link_types"] = lt
+
+    # Aux 0xB8 records: even count, consecutive pairs share world_pos
+    n_aux = h["num_aux_b8"]
+    pairs_same = 0
+    if is_virt_ptr(h["p_aux_b8"]) and n_aux:
+        ao = h["p_aux_b8"] & 0x0FFFFFFF
+        for k in range(n_aux // 2):
+            a = virt[ao + (2 * k) * 96 + 8: ao + (2 * k) * 96 + 20]
+            b = virt[ao + (2 * k + 1) * 96 + 8: ao + (2 * k + 1) * 96 + 20]
+            pairs_same += a == b
+    r["aux_records"], r["aux_pairs_same_pos"] = n_aux, pairs_same
+    return r
+
+
+def archive_checks(rpf_path: str) -> dict:
+    """Full-archive header pass (same scanner as grid-stats) for the archive-wide doc claims."""
+    r = {"file_size": os.path.getsize(rpf_path), "n_0drp": 0, "drp_first": None, "drp_last": None,
+         "n_nav": 0, "transform_identity": 0, "uverts_zero": 0, "aux_odd": 0,
+         "dynamic": Counter(), "global": [], "other": 0}
+    cells = {}  # build_id -> set of (gx, gy)
+    tiles = Counter()
+    for kind, off, nav in scan_archive_headers(rpf_path):
+        if kind == "0DRP":
+            r["n_0drp"] += 1
+            r["drp_first"] = off if r["drp_first"] is None else r["drp_first"]
+            r["drp_last"] = off
+            continue
+        if kind != "NAVMESH":
+            r["other"] += 1
+            continue
+        r["n_nav"] += 1
+        r["transform_identity"] += tuple(nav["transform"]) == IDENTITY_34
+        r["uverts_zero"] += nav["p_uncompressed_verts"] == 0
+        r["aux_odd"] += nav["num_aux_b8"] & 1
+        if nav["is_global"]:
+            r["global"].append((off, nav["flags"], nav["num_verts"], nav["num_polys"], nav["extents"]))
+        elif nav["is_dynamic"]:
+            r["dynamic"][(nav["flags"], nav["nav_idx"], nav["build_id"])] += 1
+        elif nav["is_world_tile"]:
+            cells.setdefault(nav["build_id"], set()).add((nav["grid_x"], nav["grid_y"]))
+            tiles[nav["build_id"]] += 1
+    prim = cells.get(PRIMARY_BUILD_ID, set())
+    r["builds"] = {bid: (tiles[bid], len(c), len(c & prim) if bid != PRIMARY_BUILD_ID else len(c))
+                   for bid, c in sorted(cells.items(), key=lambda kv: -tiles[kv[0]])}
+    r["unique_cells"] = len(set().union(*cells.values())) if cells else 0
+    return r
+
+
+def _rng(vals):
+    return f"min={min(vals):+.2f} avg={sum(vals) / len(vals):+.2f} max={max(vals):+.2f}"
+
+
+def cmd_verify(args):
+    if not args.skip_archive:
+        a = archive_checks(args.rpf)
+        fs = a["file_size"]
+        print(f"=== Archive {args.rpf} ===")
+        print(f"  file_size              : {fs:,} B ({fs / 1e9:.2f} GB, {fs / 2**30:.2f} GiB)")
+        print(f"  0DRP                   : {a['n_0drp']:,}  first=0x{a['drp_first'] or 0:09X}  last=0x{a['drp_last'] or 0:09X}"
+              f"  ({100.0 * (a['drp_last'] or 0) / fs:.1f}% of file)")
+        print(f"  CNavMesh               : {a['n_nav']:,}   other RSC (heightmesh etc.): {a['other']:,}")
+        print(f"  transform == identity  : {a['transform_identity']:,} / {a['n_nav']:,}")
+        print(f"  uncompressed_verts == 0: {a['uverts_zero']:,} / {a['n_nav']:,}")
+        print(f"  num_aux_records odd    : {a['aux_odd']:,}")
+        for (fl, ni, bid), n in sorted(a["dynamic"].items()):
+            print(f"  dynamic flags=0x{fl:02X} navmesh_index=0x{ni:X} build_id=0x{bid:08X}: {n:,}")
+        for off, fl, nv, np_, ext in a["global"]:
+            print(f"  global @ 0x{off:09X} flags=0x{fl:02X} verts={nv:,} polys={np_:,} extents=({ext[0]:.3f}, {ext[1]:.3f}, {ext[2]:.4f})")
+        print(f"  world unique cells     : {a['unique_cells']:,}")
+        for bid, (nt, nc, ov) in a["builds"].items():
+            print(f"  build_id 0x{bid:08X}    : tiles={nt:,} unique_cells={nc:,} cells_also_in_primary={ov:,}")
+
+    offsets = args.offset or list(DOC_SAMPLE_OFFSETS)
+    link_acc = {}
+    with open(args.rpf, "rb") as f:
+        for o in offsets:
+            off = int(o, 0)
+            virt = read_rsc_virtual(f, off)
+            mesh = parse_navmesh_full(virt) if virt else None
+            if not mesh:
+                print(f"\n=== 0x{off:09X}: not a CNavMesh ===")
+                continue
+            r = tile_checks(virt, mesh)
+            h = mesh["header"]
+            print(f"\n=== Tile @ 0x{off:09X} flags=0x{h['flags']:02X} grid=({h['grid_x']}, {h['grid_y']}) ===")
+            print(f"  page_map_ptr=0x{r['page_map_ptr']:X}  uncompressed_verts_ptr=0x{r['p_uncompressed_verts']:X}  transform_identity={r['transform_identity']}")
+            for label, ai in r["arrays"].items():
+                print(f"  {label:<17s}: type_tag=0x{ai['type_tag']:X} total={ai['total']:,} chunks={ai['chunks']} "
+                      f"max_chunk={ai['max_chunk']} cap={ai['cap']} full_chunks_at_cap={ai['full_chunks_at_cap']} "
+                      f"starts_cumulative={ai['starts_cumulative']} sum_ok={ai['sum_ok']}")
+            print(f"  verts inside tree AABB : {r['verts_inside']:,} / {r['verts_total']:,}")
+            print(f"  sum(num_verts)={r['sum_nverts']:,} adj_poly_count={r['adj_poly_count']:,} vertex_indices={r['vidx_total']:,} slice_gaps={r['slice_gaps']}")
+            print(f"  short_minmax rule match: {r['minmax_ok']:,} / {r['polys_total']:,}  (mismatches that are 0x8800 stitch polys: {r['minmax_bad_stitch']:,})")
+            print(f"  poly[0] bytes          : {r['poly0_hex']}")
+            print(f"  pad +0x1E non-zero     : {r['pad1e_nonzero']}")
+            print(f"  water polys (f0&0x80)  : {r['water_polys']:,} / {r['polys_total']:,}   f0 bit counts: {r['f0_bit_counts']}")
+            print(f"  +0x28 zero on water    : {r['u28_zero_on_water']:,} / {r['water_polys']:,}   non-zero on land: {r['u28_nonzero_on_land']:,} / {r['land_polys']:,}")
+            print(f"  flags2 bits1..3 on water: {r['f2_bits123_on_water']:,}   bit9 on land: {r['f2_bit9_on_land']:,}   bit9 on water: {r['f2_bit9_on_water']:,}")
+            print(f"  0x8800 stitch polys    : {r['stitch_polys']:,} nverts={r['stitch_nverts']} trailing={r['stitch_trailing']} in_leaves={r['stitch_in_leaves']}"
+                  f"   other polys in leaves: {r['nonstitch_in_leaves']:,}")
+            q = r["quadtree"]
+            print(f"  quadtree               : nodes={q['nodes']} leaves={q['leaves']} max_depth={q['max_depth']} leaf_reserved_nonzero={r['leaf_reserved_nonzero']}")
+            print(f"  same-tile adj edges    : {r['adj_same_tile']:,}  shared-edge agreement: {r['adj_agree']:,}")
+            print(f"  edge flag counts       : {r['edge_flag_counts']}  of which no_adj: {r['edge_flag_noadj']}")
+            print(f"  0x20 edges on tile border: {r['bnd_on_tile_border']:,} / {r['bnd_edges']:,}  upper16: {r['bnd_upper16']}")
+            print(f"  special-link slice refs: {r['slink_slice_refs']:,}  mismatches: {r['slink_slice_mismatch']}")
+            print(f"  aux 0xB8 records       : {r['aux_records']:,}  pairs with identical world_pos: {r['aux_pairs_same_pos']:,} / {r['aux_records'] // 2:,}")
+            for t, vals in r["link_types"].items():
+                link_acc.setdefault(t, []).extend(vals)
+    if link_acc:
+        print(f"\n=== Special-link geometry by type (all tiles above) ===")
+        for t in sorted(link_acc):
+            vals = link_acc[t]
+            dz = [v[0] for v in vals]
+            dxy = [v[1] for v in vals]
+            print(f"  type {t} ({SPECIAL_LINK_TYPES.get(t, '?')}): n={len(vals):,}  dz {_rng(dz)}  dxy {_rng(dxy)}"
+                  f"  dz<0: {sum(1 for d in dz if d < 0):,}")
+
+
 def default_export_path(args) -> str:
     """D:\\GTA6-work\\navmesh_export\\<archive>_{<OFF>[_<OFF>...] | grid_GX_GY | rect_X0_Y0_X1_Y1 | global}.obj"""
     parts = [os.path.splitext(os.path.basename(args.rpf))[0]]
@@ -842,6 +1154,13 @@ def main():
     p_gs.add_argument("--rows", type=int, default=36, help="ASCII map height in rows")
     gta6_paths.add_game_dir_arg(p_gs, suppress=True)
     p_gs.set_defaults(func=cmd_grid_stats)
+
+    p_ver = sub.add_parser("verify", help="Re-run the checks behind docs/navmesh_rage9.md (archive pass + sample tiles)")
+    p_ver.add_argument("rpf", nargs="?", help=rpf_help)
+    p_ver.add_argument("--offset", nargs="+", help="Tile offsets to deep-check (default: the doc's 4 sample tiles)")
+    p_ver.add_argument("--skip-archive", action="store_true", help="Skip the full-archive header pass")
+    gta6_paths.add_game_dir_arg(p_ver, suppress=True)
+    p_ver.set_defaults(func=cmd_verify)
 
     args = ap.parse_args()
     resolve_paths(args)

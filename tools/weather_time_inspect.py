@@ -728,6 +728,13 @@ def cmd_hashes(args: argparse.Namespace) -> int:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(table, f, indent=1)
         print(f"Wrote {path}")
+        # Flat list for native plugins (Fireball time_weather_control): "<index> <joaat_lower hex> <joaat hex> <name>"
+        txt = os.path.join(args.out, "weather_types.txt")
+        with open(txt, "w", encoding="ascii", newline="\n") as f:
+            f.write("# index joaat_lower joaat name  (WeatherTypes, CContentsOfWeatherXmlFile order)\n")
+            for e in table["weather_types"]:
+                f.write(f"{e['index']} 0x{e['joaat_lower']:08X} 0x{e['joaat']:08X} {e['name']}\n")
+        print(f"Wrote {txt} ({len(table['weather_types'])} lines)")
 
     c = table["counts"]
     print(
@@ -804,7 +811,7 @@ def build_parser() -> argparse.ArgumentParser:
         "hashes",
         help="Hash anchor table (joaat / joaat_lower) of weather names and time_data hours for live state scans",
     )
-    p_h.add_argument("--json", action="store_true", help="Also write the anchor table JSON to --out")
+    p_h.add_argument("--json", action="store_true", help="Also write the anchor table JSON and weather_types.txt to --out")
     p_h.add_argument("--json-name", default="time_weather_anchors.json", help="File name under --out (default: %(default)s)")
     p_h.add_argument("--filter", default="", help="Substring filter for the printed weather tables")
     p_h.add_argument("--quiet", action="store_true", help="Print counts only")

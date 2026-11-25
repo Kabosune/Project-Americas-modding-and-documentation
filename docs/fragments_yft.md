@@ -27,12 +27,17 @@ Compared to RAGE 7/8 (GTA V / RDR2), RAGE 9 **flattens** the fragment hierarchy 
 0010: 20 58 05 50 00 00 00 00  50 5D 04 50 00 00 00 00  archetype=0x50055820, commonDrawable=0x50045D50
 0020: D8 EE 01 50 00 00 00 00  20 06 02 50 00 00 00 00  groups=0x5001EED8, children=0x50020620
 0030: 01 00 01 00 35 00 36 00  80 DB 06 50 00 00 00 00  counts=(1,1,53,54), secBounds=0x5006DB80
-0060: 0B 68 72 BA 61 13 2B BE  EC E6 74 3E 5E 62 18 D4  origCG=(-0.001,-0.167,+0.239), hash=0xD418625E
-0080: 3E 05 C0 BA F1 F2 94 BD  36 3F AE 3E 2A E4 2C 40  sphere=(-0.001,-0.073,+0.340, r=2.701m)
-00A0: 00 00 00 00 00 00 00 00  F0 ED 06 50 00 00 00 00  name_ptr=0x5006EDF0 ("zion2_mid")
-00D0: 33 33 33 3F 00 00 00 00  FF FF 00 00 00 00 00 00  gravityFactor=0.70, glassPaneCount=0xFFFF (none)
-00F0: 00 17 02 50 00 00 00 00  00 00 00 00 00 00 00 00  vehicleGlassWindowData=0x50021700 ("HWGV")
-0100: 7A 01 00 00 00 00 00 00  00 00 00 00 00 00 00 00  u32=378 (0x17A) = num_bones here (meaning: Hypothesis)
+```
+
+Further fields of the same header (decoded values only; the raw-byte excerpt above is capped at 64 B per AGENTS.md):
+
+```text
++0x0060: origCG=(-0.001,-0.167,+0.239), hash=0xD418625E
++0x0080: sphere=(-0.001,-0.073,+0.340, r=2.701m)
++0x00A0: name_ptr=0x5006EDF0 ("zion2_mid")
++0x00D0: gravityFactor=0.70, glassPaneCount=0xFFFF (none)
++0x00F0: vehicleGlassWindowData=0x50021700 ("HWGV")
++0x0100: u32=378 (0x17A) = num_bones here (meaning: Hypothesis)
 ```
 
 ### Field Layout Table

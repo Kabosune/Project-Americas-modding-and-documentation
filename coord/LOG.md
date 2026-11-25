@@ -38,3 +38,11 @@ Assigned T021 (claude-14), T024 (claude-15), T025 (claude-16), T026 (claude-17),
 - **T026 merged.** `ui_script_audio_meta.md` gained Verification V1–V6 and 10 corrected numbers. `ui_audio_meta_inspect` streams, with stdout byte-identical on 8 variants (`ui-scan` peak 673→40 MiB). I re-ran 87 GFx movies / 75 YTDs, 241,999 objects / 227,897 in tid 1..48, `AA AA AA AA` 13,726 / 14,102.
 - **Tests on main:** `test_help`, `test_path_args{,_b,_c,_d}`, `test_vfs_map`, `test_exe_inspect`, `test_ui_audio_meta` all pass.
 - **Follow-up rows added:** T029 (`pso_decode scan` LSCH crash), T030 (shared `KEY_NAMES`), T031 (remaining unbounded reads), T032 (integrator-only `hash_resolver` cache/game-dir + helpers). Still open: T027, T028. T022 is blocked pending an owner scope decision.
+
+## Time & weather mod, phase 1–2 tooling — claude-lead (2026-11-24)
+The owner asked for a single-player time/weather control mod on Fireball. Scope set by the owner: reads and writes of title *data* through Fireball's guarded `title_mem_*_u32` are in; native-dispatch mapping stays out (T022 stays blocked). I did T033/T034 myself (lead as worker) and merged both.
+
+- **T033 merged.** `weather_time_inspect.py hashes`: 168 WeatherTypes, 25 WeatherTypeDatas, 15 indirections, 2 cycles, 73 modifier names; 261 names (252 ignoring case), 0 joaat / 0 joaat_lower collisions; `clear` → `0x36A83D84` (the known RAGE hash of weather CLEAR). `--json` writes the anchor table + `weather_types.txt`.
+- **T034 merged.** `state_scan_diff.py` (`info`, `weather`, `clock`), 7 synthetic tests. A Fireball-only snapshot is too slow: a guarded read cost 1,257 ns (VirtualQuery per u32, scratch benchmark), so a `.data` snapshot (17.8 M u32) would take ≥22 s. Snapshots therefore come from a new VIctory diagnostics hook.
+- **Outside this repo (branches, not merged anywhere):** VIctory `claude-lead/state-snapshot` (`VICTORY_SNAPSHOT=<dir>`, diagnostics feature, clippy clean). fireball-core `claude-lead/time-weather`: `time_weather.fbplugin.dll` (hotkeys + F8 control window), `plugins/time_weather.py` reference, `state_scan.fbplugin.dll` research helper, CTest `fireball_plugin_examples_native` + 6 Python tests, all passing.
+- **Rows added:** T036 (live scan session, needs the owner at the keyboard). T035 (doc) stays blocked on T036.

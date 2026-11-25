@@ -5,18 +5,14 @@ import zlib
 from collections import Counter
 
 import gta6_paths
+import rpf9_scan
 
 DEFAULT_REL = "script.rpf"
 
 Z16 = b"\x00" * 16
 
-KEY_NAMES = {
-    0xD98004D5: "KEY_A (levels/anim/nav/bvh)",
-    0xDA72573E: "KEY_B (common/movies/shaders/script-sub)",
-    0xD5C19F6B: "KEY_C (data/textures/story/packs)",
-    0xC0A92754: "KEY_D (audio/script-root)",
-    0x5A5B4C6F: "KEY_E (script-nested0)",
-}
+# Root-header key_id -> identifier label (not key material); single source in rpf9_scan.
+KEY_NAMES = rpf9_scan.KEY_NAMES
 
 
 def find_rpf9_headers(data: bytes):

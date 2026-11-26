@@ -230,6 +230,17 @@ STANDARD_RAGE_VOCAB: Tuple[str, ...] = (
     "fMinGroundClearanceSpeedThreshold", "fMaxGroundClearanceSpeedThreshold",
     "HF_DONT_FORCE_GRND_CLEARANCE", "HF_DONT_RAISE_BOUNDS_AT_SPEED",
     "HF_IMPROVED_RIGHTING_FORCE", "HF_RAISE_BOUNDS_AT_SPEED",
+    # Handling struct names (joaat_lit == PSO struct hash) + suspension/damage members (T054)
+    "SuspensionHandlingData", "SuspensionInfo", "VehicleDamageHandlingData",
+    "ChassisHandlingData", "WheelsHandlingData", "DrivetrainHandlingData", "EngineHandlingData",
+    "CarHandlingData", "BikeHandlingData", "PedalBikeHandlingData", "TracksHandlingData",
+    "FuelHandlingData", "AeroHandlingData", "ActiveAeroHandlingData", "InAirHandlingData",
+    "LandingGearHandlingData", "WheelsDownforceHandlingData", "VehicleDifferentialInfo",
+    "CEngineDamageData", "BoatHandlingData", "FlyingHandlingData", "DoorsHandlingData",
+    "TrainHandlingData", "CHandlingDataList", "CHandlingEntry", "suspensionInfo",
+    "SuspensionBone", "Wheels", "Layout", "fVisualLowerLimit", "fExtensionRateMin",
+    "fExtensionRateMax", "fRollCentreHeight", "fBumpStopStiffness", "fBumpStopSize",
+    "fVelocityResistance", "Multi", "Single", "HF_INDESTRUCTIBLE",
     # BikeHandling/FlyingHandling names, joaat_lit == handling PSO hash (T055)
     "fBurnoutTorque", "fBurnoutSpeed", "fMinBalanceLoss", "fMaxBalanceLoss",
     "fBalanceRecoveryRate", "fTurbulenceMult", "fJetBlastRadius", "fJetBlastDistance",

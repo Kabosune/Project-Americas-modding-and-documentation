@@ -1,4 +1,4 @@
-# Vehicle Handling: `BikeHandling` and the flying components (`FlyingHandling`, `0xF162038F`, `0x6BBB5D79`)
+# Vehicle Handling: `BikeHandling` (`BikeHandlingData`) and the flying components (`FlyingHandling`, `FlyingHandlingData` `0xF162038F`, `0x6BBB5D79`)
 
 ## 1. Overview
 
@@ -6,15 +6,15 @@ Four components of the vehicle handling PSO (`data.rpf @ 0x1C35B000`, read by [`
 
 | Struct | Label (layout file) | Size | Members | Carried by (direct / `--inherit`) |
 | :--- | :--- | ---: | ---: | :--- |
-| `0x53C1E998` | `BikeHandling` (`bike_handling.json`) | 168 | 40 | 39 / 42 records: motorbikes, scooters, quads, bicycles (V4) |
-| `0xF162038F` | `AircraftHandling` (`flying_container_f162038f.json`) | 352 | 7 (2 helpers) | 33 / 40 records: every helicopter, drone and plane (V4) |
+| `0x53C1E998` | `BikeHandlingData`, old label `BikeHandling` (`bike_handling.json`) | 168 | 40 | 39 / 42 records: motorbikes, scooters, quads, bicycles (V4) |
+| `0xF162038F` | `FlyingHandlingData`, old label `AircraftHandling` (`flying_container_f162038f.json`) | 352 | 7 (2 helpers) | 33 / 40 records: every helicopter, drone and plane (V4) |
 | `0x6BBB5D79` | `VerticalFlyingHandling` (`flying_container_6bbb5d79.json`) | 192 | 4 (1 helper) | 2 / 2 records: the two VTOL planes (V4) |
 | `0x6D59C63D` | `FlyingHandling` (`flying_handling.json`) | 160 | 30 (1 helper) | never direct; inline at `0xF162038F +0xC0` and `0x6BBB5D79 +0x20` → 35 instances on 34 records, 42 with `--inherit` (V3) |
 | `0xCA68DF05` | `PlaneParts` (`flying_plane_parts.json`) | 144 | 19 (7 helpers) | inline at `0xF162038F +0x08` |
 | `0xCF3E8BCC` | `PlanePartBone` (`flying_plane_part_bone.json`) | 12 | 3 | elements of the `PlaneParts` arrays and `PlaneParts.Tail` |
 | `0x2D747AC0` | `BendingPart` (`flying_bending_part.json`) | 32 | 8 | elements of `0xF162038F.BendingParts` (`+0xA8`) |
 
-Struct name hashes in this PSO do not resolve, so every label above is a **Hypothesis**; member names are `joaat_lit` (case-sensitive) and counted as confirmed only on a hash match (V2).
+**Struct names (T054, T062).** Struct name hashes in this PSO are `joaat_lit` of the class name, and four labels above are hash-confirmed struct names: `BikeHandlingData` = `0x53C1E998`, `FlyingHandlingData` = `0xF162038F`, `PlaneParts` = `0xCA68DF05` and `BendingPart` = `0x2D747AC0` ([vehicle_handling_rage9.md](vehicle_handling_rage9.md) V13). `handling_inspect.py` prints those names; the old labels `BikeHandling` and `AircraftHandling` stay valid as aliases, and this doc keeps them in its prose. `FlyingHandling`, `VerticalFlyingHandling` and `PlanePartBone` are descriptive labels (**Hypothesis**). `0x6BBB5D79` does hash-match `VerticalFlyingHandlingData` (hub V13), which the tool label lacks. Member names are `joaat_lit` (case-sensitive) and counted as confirmed only on a hash match (V2).
 
 Key findings:
 

@@ -1,4 +1,4 @@
-# Vehicle Handling: `SuspensionHandlingData` (`0xC746F5ED`), `Suspension` / `SuspensionInfo` (`0xBDAF2DC0`) and `Damage` (`0x7475B8EA`)
+# Vehicle Handling: `SuspensionHandlingData` (`0xC746F5ED`), `Suspension` / `SuspensionInfo` (`0xBDAF2DC0`) and `Damage` / `VehicleDamageHandlingData` (`0x7475B8EA`)
 
 ## 1. Overview
 
@@ -16,7 +16,7 @@ Three structs of the modular vehicle handling PSO (`data.rpf @ 0x1C35B000`, read
 | `0xBDAF2DC0` | `SuspensionInfo` |
 | `0x7475B8EA` | `VehicleDamageHandlingData` |
 
-The same search also resolves 17 other struct names; they are listed in the T054 handoff. One of them is `ChassisHandlingData` = `0xB4E0F8B0`, which the hub calls `BasePhysics`. So the label `ChassisFlags` that `vehicle_frag_analyzer.py` gives to `0xC746F5ED` is wrong. The CLI labels `Suspension` and `Damage` are kept so that existing `--field` specs keep working. The new layout file labels `0xC746F5ED` as `SuspensionHandlingData`.
+The same search also resolves 17 other struct names; they are listed in the T054 handoff. One of them is `ChassisHandlingData` = `0xB4E0F8B0` (old label `BasePhysics`). So the label `ChassisFlags` that `vehicle_frag_analyzer.py` used to give `0xC746F5ED` was wrong. Since T059 its `vehicle-link` output prints the `handling_inspect.py` label (`SuspensionHandlingData`); the old name survives only in the tool's fallback table. Since T062, `handling_inspect.py` prints the struct names (`SuspensionInfo`, `VehicleDamageHandlingData`, `SuspensionHandlingData`); the old labels `Suspension` and `Damage` stay valid as aliases, so every `--field` / `--component` command in this doc still works. The hub lists all hash-confirmed struct names ([vehicle_handling_rage9.md](vehicle_handling_rage9.md) §1.1, V13).
 
 **Per-axle verdict.** The T051 idea of "one element per axle" is **partly right**. Each `SuspensionInfo` element is one *suspension setup*, and its `Axles` bitset (`FrontAxle`, `MiddleAxle`, `RearAxle`, `AllAxles`) says which axles use it (V6):
 
@@ -249,7 +249,7 @@ See the verdict in §1 and the table in V6.
   - 240 land records carry the same 10-key template whatever their real wheel count;
   - two-wheelers have 2 entries, 20 records (aircraft and the wheelchair) have 4, large planes have 14, `RHINO`/`0x04044647` 16 (V8).
 - Each map value names a `SuspensionBone`. **Hypothesis:** this links each wheel to the suspension bone that is moved by the travel.
-- The member hash `0x3355ED14` is the same as `WheelsHandlingData +0x1B8`, which T052 called `WheelBones`. `joaat_lit('WheelBones')` = `0xBF39765B` does not match (V2c), so that name is wrong.
+- The member hash `0x3355ED14` is the same as `WheelsHandlingData +0x1B8`, which T052 called `WheelBones`. `joaat_lit('WheelBones')` = `0xBF39765B` does not match (V2c), so that name is wrong. T062 removed it from the layouts: the member now prints as `0x3355ED14`.
 
 ### 3.7 Damage flags (V10)
 

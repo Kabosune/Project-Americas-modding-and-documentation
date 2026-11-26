@@ -5,7 +5,8 @@ Where a running game keeps vehicle handling, and how a single-player tuner plugi
 > **Tool:** [`tools/vehicle_runtime_scan.py`](../tools/vehicle_runtime_scan.py) (`static`, `descriptors`, `ids`, `find`), on top of [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`xref`, `callers`, `ptrrun`, `strings`, `rtti`, `stores`) and [`tools/handling_inspect.py`](../tools/handling_inspect.py) (`pso_decode`, `hash_resolver`).
 > **Build:** PE timestamp `0x6AF783D4`, as in [exe_address_map.md](exe_address_map.md). All addresses are RVAs (VA = image base + RVA). A rebuild moves them.
 > **Scope:** RVAs, offsets, counts and hash values only. No instruction listings or code bytes are in this doc. Where an offset was read from the operands of one function, the doc says so and labels it **Hypothesis:**.
-> **Handling data:** The PSO side (record struct `0x90779A14`, components, `1,097` records) is in [vehicle_shatter_and_tuning.md §4](vehicle_shatter_and_tuning.md).
+> **Handling data:** The PSO side (record struct `0x90779A14` = `CHandlingEntry`, components, `1,097` records) is in the hub [vehicle_handling_rage9.md](vehicle_handling_rage9.md), whose §5 "For fireball-mods" summarises this doc's chain for a tuner.
+> **Names:** This doc and `vehicle_runtime_scan.py` use the pre-T062 labels. The hash-confirmed struct names (hub V13) are: BasePhysics = `ChassisHandlingData`, DrivetrainTraction = `WheelsHandlingData`, Transmission = `DrivetrainHandlingData`, EngineFluids = `EngineHandlingData`, TopSpeed = `WheelsDownforceHandlingData`, Suspension = `SuspensionInfo` (nested in `SuspensionHandlingData` `0xC746F5ED`), Damage = `VehicleDamageHandlingData`, BikeHandling = `BikeHandlingData`, `0xF162038F` = `FlyingHandlingData`. FlyingHandling `0x6D59C63D` is a descriptive label (nested in `0xF162038F` / `0x6BBB5D79`).
 
 ---
 
@@ -21,7 +22,7 @@ Where a running game keeps vehicle handling, and how a single-player tuner plugi
 | Vehicle entity → handling, model record: `+0x20` archetype → `s16 +0x3C8` → array `0x08FE66B8` | found statically (**Hypothesis:** layout) | §2.3, §2.5 |
 | Handling set / record → component (BasePhysics, …) → field (`fMass` at `+0x08`) | found statically (**Hypothesis:** layout) | §2.2, §2.5 |
 
-**Main finding.** The PSO struct hash of the handling record and of each of the 8 components appears exactly once in the image, inside a parser struct descriptor in `.data`. From each descriptor the tool follows a chain of links:
+**Main finding.** The PSO struct hash of the handling record and of each of the 8 handling structs below (6 top-level components plus the nested, non-virtual `SuspensionInfo` and `FlyingHandling`) appears exactly once in the image, inside a parser struct descriptor in `.data`. From each descriptor the tool follows a chain of links:
 - **Accessor leaf:** each descriptor has an 8-byte leaf that returns the descriptor pointer.
 - **Vtable:** the accessor sits at slot 1 of a small vtable. That vtable is the runtime class vtable of the component.
 - **Clone:** slot 3 of the vtable allocates exactly the component's size, 6 of 6 times.
@@ -70,7 +71,7 @@ All offsets are relative to `head` (`hash_rva - 0x10`):
 | FlyingHandling | `0x6D59C63D` | `0x06C49270` | 160 | `0x0200` (N / 16) | 29 (6) | `0x06C48CEA` (1,413) | 3 | 2 |
 | BikeHandling | `0x53C1E998` | `0x06CD95C0` | 168 | `0x0580` (Y / 8) | 40 (18) | `0x06C434AB` (1,843) | 31 | 26 |
 
-*(Additional key containers decoded identically: `0x6FDD2F18` Transmission `head 0x06C3E460`, `mt 0x06C3DA88`, 248 B, `0x0580`, 50 members; `0xC746F5ED` Chassis `head 0x06C3C930`, `mt 0x06C3C676`, 72 B, `0x0580`, 9 members; `0xF162038F` Flying wrapper `head 0x06DC9D98`, `mt 0x06C4DFE2`, 352 B, `0x0600`, 5 members.)*
+*(Additional key containers decoded identically: `0x6FDD2F18` `DrivetrainHandlingData` (Transmission) `head 0x06C3E460`, `mt 0x06C3DA88`, 248 B, `0x0580`, 50 members; `0xC746F5ED` `SuspensionHandlingData` (the T057 label "Chassis" was wrong, T054) `head 0x06C3C930`, `mt 0x06C3C676`, 72 B, `0x0580`, 9 members; `0xF162038F` `FlyingHandlingData` (flying wrapper) `head 0x06DC9D98`, `mt 0x06C4DFE2`, 352 B, `0x0600`, 5 members.)*
 
 #### Member table blob (`mem_table`, at `head+0x08`)
 - `+0x00` (`u8`): header byte (`0x00` in `168/168`).
@@ -267,7 +268,7 @@ What was tried, and why it does not reach the chain:
 1. **Vehicle → id:** `id = u32 [vehicle+0x9C]` (vehicle = player's vehicle, link not found yet).
 2. **Per-vehicle set:** Apply the §2.4 formula to the id.
 3. **Model record** (alternative): `arch = [vehicle+0x20]`, then `idx = s16 [arch+0x3C8]`, then `rec = [[image+0x08FE66B8] + idx*8]`. Or scan all `count = u16 [image+0x08FE66C0]` records for `u32 [rec+0x08] == joaat_lower(model)`. This needs no vehicle pointer at all.
-4. **Component:** Walk the set's or record's map (§2.5). Pick the component whose first qword is `image + 0x06559480` (BasePhysics), `0x065594C0` (DrivetrainTraction), `0x06559500` (EngineFluids), `0x065594A0` (TopSpeed), `0x06559640` (Damage) or `0x06559740` (BikeHandling).
+4. **Component:** Walk the set's or record's map (§2.5). Pick the component whose first qword is `image + 0x06559480` (BasePhysics = `ChassisHandlingData`), `0x065594C0` (DrivetrainTraction = `WheelsHandlingData`), `0x06559500` (EngineFluids = `EngineHandlingData`), `0x065594A0` (TopSpeed = `WheelsDownforceHandlingData`), `0x06559640` (Damage = `VehicleDamageHandlingData`) or `0x06559740` (BikeHandling = `BikeHandlingData`). The vtables of `DrivetrainHandlingData`, `SuspensionHandlingData` and the other top-level types are not mapped yet (`static` covers only the 9 structs of §2.1).
 5. **Field:** Use the PSO field offsets from T052–T055. Example: `fMass = f32 [BasePhysics+0x08]`.
 
 **Shared vs per-vehicle** (**Hypothesis:**):

@@ -137,7 +137,8 @@ class TestLoadHandlingCatalog(unittest.TestCase):
     def test_component_labels(self) -> None:
         z = self.db[hr.joaat_lower("zion2")]
         self.assertEqual(z["num_components"], 4)  # null pointer skipped
-        self.assertEqual(z["components"], ["BasePhysics", "Transmission", "SuspensionHandlingData", "TopSpeed"])  # layout label (T054) wins over the legacy vfa name
+        self.assertEqual(z["components"], ["ChassisHandlingData", "DrivetrainHandlingData", "SuspensionHandlingData",
+                                          "WheelsDownforceHandlingData"])  # layout label (T062: struct names) wins over the legacy vfa name
 
     def test_missing_members_and_components(self) -> None:
         cat = hi.Catalog(build_pso())

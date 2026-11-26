@@ -1,4 +1,4 @@
-# Vehicle Handling: `BasePhysics` component (`0xB4E0F8B0`, 208 B)
+# Vehicle Handling: `ChassisHandlingData` ("BasePhysics") component (`0xB4E0F8B0`, 208 B)
 
 ## 1. Overview
 
@@ -11,6 +11,8 @@
 - a block of ground-clearance values and the speed thresholds between them.
 
 At runtime the component is read at the same offsets as in the PSO, with the vtable at `+0x00` ([vehicle_runtime_handling.md](vehicle_runtime_handling.md)).
+
+**Struct name (T054, T062).** `joaat_lit('ChassisHandlingData')` = `0xB4E0F8B0`, so the tool now labels the component `ChassisHandlingData`. The old label `BasePhysics` is kept as an alias: every `--field BasePhysics.…` / `--component BasePhysics` command still works, and this doc keeps "BasePhysics" in its prose. Likewise `BikeHandling` = `BikeHandlingData` (`0x53C1E998`) and the flying component `0xF162038F` = `FlyingHandlingData` (old label `AircraftHandling`).
 
 - Schema: 208 B, 24 members (V1). **388** records carry it directly, and **623** carry it with `--inherit` (V3). Parent-chain override is a **Hypothesis**, see `handling_inspect.py`.
 - Member names are `joaat_lit` (case-sensitive) hashes. **14 of 24** members now have a name that hash-matches (V2). That includes 7 members not named before T053:
@@ -84,7 +86,7 @@ In GTA V, `fInitialDragCoeff` is followed by `fDownforceModifier`, `fPopUpLightR
 - **Defaults.** 349 of the 388 records use the same values: `+0x40` = 0, `LinearC` = 0.01, `LinearV` = 0.01, `AngularC` = 0.02, `AngularV` = 0.01, `AngularV2` = 0.01, all lanes equal (V6). That includes every car, bike, plane and helicopter.
 - **Watercraft.** The other **39** are all watercraft: `BOAT` and its children, `dinghy`, `kayak`, `seashark`, `marquis`, `squalo`, `tao`, `torlan`, `pontoon`, `flatdeck`, `inflatable*`, `Airgator`, `CoastGuard`, … (V6). Of those 39:
   - none carries `BikeHandling` or the flying component `0xF162038F`;
-  - all 39 carry (with `--inherit`) the components `0xA63C3811`, `0x13647D02` and `0x7998E78D`, which no other BasePhysics record carries (V7). **Hypothesis:** those three are the boat handling components.
+  - all 39 carry (with `--inherit`) the components `0xA63C3811`, `0x13647D02` and `0x7998E78D`, which no other BasePhysics record carries (V7). `0x7998E78D` is `BoatHandlingData` (struct name hash-matches, T054); **Hypothesis:** the other two are boat components as well.
 - **Which terms differ.** `LinearC`, `LinearV`, `AngularV` and `AngularV2` differ on all 39 watercraft records. `AngularC` differs on only 2 (`Airgator`, `CoastGuard`) (V6). The watercraft also use per-axis values, for example `LinearC` = (0.1, 0.1, 0.0) on `BOAT`.
 
 ### 3.5 `Flags` (`+0xA0`, BITSET32, 8 bits, enum `0xC102E9B4`)
@@ -213,20 +215,14 @@ Output:
 
 **V5: Flags per bit** (direct and inherit)
 ```
-python -B -c "
-import sys,struct; sys.path.insert(0,'tools'); import handling_inspect as hi, gta6_paths as gp, hash_resolver as hr, pso_decode as pd
-cat=hi.Catalog(hi.load_pso(gp.resolve_archive(None,None,'data.rpf')))
-db=hr.HashDatabase(); db.load_standard_vocab(); db.load_cache(hr.default_cache_path(), index_64=False); nm=lambda k: db.resolve_low32(k) or pd.h32(k)
-for inh in (False,True):
-  rows=[(r,cat.component_buf(c),c.offset) for r in cat.records for c,_ in cat.components_of(r,inh) if c.struct_hash==0xB4E0F8B0]
-  fl=[struct.unpack_from('<I',b,o+0xA0)[0] for r,b,o in rows]
-  print('inherit' if inh else 'direct', 'records', len(rows), 'nonzero', sum(1 for x in fl if x), 'bits>7', sum(1 for x in fl if x>>8))
-  for bit in range(8):
-    vs=[r for (r,b,o),x in zip(rows,fl) if x>>bit&1]
-    print('  bit %d  %3d  %s'%(bit,len(vs),', '.join('%s<%s'%(nm(r.key),nm(r.parent) if r.parent else '-') for r in vs)))
-"
+python -B tools/handling_inspect.py bits --field ChassisHandlingData.Flags --records
+python -B tools/handling_inspect.py bits --field ChassisHandlingData.Flags --records --inherit
 ```
-Output: direct, 388 records, 18 non-zero, `bits>7 0`, with the per-bit lists of §3.5. Inherit: 623 records, 19 non-zero.
+Output:
+- direct: `values 388`, `non-zero 18  enum values 8  values with a bit outside the enum 0`, then one line per enum bit 0–7 with its value hash, name, count and every record as `name<parent`: the per-bit lists of §3.5;
+- inherit: `values 623`, `non-zero 19`, bit 2 set in 9 (adds `0xDD9AE4F2<brigade`).
+
+T062 replaced the earlier `python -B -c` one-liner with these two commands. Both print the same records, non-zero counts (18 / 19), `bits>7` count (0, now "outside the enum") and the same 16 per-bit rows (re-checked on the T062 branch: one-liner on `main` vs `bits --records` on the branch, 16/16 rows equal).
 
 **V6: damping defaults vs. watercraft**
 ```
@@ -248,28 +244,29 @@ Output: `default … on 349 of 388 ; non-default 39`, with 0 BikeHandling and 0 
 
 **V7: value → vehicles maps; component correlations**
 ```
-python -B -c "
-import sys,struct; sys.path.insert(0,'tools'); import handling_inspect as hi, gta6_paths as gp, hash_resolver as hr, pso_decode as pd
-cat=hi.Catalog(hi.load_pso(gp.resolve_archive(None,None,'data.rpf')))
-db=hr.HashDatabase(); db.load_standard_vocab(); db.load_cache(hr.default_cache_path(), index_64=False); nm=lambda k: db.resolve_low32(k) or pd.h32(k)
-rows=[(r,cat.component_buf(c),c.offset) for r in cat.records for c in r.components if c.struct_hash==0xB4E0F8B0]
-eff=lambda r:{c.struct_hash for c,_ in cat.effective_components(r)}
-for a,t in ((0x10,'f'),(0x14,'f'),(0x18,'f'),(0xB4,'f'),(0xC0,'f'),(0xC4,'f'),(0xA4,'I')):
-  g={}
-  for r,b,o in rows: g.setdefault(round(struct.unpack_from('<'+t,b,o+a)[0],7),[]).append(nm(r.key))
-  print('+0x%02X'%a, '; '.join('%s x%d [%s%s]'%(hex(k) if t=='I' else k,len(v),', '.join(v[:16]),' ...' if len(v)>16 else '') for k,v in sorted(g.items(), key=lambda kv:-len(kv[1]))))
-bk=lambda r: 0x53C1E998 in eff(r); ns=lambda b,o: struct.unpack_from('<I',b,o+0xA4)[0]!=0
-print('+0xA4 nonzero & BikeHandling(inherit):', sum(ns(b,o) and bk(r) for r,b,o in rows), ' nonzero only:', [nm(r.key) for r,b,o in rows if ns(b,o) and not bk(r)], ' BikeHandling only:', [nm(r.key) for r,b,o in rows if bk(r) and not ns(b,o)])
-print('+0xC0 != 7 and BikeHandling(inherit):', sum(struct.unpack_from('<f',b,o+0xC0)[0]!=7 and bk(r) for r,b,o in rows), 'of', sum(struct.unpack_from('<f',b,o+0xC0)[0]!=7 for r,b,o in rows), '; BikeHandling(inherit) records:', sum(bk(r) for r,b,o in rows))
-odd=[r for r,b,o in rows if any(abs(x-.01)>1e-6 for x in struct.unpack_from('<4f',b,o+0x50))]
-for h in (0xA63C3811,0x8E179807,0x13647D02,0x7998E78D): print('damping-non-default records carrying %s (inherit): %d/%d; other BasePhysics records: %d'%(pd.h32(h), sum(h in eff(r) for r in odd), len(odd), sum(h in eff(r) for r,b,o in rows if r not in odd)))
-"
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0x10 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0x14 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0x18 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xB4 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xC0 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xC4 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xA4 --by-value --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xA4 --by-value --carrying BikeHandlingData
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xA4 --by-value --lacking BikeHandlingData --max-names 16
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.+0xC0 --by-value --carrying BikeHandlingData --max-names 3
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.LinearC --by-value --max-names 3
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.LinearC --by-value --max-names 3 --carrying 0xA63C3811
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.LinearC --by-value --max-names 3 --carrying 0x8E179807
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.LinearC --by-value --max-names 3 --carrying 0x13647D02
+python -B tools/handling_inspect.py stats --field ChassisHandlingData.LinearC --by-value --max-names 3 --carrying BoatHandlingData
 ```
-Output:
-- the value groups quoted in §3.2, §3.6 and §3.7;
-- `+0xA4 nonzero & BikeHandling(inherit): 38`, with nonzero-only `['mobilityscooter', '0x42BD8F69']` and BikeHandling-only `[]`;
-- `+0xC0 != 7 and BikeHandling(inherit): 38 of 39 ; BikeHandling(inherit) records: 38`;
-- for each of `0xA63C3811`, `0x13647D02` and `0x7998E78D`: 39/39 with 0 others. `0x8E179807`: 39/39 with 2 others.
+`--carrying` / `--lacking` test the record's parent-chain-resolved component set (own or inherited, as `--inherit` would see it) while the field itself stays direct. Output:
+- the first seven commands: the value groups quoted in §3.2, §3.6 and §3.7 (`+0x10`: 0 ×387, 1e-06 ×1 `jet`; `+0x14`: 1 ×368, 9 ×15, 0.6 ×4, 0.5 ×1; `+0x18`: 1 ×387, 0.6 ×1; `+0xB4`: 15 values, 0 ×314; `+0xC0`: 7 ×349, 3.5 ×38, 0.1 ×1; `+0xC4`: 7 ×349, 14.5 ×38, 3 ×1; `+0xA4`: `0x00000000` ×348, `0xAE29F7F3` ×40);
+- `+0xA4` carrying `BikeHandlingData`: `records 38`, one value `0xAE29F7F3` ×38 (no BikeHandling record has 0); lacking it: `0xAE29F7F3` ×2 `[mobilityscooter, 0x42BD8F69]`;
+- `+0xC0` carrying `BikeHandlingData`: `records 38`, 3.5 ×37 and 0.1 ×1, so all 38 BikeHandling records are among the 388 − 349 = 39 with `+0xC0` ≠ 7;
+- `LinearC`: default `(0.01, 0.01, 0.01, 0.01)` ×349, so 39 non-default; carrying `0xA63C3811`, `0x13647D02` or `BoatHandlingData`: `records 39`, all non-default (no default group); carrying `0x8E179807`: `records 41`, the 39 plus a default group ×2 `[seasparrow, dodo]`.
+
+T062 replaced the earlier `python -B -c` one-liner with these commands. They print the same counts: the 7 value maps (count and first 16 names per value) are 7/7 identical to the one-liner's output on `main`, and the cross-checks give the same 38 / 2 names / 0 and 38 of 39 / 38 and 39/39 + 0 others (×3), 39/39 + 2 others (`0x8E179807`). The one-liner rounded values to 7 decimals; `--by-value` groups by the exact value and prints the shortest float32 text.
 
 **V8: layout and tests**
 ```
@@ -280,7 +277,7 @@ python -B -m unittest discover -s tests
 Output:
 - `base_physics.json … fields 14 confirmed 14 OK` and `problems 0`;
 - `zion2` shows the 14 names with status `C`;
-- 184 tests OK.
+- 231 tests OK (T062).
 
 ## 5. Open questions
 

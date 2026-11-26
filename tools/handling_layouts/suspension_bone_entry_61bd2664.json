@@ -4,7 +4,8 @@
   "struct_hash": "0x61BD2664",
   "size": 8,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name does not resolve)",
+  "label_status": "hypothesis",
+  "label_note": "descriptive label, not the struct name (joaat_lit('SuspensionBoneEntry') = 0xD8DBDD25); the struct name hash does not resolve yet",
   "note": "Item of the SuspensionHandlingData +0x18 map (key = wheel bone name). docs/vehicle_handling_suspension_damage.md",
   "fields": {
     "0x892AD809": {

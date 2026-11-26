@@ -21,7 +21,8 @@ Subcommands
   components   component struct hashes, label, size, member count, carrier counts
                (top-level, plus every nested struct reached inside them)
   dump         every component and leaf of one vehicle (--model NAME | --hash 0x.. | --index N)
-  stats        count/min/max/median/distinct of one field over all records
+  stats        count/min/max/median/distinct of one field over all records; --by-value lists
+               the records per distinct value (--carrying / --lacking filter by component)
   diff         leaves that differ between two vehicles
   export-csv   per-record table of one component (or nested struct) under --out
   layouts      validate tools/handling_layouts/*.json (offline; checks schema too when
@@ -29,6 +30,7 @@ Subcommands
   fields       per-member table of one component (offset, type, hash, name, status,
                count/min/max/median/distinct over all records) + schema member status counts
   bits         per-bit set counts of a BITSET field, with enum value hashes / names
+               (--records: every record per bit as name<parent, plus non-zero / out-of-enum counts)
   probe        brute-force member names: joaat_lit(prefix + CamelCase words) against the
                schema member hashes (and, with --enum-values, enum value hashes). Meet-in-
                the-middle (joaat is invertible), reports the expected number of chance
@@ -42,12 +44,18 @@ Maps: MAP_ATFLATHASHMAP members whose entries are structs are flattened like arr
 Layout JSONs may carry an optional "enums" section: {"0xENUMHASH": {"<value index>": "Name"}};
 `layouts` checks joaat_lit(Name) == the schema enum value hash.
 
-Field specs (stats / export-csv)
---------------------------------
-  --field COMPONENT.FIELD
-     COMPONENT = layout label (e.g. BasePhysics, Suspension), or struct hash 0xXXXXXXXX.
-                 Nested structs (Suspension, FlyingHandling, ...) are valid components:
+Field specs (stats / bits / correlate)
+--------------------------------------
+  --field COMPONENT.FIELD   or   COMPONENT[i].FIELD
+     COMPONENT = component label (the hash-confirmed struct name, e.g. ChassisHandlingData,
+                 SuspensionInfo), an old label kept as alias (BasePhysics, Suspension, ...),
+                 a struct name known to hash_resolver (joaat_lit(name) == struct hash), or
+                 struct hash 0xXXXXXXXX. Case-insensitive for labels and aliases.
+                 Nested structs (SuspensionInfo, FlyingHandling, ...) are valid components:
                  they are matched wherever they occur.
+     [i]       = element index of an array- or map-held struct: only the instance at index i
+                 of the nearest enclosing array / map, e.g. SuspensionInfo[1].fSuspensionForce
+                 (= SuspensionHandlingData.suspensionInfo[1].fSuspensionForce).
      FIELD     = member name (layout or hash_resolver), member hash 0xXXXXXXXX, or
                  +0xNN (offset inside COMPONENT; for a top-level component also the
                  absolute offset of a leaf inside an inline sub-struct).
@@ -65,7 +73,10 @@ Layout JSON format (tools/handling_layouts/<component>.json)
 -------------------------------------------------------------
     {
       "format": 1,
-      "component": "BasePhysics",           # label shown by the tool
+      "component": "ChassisHandlingData",   # label shown by the tool
+      "aliases": ["BasePhysics"],           # optional: older labels still accepted in specs
+      "label_status": "confirmed",          # confirmed only if joaat_lit(component) == struct_hash
+      "label_note": "free text",            # optional
       "struct_hash": "0xB4E0F8B0",          # PSO struct name hash this file describes
       "size": 208,                          # informational; checked against schema
       "hash_variant": "joaat_lit",          # member hashes are atLiteralStringHash
@@ -83,8 +94,9 @@ Layout JSON format (tools/handling_layouts/<component>.json)
 "confirmed" is only valid when joaat_lit(name) == key (the schema member hash);
 the tool downgrades anything else to hypothesis and `layouts` reports it.
 Names not in a layout fall back to hash_resolver (atLiteralStringHash match =
-confirmed). Struct names in this PSO do not resolve; component labels come
-from the layout files.
+confirmed). Struct names are joaat_lit too (T054): a layout's component label is
+the hash-confirmed struct name where one is known; structs without a layout show
+the hash_resolver struct name, else the hash.
 
 Stdlib only. Read-only against the game directory.
 """
@@ -428,8 +440,20 @@ def validate_layout(doc: Dict[str, Any], fname: str = "<layout>",
     except (TypeError, ValueError):
         errs.append(f"{fname}: bad struct_hash {doc.get('struct_hash')!r}")
         return errs
-    if not isinstance(doc.get("component"), str) or not doc.get("component"):
+    label = doc.get("component")
+    if not isinstance(label, str) or not label:
         errs.append(f"{fname}: missing component label")
+        label = None
+    aliases = doc.get("aliases", [])
+    if not isinstance(aliases, list) or not all(isinstance(a, str) and a for a in aliases):
+        errs.append(f"{fname}: aliases must be a list of non-empty strings")
+    lst = doc.get("label_status")
+    if lst is not None:
+        if lst not in ("confirmed", "hypothesis"):
+            errs.append(f"{fname}: label_status must be confirmed|hypothesis")
+        elif label is not None and (lst == "confirmed") != (hr.joaat_lit(label) == sh):
+            errs.append(f"{fname}: label_status {lst!r} but joaat_lit({label!r}) = "
+                        f"{pd.h32(hr.joaat_lit(label))} {'!=' if lst == 'confirmed' else '=='} struct_hash")
     fields = doc.get("fields")
     if not isinstance(fields, dict):
         errs.append(f"{fname}: fields must be an object")
@@ -518,7 +542,11 @@ class Namer:
     def __init__(self, layouts: Dict[int, Dict[str, Any]], db: Optional[hr.HashDatabase] = None) -> None:
         self.layouts = layouts
         self.db = db
+        self.struct_hashes: Optional[set] = None  # schema struct hashes, set by _setup (resolver names must be structs)
         self.label_to_hash = {d["component"].lower(): sh for sh, d in layouts.items()}
+        for sh, d in layouts.items():  # old labels: accepted in specs, never shown; labels win on a clash
+            for a in d.get("aliases", []):
+                self.label_to_hash.setdefault(a.lower(), sh)
         self.enum_names: Dict[int, Dict[int, str]] = {}
         for d in layouts.values():
             for ekey, vals in d.get("enums", {}).items():
@@ -540,14 +568,29 @@ class Namer:
                 return r
         return pd.h32(sh)
 
+    def component_label_status(self, sh: int) -> str:
+        """confirmed when joaat_lit(label) == struct hash; hypothesis for other labels; unknown for a bare hash."""
+        lab = self.component_label(sh)
+        if hr.joaat_lit(lab) == sh:
+            return "confirmed"
+        return "unknown" if lab == pd.h32(sh) else "hypothesis"
+
+    def component_aliases(self, sh: int) -> List[str]:
+        return list(self.layouts.get(sh, {}).get("aliases", []))
+
     def parse_component(self, spec: str) -> int:
         s = spec.strip()
         if s.lower() in self.label_to_hash:
             return self.label_to_hash[s.lower()]
+        h = hr.joaat_lit(s)
+        if (self.db is not None and self.db.resolve_lit32(h) == s
+                and (self.struct_hashes is None or h in self.struct_hashes)):  # hash_resolver struct name
+            return h
         try:
             return int(s, 16)
         except ValueError:
-            raise SystemExit(f"error: unknown component {spec!r} (use a layout label or 0xHASH)")
+            raise SystemExit(f"error: unknown component {spec!r} (use a component label, an alias, "
+                             f"a hash_resolver struct name or 0xHASH)")
 
     def member_name(self, container: int, mem: pd.PsoMemberDef) -> Tuple[Optional[str], str, str]:
         """(name, status, source). status: confirmed | hypothesis | unknown."""
@@ -665,20 +708,39 @@ class FieldSpec:
     component: int
     field: str
     lane: Optional[str] = None
+    elem: Optional[int] = None  # COMPONENT[i]: element index of the array / map entry holding the instance
 
 
 def parse_field_spec(namer: Namer, spec: str) -> FieldSpec:
     if "." not in spec:
-        raise SystemExit("error: --field must be COMPONENT.FIELD (e.g. BasePhysics.fMass or 0xB4E0F8B0.+0x08)")
+        raise SystemExit("error: --field must be COMPONENT.FIELD (e.g. ChassisHandlingData.fMass, "
+                         "SuspensionInfo[1].fSuspensionForce or 0xB4E0F8B0.+0x08)")
     comp, rest = spec.split(".", 1)
     lane = None
     if "." in rest and rest.rsplit(".", 1)[1].lower() in _LANES:
         rest, lane = rest.rsplit(".", 1)
         lane = lane.lower()
-    return FieldSpec(namer.parse_component(comp), rest, lane)
+    elem = None
+    c = comp.strip()
+    if c.endswith("]") and "[" in c:
+        c, idx = c[:-1].split("[", 1)
+        if not idx.strip().isdigit():
+            raise SystemExit(f"error: element index in {spec!r} must be a non-negative integer")
+        elem = int(idx)
+    return FieldSpec(namer.parse_component(c), rest, lane, elem)
+
+
+def leaf_element_index(leaf: Leaf) -> Optional[int]:
+    """Index of the nearest enclosing array / map element that holds the leaf's container struct."""
+    for _container, _midx, eidx in reversed(leaf.path[:-1]):
+        if eidx is not None:
+            return eidx
+    return None
 
 
 def leaf_matches(namer: Namer, pso: pd.PsoFile, leaf: Leaf, fs: FieldSpec) -> bool:
+    if fs.elem is not None and (leaf.container_hash != fs.component or leaf_element_index(leaf) != fs.elem):
+        return False
     f = fs.field.strip()
     fl = f.lower()
     is_off = f.startswith("+")
@@ -1066,6 +1128,7 @@ def _setup(args: argparse.Namespace) -> Tuple[Catalog, Namer]:
     pso = load_pso(data_rpf, int(str(args.offset), 0))
     cat = Catalog(pso)
     namer = Namer(load_layouts(args.layouts), _load_db(args))
+    namer.struct_hashes = set(pso.structs)
     return cat, namer
 
 
@@ -1111,9 +1174,10 @@ def cmd_components(args: argparse.Namespace) -> int:
     pso = cat.pso
     keys = {r.key for r in cat.records}
     with_parent = sum(1 for r in cat.records if r.parent)
-    print(f"records {len(cat.records)} (unique keys {len(keys)}) in block(s) {cat.record_blocks}; "
-          f"with parent {with_parent}; parent present as record "
-          f"{sum(1 for r in cat.records if r.parent and r.parent in cat.by_key)}")
+    if not args.json:  # T062: keep --json output parseable
+        print(f"records {len(cat.records)} (unique keys {len(keys)}) in block(s) {cat.record_blocks}; "
+              f"with parent {with_parent}; parent present as record "
+              f"{sum(1 for r in cat.records if r.parent and r.parent in cat.by_key)}")
     top: Counter = Counter()
     nested: Dict[int, set] = defaultdict(set)
     nested_in: Dict[int, set] = defaultdict(set)
@@ -1128,21 +1192,23 @@ def cmd_components(args: argparse.Namespace) -> int:
     rows = []
     for sh, n in top.most_common():
         sd = pso.structs[sh]
-        rows.append({"struct_hash": pd.h32(sh), "label": namer.component_label(sh), "level": "top",
+        rows.append({"struct_hash": pd.h32(sh), "label": namer.component_label(sh),
+                     "label_status": namer.component_label_status(sh), "level": "top",
                      "size": sd.size, "members": len(sd.members), "records": n,
                      "named": sum(1 for m in sd.members if namer.member_name(sh, m)[0])})
     for sh in sorted(nested, key=lambda s: -len(nested[s])):
         sd = pso.structs[sh]
-        rows.append({"struct_hash": pd.h32(sh), "label": namer.component_label(sh), "level": "nested",
+        rows.append({"struct_hash": pd.h32(sh), "label": namer.component_label(sh),
+                     "label_status": namer.component_label_status(sh), "level": "nested",
                      "size": sd.size, "members": len(sd.members), "records": len(nested[sh]),
                      "named": sum(1 for m in sd.members if namer.member_name(sh, m)[0]),
                      "inside": [pd.h32(x) for x in sorted(nested_in[sh])]})
     if args.json:
         print(json.dumps(rows, indent=2))
         return 0
-    print(f"{'struct':<10} {'label':<20} {'level':<6} {'size':>5} {'mem':>4} {'named':>5} {'records':>7}  inside")
+    print(f"{'struct':<10} {'label':<28} {'level':<6} {'size':>5} {'mem':>4} {'named':>5} {'records':>7}  inside")
     for r in rows:
-        print(f"{r['struct_hash']:<10} {r['label']:<20} {r['level']:<6} {r['size']:>5} {r['members']:>4} "
+        print(f"{r['struct_hash']:<10} {r['label']:<28} {r['level']:<6} {r['size']:>5} {r['members']:>4} "
               f"{r['named']:>5} {r['records']:>7}  {','.join(r.get('inside', []))}")
     print(f"top-level component types {len(top)}; nested struct types {len(nested)}; "
           f"records with no components {sum(1 for r in cat.records if not r.components)}")
@@ -1173,7 +1239,7 @@ def cmd_dump(args: argparse.Namespace) -> int:
             leaves = [_leaf_row(namer, cat.pso, lf) for lf in flatten_component(cat, comp)]
             robj["components"].append({
                 "struct_hash": pd.h32(comp.struct_hash), "label": namer.component_label(comp.struct_hash),
-                "size": sd.size, "members": len(sd.members), "block": comp.block_id,
+                "label_status": namer.component_label_status(comp.struct_hash), "size": sd.size, "members": len(sd.members), "block": comp.block_id,
                 "block_offset": comp.offset, "from_record": owner.index, "leaves": leaves})
         out.append(robj)
     if args.json:
@@ -1193,9 +1259,11 @@ def cmd_dump(args: argparse.Namespace) -> int:
     return 0
 
 
-def _collect(cat: Catalog, namer: Namer, fs: FieldSpec, inherit: bool):
-    """Yield (record, lane, value, leaf) for every match of fs."""
+def _collect(cat: Catalog, namer: Namer, fs: FieldSpec, inherit: bool, keep=None):
+    """Yield (record, lane, value, leaf) for every match of fs (keep: optional record predicate)."""
     for rec in cat.records:
+        if keep is not None and not keep(rec):
+            continue
         for comp, _owner in cat.components_of(rec, inherit):
             for lf in flatten_component(cat, comp):
                 if not leaf_matches(namer, cat.pso, lf, fs):
@@ -1208,15 +1276,87 @@ def _collect(cat: Catalog, namer: Namer, fs: FieldSpec, inherit: bool):
                         yield rec, lane, v, lf
 
 
+def record_filter(cat: Catalog, namer: Namer, carrying: Optional[List[str]], lacking: Optional[List[str]]):
+    """Predicate on records by parent-chain-resolved component set (--carrying / --lacking), or None.
+
+    Always uses the parent chain (effective_components), whatever --inherit says, so that a
+    direct-only field can be split by e.g. "carries BikeHandlingData (own or inherited)".
+    """
+    need = [namer.parse_component(c) for c in carrying or []]
+    avoid = [namer.parse_component(c) for c in lacking or []]
+    if not need and not avoid:
+        return None
+
+    def keep(rec: Record) -> bool:
+        have = {c.struct_hash for c, _ in cat.effective_components(rec)}
+        return all(h in have for h in need) and not any(h in have for h in avoid)
+    return keep
+
+
+def record_tag(namer: Namer, rec: Record) -> str:
+    """name<parent (parent '-' when none), as in docs/vehicle_handling_basephysics.md V5."""
+    return f"{namer.model_name(rec.key)}<{namer.model_name(rec.parent) if rec.parent else '-'}"
+
+
+def exact_num_str(v: float, type_id: int) -> str:
+    """Shortest text that reads back to the same value (float32 for FLOAT members, else int / repr)."""
+    if type_id in (0x20, 0x21, 0x22):
+        for prec in range(6, 10):
+            t = f"{v:.{prec}g}"
+            if struct.unpack("<f", struct.pack("<f", float(t)))[0] == v:
+                return t
+        return repr(v)
+    return str(int(v)) if float(v).is_integer() else repr(v)
+
+
+def by_value_groups(items: Iterable[Tuple[Any, str, Record]]) -> List[Dict[str, Any]]:
+    """[(exact key, display, record)] -> groups by exact key, most values first, then by key.
+
+    Each group: {"value": display, "key": key, "count": number of values,
+    "records": [record, ...] (distinct, first-seen order)}.
+    """
+    groups: Dict[Any, Dict[str, Any]] = {}
+    seen: Dict[Any, set] = defaultdict(set)
+    for key, disp, rec in items:
+        g = groups.setdefault(key, {"value": disp, "key": key, "count": 0, "records": []})
+        g["count"] += 1
+        if rec.index not in seen[key]:
+            seen[key].add(rec.index)
+            g["records"].append(rec)
+    return sorted(groups.values(), key=lambda g: (-g["count"], g["key"]))
+
+
+def _by_value_items(cat: Catalog, namer: Namer, fs: FieldSpec, inherit: bool, keep):
+    """(exact key, display, record) per matched value: one per lane for scalars and for vectors with a
+    lane spec; one per whole leaf otherwise (vector tuple, bitset words, string / hash)."""
+    seen = set()
+    for rec, lane, v, lf in _collect(cat, namer, fs, inherit, keep):
+        t = lf.member.type_id
+        whole = lane is None or t in pd._BITSET_WORD_BITS or (t in _VEC_TYPES and fs.lane is None)
+        k = (rec.index, lf.path, None if whole else lane)
+        if k in seen:
+            continue
+        seen.add(k)
+        if t in pd._BITSET_WORD_BITS:
+            disp = raw_bitset_hex(lf) or ""
+            yield (1, 0.0, disp), disp, rec
+        elif whole:
+            disp = format_value(lf)
+            yield (2, 0.0, disp), disp, rec
+        else:
+            yield (0, v, ""), exact_num_str(v, t), rec
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     cat, namer = _setup(args)
     fs = parse_field_spec(namer, args.field)
+    keep = record_filter(cat, namer, args.carrying, args.lacking)
     by_lane: Dict[str, List[Tuple[float, Record]]] = defaultdict(list)
     nonnum: Counter = Counter()
     recs = set()
     labels = Counter()
     seen_leaves = set()
-    for rec, lane, v, lf in _collect(cat, namer, fs, args.inherit):
+    for rec, lane, v, lf in _collect(cat, namer, fs, args.inherit, keep):
         recs.add(rec.index)
         if (rec.index, lf.path) not in seen_leaves:
             seen_leaves.add((rec.index, lf.path))
@@ -1239,14 +1379,25 @@ def cmd_stats(args: argparse.Namespace) -> int:
     if nonnum:
         result["non_numeric"] = {"count": sum(nonnum.values()), "distinct": len(nonnum),
                                  "most_common": nonnum.most_common(args.top or 5)}
+    groups = by_value_groups(_by_value_items(cat, namer, fs, args.inherit, keep)) if args.by_value else []
+    if args.by_value:
+        result["by_value"] = [{"value": g["value"], "count": g["count"], "records": len(g["records"]),
+                               "models": [namer.model_name(r.key) for r in g["records"]],
+                               "tags": [record_tag(namer, r) for r in g["records"]]} for g in groups]
+    if args.carrying or args.lacking:
+        result["filter"] = {"carrying": args.carrying or [], "lacking": args.lacking or []}
     if args.json:
         print(json.dumps(result, indent=2, default=str))
         return 0
     if not recs:
         print(f"no records carry {args.field}")
         return 1
+    flt = ""
+    if args.carrying or args.lacking:
+        flt = "  (filter: " + ", ".join([f"carrying {c}" for c in args.carrying or []]
+                                        + [f"lacking {c}" for c in args.lacking or []]) + "; parent chain)"
     print(f"field {args.field}  component {namer.component_label(fs.component)} ({pd.h32(fs.component)})  "
-          f"records {len(recs)}{'  (inherit)' if args.inherit else ''}")
+          f"records {len(recs)}{'  (inherit)' if args.inherit else ''}{flt}")
     for lbl, n in labels.most_common():
         print(f"  leaf {lbl}  x{n}")
     for lane, s in result["lanes"].items():
@@ -1262,6 +1413,15 @@ def cmd_stats(args: argparse.Namespace) -> int:
         print(f"  non-numeric count {nn['count']}  distinct {nn['distinct']}")
         for v, n in nn["most_common"]:
             print(f"     {n:>5}  {v}")
+    if args.by_value:
+        print(f"  by value: {len(groups)} distinct")
+        for g in groups:
+            names = [record_tag(namer, r) if args.parents else namer.model_name(r.key) for r in g["records"]]
+            more = ""
+            if args.max_names and len(names) > args.max_names:
+                names, more = names[: args.max_names], f", ... (+{len(names) - args.max_names})"
+            rc = "" if len(g["records"]) == g["count"] else f" in {len(g['records'])} records"
+            print(f"     {g['value']}  x{g['count']}{rc}  [{', '.join(names)}{more}]")
     return 0
 
 
@@ -1359,14 +1519,24 @@ def cmd_layouts(args: argparse.Namespace) -> int:
         else:
             print(f"note: {data_rpf} not found; offline checks only", file=sys.stderr)
     problems = 0
+    names_seen: Dict[str, str] = {}  # lower-case label / alias -> file (must be unique across layouts)
     for path in sorted(glob.glob(os.path.join(args.layouts, "*.json"))):
         with open(path, "r", encoding="utf-8") as f:
             doc = json.load(f)
         errs = validate_layout(doc, os.path.basename(path), pso)
+        for nm in [doc.get("component")] + list(doc.get("aliases") or []):
+            if not isinstance(nm, str):
+                continue
+            prev = names_seen.setdefault(nm.lower(), os.path.basename(path))
+            if prev != os.path.basename(path):
+                errs.append(f"{os.path.basename(path)}: label/alias {nm!r} already used by {prev}")
         fields = doc.get("fields", {})
         nconf = sum(1 for e in fields.values() if isinstance(e, dict) and e.get("status") == "confirmed")
-        print(f"{os.path.basename(path):<26} {doc.get('component', '?'):<20} {doc.get('struct_hash', '?'):<10} "
-              f"fields {len(fields):>3}  confirmed {nconf:>3}  {'OK' if not errs else 'PROBLEMS'}")
+        lab = doc.get("component", "?")
+        lst = doc.get("label_status", "?")
+        print(f"{os.path.basename(path):<26} {lab:<28} {doc.get('struct_hash', '?'):<10} "
+              f"fields {len(fields):>3}  confirmed {nconf:>3}  {'OK' if not errs else 'PROBLEMS'}  "
+              f"label {lst}" + (f" (alias {', '.join(doc['aliases'])})" if doc.get("aliases") else ""))
         for e in errs:
             print(f"   - {e}")
         problems += len(errs)
@@ -1651,6 +1821,9 @@ def cmd_bits(args: argparse.Namespace) -> int:
     n = 0
     nbits = 0
     examples: Dict[int, List[str]] = defaultdict(list)
+    tagged: Dict[int, List[str]] = defaultdict(list)  # --records: every record per bit (name<parent)
+    nonzero = 0
+    set_words: List[List[int]] = []
     seen = set()
     enum_hash: Optional[int] = None
     for rec, _lane, _v, lf in _collect(cat, namer, fs, args.inherit):
@@ -1664,6 +1837,8 @@ def cmd_bits(args: argparse.Namespace) -> int:
         wb = pd._BITSET_WORD_BITS[lf.member.type_id]
         ws = [int(x, 16) for x in raw.split()]
         nbits = max(nbits, len(ws) * wb)
+        nonzero += any(ws)
+        set_words.append([wi * wb + b for wi, w in enumerate(ws) for b in range(wb) if w >> b & 1])
         for wi, w in enumerate(ws):
             for b in range(wb):
                 if w >> b & 1:
@@ -1671,7 +1846,11 @@ def cmd_bits(args: argparse.Namespace) -> int:
                     per_bit[bit] += 1
                     if len(examples[bit]) < args.examples:
                         examples[bit].append(namer.model_name(rec.key))
+                    if args.records:
+                        tagged[bit].append(record_tag(namer, rec))
     edef = cat.pso.enums.get(enum_hash) if enum_hash is not None else None
+    n_enum = len(edef.values) if edef is not None else None
+    outside = sum(1 for bits in set_words if n_enum is not None and any(b >= n_enum for b in bits))
 
     def bit_name(b: int) -> Optional[str]:
         vh = edef.value_to_hash.get(b) if edef is not None else None
@@ -1686,6 +1865,10 @@ def cmd_bits(args: argparse.Namespace) -> int:
            "per_bit": {str(b): {"count": per_bit[b], "value_hash": bit_hash(b), "name": bit_name(b),
                                 "examples": examples[b]} for b in sorted(per_bit)},
            "most_common_words": words.most_common(args.top or 10)}
+    if args.records:
+        res.update({"nonzero": nonzero, "enum_values": n_enum, "values_with_bit_outside_enum": outside})
+        for b in sorted(per_bit):
+            res["per_bit"][str(b)]["records"] = tagged[b]
     if args.json:
         print(json.dumps(res, indent=2))
         return 0
@@ -1694,9 +1877,17 @@ def cmd_bits(args: argparse.Namespace) -> int:
         return 1
     print(f"field {args.field}  values {n}  bit width {nbits}  distinct words {len(words)}"
           f"{'  (inherit)' if args.inherit else ''}")
-    for b in sorted(per_bit):
-        print(f"  bit {b:>2}  {bit_hash(b) or '':<10} {bit_name(b) or '?':<32} set in {per_bit[b]:>4}  "
-              f"e.g. {', '.join(examples[b])}")
+    if args.records:
+        print(f"  non-zero {nonzero}  enum values {n_enum if n_enum is not None else '?'}  "
+              f"values with a bit outside the enum {outside if n_enum is not None else '?'}")
+        hi_bit = max([b + 1 for b in per_bit] + [n_enum or 0])
+        for b in range(hi_bit):
+            print(f"  bit {b:>2}  {bit_hash(b) or '':<10} {bit_name(b) or '?':<32} set in {per_bit[b]:>4}  "
+                  f"{', '.join(tagged[b]) or '-'}")
+    else:
+        for b in sorted(per_bit):
+            print(f"  bit {b:>2}  {bit_hash(b) or '':<10} {bit_name(b) or '?':<32} set in {per_bit[b]:>4}  "
+                  f"e.g. {', '.join(examples[b])}")
     print("  most common words: " + ", ".join(f"{w} x{c}" for w, c in words.most_common(args.top or 10)))
     return 0
 
@@ -1809,6 +2000,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--field", required=True, help="COMPONENT.FIELD (name, 0xHASH or +0xNN; optional .x/.y/.z/.w)")
     p.add_argument("--top", type=int, default=0, help="Show N lowest/highest vehicles")
     p.add_argument("--hist", type=int, default=0, help="Show the N most common values with counts")
+    p.add_argument("--by-value", action="store_true",
+                   help="List every distinct value with its count and records (vectors without a lane, "
+                        "bitsets and strings/hashes are grouped by whole value)")
+    p.add_argument("--max-names", type=int, default=0, help="--by-value: at most N names per value (0 = all)")
+    p.add_argument("--parents", action="store_true", help="--by-value: show records as name<parent")
+    p.add_argument("--carrying", action="append", metavar="COMP",
+                   help="Only records that carry COMP, own or via the parent chain (repeatable)")
+    p.add_argument("--lacking", action="append", metavar="COMP",
+                   help="Only records that do not carry COMP, own or via the parent chain (repeatable)")
     p.set_defaults(func=cmd_stats)
     p = sub.add_parser("diff", parents=[common, inh], help="Leaves that differ between two vehicles")
     p.add_argument("--models", nargs=2, required=True, metavar=("A", "B"), help="Two model names or 0x key hashes")
@@ -1829,6 +2029,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--field", required=True, help="COMPONENT.FIELD of a BITSET member")
     p.add_argument("--examples", type=int, default=4, help="Example models per bit")
     p.add_argument("--top", type=int, default=10, help="Most common raw words to show")
+    p.add_argument("--records", action="store_true",
+                   help="List every record per bit (name<parent), every enum bit incl. unset ones, and the "
+                        "non-zero / bit-outside-enum counts")
     p.set_defaults(func=cmd_bits)
     p = sub.add_parser("probe", parents=[common],
                        help="Brute-force member names: joaat_lit(prefix + words) against schema member hashes")

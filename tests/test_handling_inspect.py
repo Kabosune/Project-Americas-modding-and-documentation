@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Offline unit tests for tools/handling_inspect.py (T051; T052: probe/fields/bits/correlate, maps).
+Offline unit tests for tools/handling_inspect.py (T051; T052: probe/fields/bits/correlate, maps;
+T062: struct-name labels + aliases, element-index selector, stats --by-value, bits --records).
 
 Builds a tiny synthetic handling PSO in memory (pso_decode dataclasses, no game
 files): three records (base "car", child "zion2" inheriting from it, "caddy"),
@@ -518,6 +519,297 @@ class TestT052Cli(unittest.TestCase):
                                    cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 self.assertIn("usage:", p.stdout.lower())
+
+
+# ---------------------------------------------------------------------------
+# T062: struct-name labels + aliases, element-index selector, stats --by-value, bits --records
+# ---------------------------------------------------------------------------
+
+OLD_LABELS = {  # every pre-T062 label used by doc commands -> struct hash (must keep resolving)
+    "BasePhysics": 0xB4E0F8B0, "DrivetrainTraction": 0xEDF48412, "Transmission": 0x6FDD2F18,
+    "EngineFluids": 0x88D3A1A3, "TopSpeed": 0x0DA11ED9, "Suspension": 0xBDAF2DC0, "Damage": 0x7475B8EA,
+    "BikeHandling": 0x53C1E998, "AircraftHandling": 0xF162038F, "Differential": 0x041D94B8,
+    "SuspensionHandlingData": 0xC746F5ED, "VerticalFlyingHandling": 0x6BBB5D79, "FlyingHandling": 0x6D59C63D,
+    "TyreData": 0xCCF2259C, "WheelBoneSet": 0xEC2715CD, "WheelVisualBones": 0x1158AB6C,
+    "SuspensionBoneEntry": 0x61BD2664, "PlaneParts": 0xCA68DF05, "PlanePartBone": 0xCF3E8BCC,
+    "BendingPart": 0x2D747AC0,
+}
+NEW_LABELS = {
+    0xB4E0F8B0: "ChassisHandlingData", 0xEDF48412: "WheelsHandlingData", 0x6FDD2F18: "DrivetrainHandlingData",
+    0x88D3A1A3: "EngineHandlingData", 0x0DA11ED9: "WheelsDownforceHandlingData", 0xC746F5ED: "SuspensionHandlingData",
+    0xBDAF2DC0: "SuspensionInfo", 0x7475B8EA: "VehicleDamageHandlingData", 0x53C1E998: "BikeHandlingData",
+    0xF162038F: "FlyingHandlingData", 0x041D94B8: "VehicleDifferentialInfo", 0xCA68DF05: "PlaneParts",
+    0x2D747AC0: "BendingPart",
+}
+
+
+def write_t062_layouts(d: str) -> None:
+    """Same synthetic layouts as write_layouts, relabelled to struct names with the old labels as aliases."""
+    docs = {
+        "base_physics.json": {"format": 1, "component": "ChassisHandlingData", "aliases": ["BasePhysics"],
+                              "label_status": "confirmed", "struct_hash": f"0x{BASE:08X}",
+                              "fields": {f"0x{H_MASS:08X}": {"name": "fMass", "status": "confirmed"}}},
+        "suspension.json": {"format": 1, "component": "SuspensionInfo", "aliases": ["Suspension"],
+                            "label_status": "confirmed", "struct_hash": f"0x{SUSP:08X}",
+                            "fields": {f"0x{H_RAISE:08X}": {"name": "fSuspensionRaise", "status": "confirmed"}}},
+    }
+    for fn, doc in docs.items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+
+def _key(name: str) -> str:
+    return pd.h32(hr.joaat_lower(name))
+
+
+class TestT062Labels(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        write_t062_layouts(self.tmp.name)
+        self.namer = hi.Namer(hi.load_layouts(self.tmp.name), None)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_label_and_aliases(self) -> None:
+        n = self.namer
+        self.assertEqual(n.component_label(BASE), "ChassisHandlingData")
+        for spec in ("ChassisHandlingData", "chassishandlingdata", "BasePhysics", "BASEPHYSICS", f"0x{BASE:08X}"):
+            self.assertEqual(n.parse_component(spec), BASE, spec)
+        self.assertEqual(n.parse_component("Suspension"), SUSP)
+        self.assertEqual(n.component_aliases(BASE), ["BasePhysics"])
+        self.assertEqual(n.component_label_status(BASE), "confirmed")  # joaat_lit('ChassisHandlingData') == BASE
+        self.assertEqual(n.component_label_status(0x12345678), "unknown")  # bare hash
+        n2 = hi.Namer({BASE: {"component": "BasePhysics", "by_hash": {}, "by_offset": {}}}, None)
+        self.assertEqual(n2.component_label_status(BASE), "hypothesis")
+        with self.assertRaises(SystemExit):
+            n.parse_component("NoSuchLabel")
+
+    def test_label_beats_alias_on_clash(self) -> None:
+        lay = {1: {"component": "A", "aliases": ["B"]}, 2: {"component": "B", "aliases": []}}
+        self.assertEqual(hi.Namer(lay, None).parse_component("B"), 2)
+
+    def test_resolver_struct_names(self) -> None:
+        db = hr.HashDatabase()
+        db.load_standard_vocab()
+        n = hi.Namer({}, db)
+        boat = hr.joaat_lit("BoatHandlingData")
+        self.assertEqual(boat, 0x7998E78D)
+        self.assertEqual(n.component_label(boat), "BoatHandlingData")
+        self.assertEqual(n.component_label_status(boat), "confirmed")
+        n.struct_hashes = {boat}
+        self.assertEqual(n.parse_component("BoatHandlingData"), boat)
+        with self.assertRaises(SystemExit):
+            n.parse_component("fMass")  # resolves, but is not a struct of the schema
+        n.struct_hashes = set()
+        with self.assertRaises(SystemExit):
+            n.parse_component("BoatHandlingData")
+
+    def test_validate_label_status_and_aliases(self) -> None:
+        ok = {"format": 1, "component": "ChassisHandlingData", "struct_hash": f"0x{BASE:08X}",
+              "label_status": "confirmed", "aliases": ["BasePhysics"], "fields": {}}
+        self.assertEqual(hi.validate_layout(ok), [])
+        self.assertEqual(len(hi.validate_layout(dict(ok, label_status="hypothesis"))), 1)  # matches -> confirmed
+        self.assertEqual(len(hi.validate_layout(dict(ok, component="BasePhysics"))), 1)    # 'confirmed', no match
+        self.assertEqual(hi.validate_layout(dict(ok, component="BasePhysics", label_status="hypothesis")), [])
+        self.assertEqual(len(hi.validate_layout(dict(ok, label_status="maybe"))), 1)
+        self.assertEqual(len(hi.validate_layout(dict(ok, aliases="BasePhysics"))), 1)
+
+    def test_layouts_cmd_rejects_duplicate_alias(self) -> None:
+        with open(os.path.join(self.tmp.name, "z_dup.json"), "w", encoding="utf-8") as f:
+            json.dump({"format": 1, "component": "Other", "aliases": ["basephysics"], "struct_hash": "0x1",
+                       "fields": {}}, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = hi.main(["layouts", "--offline", "--layouts", self.tmp.name])
+        self.assertEqual(rc, 1)
+        self.assertIn("already used by base_physics.json", buf.getvalue())
+
+    def test_shipped_layouts_labels(self) -> None:
+        lays = hi.load_layouts()
+        n = hi.Namer(lays, None)
+        for old, sh in OLD_LABELS.items():
+            self.assertEqual(n.parse_component(old), sh, old)
+        for sh, new in NEW_LABELS.items():
+            self.assertEqual(n.component_label(sh), new)
+            self.assertEqual(hr.joaat_lit(new), sh, new)
+            self.assertEqual(lays[sh].get("label_status"), "confirmed", new)
+        for sh, doc in lays.items():
+            self.assertIn(doc.get("label_status"), ("confirmed", "hypothesis"), doc["_file"])
+            self.assertEqual(doc["label_status"] == "confirmed", hr.joaat_lit(doc["component"]) == sh, doc["_file"])
+            self.assertNotIn("WheelBones", [e.get("name") for e in doc["fields"].values()], doc["_file"])
+        present = {p.name for p in (TOOLS_DIR / "handling_layouts").glob("*.json")}
+        self.assertIn("suspension_handling_c746f5ed.json", present)
+        self.assertNotIn("chassis_c746f5ed.json", present)
+        self.assertNotEqual(hr.joaat_lit("WheelBones"), 0x3355ED14)  # why T052's name was dropped
+
+    def test_element_index_selector(self) -> None:
+        cat = hi.Catalog(build_pso())
+        car = cat.find(hr.joaat_lower("car"))[0]
+        base, susp = car.components
+
+        def match(spec, comp):
+            fs = hi.parse_field_spec(self.namer, spec)
+            return [lf for lf in hi.flatten_component(cat, comp) if hi.leaf_matches(self.namer, cat.pso, lf, fs)]
+        self.assertEqual([round(lf.value, 3) for lf in match("SuspensionInfo[1].fSuspensionRaise", susp)], [0.025])
+        self.assertEqual([round(lf.value, 3) for lf in match("Suspension[0].fSuspensionRaise", susp)], [0.015])
+        self.assertEqual([round(lf.value, 3) for lf in match(f"0x{SUSP:08X}[1].+0x08", susp)], [0.025])
+        self.assertEqual(match("Suspension[2].fSuspensionRaise", susp), [])
+        self.assertEqual(len(match("Suspension.fSuspensionRaise", susp)), 2)  # no index: all elements
+        self.assertEqual(match("BasePhysics[0].fMass", base), [])           # top-level: no enclosing element
+        self.assertEqual(hi.parse_field_spec(self.namer, "Suspension[3].fSuspensionRaise").elem, 3)
+        self.assertIsNone(hi.parse_field_spec(self.namer, "Suspension.fSuspensionRaise").elem)
+        with self.assertRaises(SystemExit):
+            hi.parse_field_spec(self.namer, "Suspension[x].fSuspensionRaise")
+
+    def test_element_index_in_map(self) -> None:
+        pso = build_map_pso()
+        cat = hi.Catalog(pso)
+        leaves = hi.flatten_component(cat, cat.records[0].components[0])
+        self.assertEqual([hi.leaf_element_index(lf) for lf in leaves], [0, 0, 1, 1])
+        n = hi.Namer({}, None)
+        fs = hi.parse_field_spec(n, f"0x{ENTRY:08X}[1].0x{H_BONE:08X}")
+        m = [lf for lf in leaves if hi.leaf_matches(n, pso, lf, fs)]
+        self.assertEqual([lf.value["hash32"] for lf in m], [_key("hub_rf")])
+
+    def test_by_value_helpers(self) -> None:
+        f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]  # noqa: E731
+        self.assertEqual(hi.exact_num_str(f32(0.1), 0x21), "0.1")
+        self.assertEqual(hi.exact_num_str(f32(1e-06), 0x21), "1e-06")
+        self.assertEqual(hi.exact_num_str(f32(0.1234567), 0x21), "0.1234567")  # :g would print 0.123457
+        self.assertEqual(hi.exact_num_str(7.0, 0x11), "7")
+        a, b, c = (hi.Record(i, 100 + i, 0) for i in range(3))
+        g = hi.by_value_groups([((0, 2.0, ""), "2", a), ((0, 1.0, ""), "1", b), ((0, 2.0, ""), "2", c),
+                                ((0, 2.0, ""), "2", c), ((0, 3.0, ""), "3", a)])
+        self.assertEqual([(x["value"], x["count"], [r.index for r in x["records"]]) for x in g],
+                         [("2", 3, [0, 2]), ("1", 1, [1]), ("3", 1, [0])])
+
+
+class TestT062Cli(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        write_t062_layouts(self.tmp.name)
+        self._orig = hi.load_pso
+        hi.load_pso = lambda path, offset=hi.HANDLING_OFFSET: build_pso()
+        self.common = ["--no-resolver", "--layouts", self.tmp.name,
+                       "--game-dir", str(REPO_ROOT / "__nonexistent_gta6_dir__")]
+
+    def tearDown(self) -> None:
+        hi.load_pso = self._orig
+        self.tmp.cleanup()
+
+    def run_main(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = hi.main(argv)
+        return rc, buf.getvalue()
+
+    def test_old_and_new_labels_same_output_except_label(self) -> None:
+        rc_a, a = self.run_main(["stats", "--field", "BasePhysics.fMass", "--hist", "3"] + self.common)
+        rc_b, b = self.run_main(["stats", "--field", "ChassisHandlingData.fMass", "--hist", "3"] + self.common)
+        self.assertEqual((rc_a, rc_b), (0, 0))
+        self.assertEqual(a.replace("BasePhysics.fMass", "ChassisHandlingData.fMass"), b)
+        self.assertIn("component ChassisHandlingData", a)
+
+    def test_stats_by_value(self) -> None:
+        rc, out = self.run_main(["stats", "--field", "BasePhysics.fMass", "--by-value", "--json"] + self.common)
+        bv = json.loads(out)["by_value"]
+        self.assertEqual([(g["value"], g["count"], g["models"]) for g in bv],
+                         [("400", 1, [_key("caddy")]), ("1000", 1, [_key("car")]), ("1710", 1, [_key("zion2")])])
+        rc, out = self.run_main(["stats", "--field", "BasePhysics.fMass", "--by-value", "--json", "--inherit"]
+                                + self.common)
+        self.assertEqual(sum(g["count"] for g in json.loads(out)["by_value"]), 3)
+        # vector without a lane: grouped by the whole value; with a lane: by that lane
+        rc, out = self.run_main(["stats", "--field", f"BasePhysics.0x{H_VEC:08X}", "--by-value", "--json"]
+                                + self.common)
+        self.assertEqual(len(json.loads(out)["by_value"]), 3)
+        rc, out = self.run_main(["stats", "--field", f"BasePhysics.0x{H_VEC:08X}.x", "--by-value", "--json"]
+                                + self.common)
+        self.assertEqual([(g["value"], g["count"]) for g in json.loads(out)["by_value"]], [("0", 3)])
+        # bitset: raw words
+        rc, out = self.run_main(["stats", "--field", f"BasePhysics.0x{H_FLAGS:08X}", "--by-value", "--json"]
+                                + self.common)
+        self.assertEqual(sorted(g["value"] for g in json.loads(out)["by_value"]),
+                         ["0x00000000", "0x00000005", "0x00000080"])
+        # array-held struct: one value per element; the element index narrows it to one per record
+        rc, out = self.run_main(["stats", "--field", "SuspensionInfo.fSuspensionRaise", "--by-value", "--json",
+                                 "--inherit"] + self.common)
+        self.assertEqual(sum(g["count"] for g in json.loads(out)["by_value"]), 4)  # car + zion2, 2 elements each
+        rc, out = self.run_main(["stats", "--field", "SuspensionInfo[1].fSuspensionRaise", "--by-value", "--json",
+                                 "--inherit"] + self.common)
+        res = json.loads(out)
+        self.assertEqual(res["records"], 2)
+        self.assertEqual([(g["value"], g["count"]) for g in res["by_value"]], [("0.025", 2)])
+        self.assertIn(f"{_key('zion2')}<{_key('car')}", res["by_value"][0]["tags"])
+
+    def test_stats_by_value_text_and_max_names(self) -> None:
+        rc, out = self.run_main(["stats", "--field", "SuspensionInfo.fSuspensionRaise", "--by-value", "--inherit",
+                                 "--max-names", "1", "--parents"] + self.common)
+        self.assertEqual(rc, 0)
+        self.assertIn("by value: 2 distinct", out)
+        self.assertIn(f"0.015  x2  [{_key('car')}<-, ... (+1)]", out)
+
+    def test_stats_carrying_lacking(self) -> None:
+        rc, out = self.run_main(["stats", "--field", "BasePhysics.fMass", "--by-value", "--json",
+                                 "--carrying", f"0x{SUSP_HOLDER:08X}"] + self.common)
+        res = json.loads(out)
+        self.assertEqual(res["records"], 2)  # car (own) + zion2 (via parent) carry the suspension holder
+        self.assertEqual(sorted(g["value"] for g in res["by_value"]), ["1000", "1710"])
+        rc, out = self.run_main(["stats", "--field", "BasePhysics.fMass", "--json",
+                                 "--lacking", f"0x{SUSP_HOLDER:08X}"] + self.common)
+        self.assertEqual(json.loads(out)["records"], 1)  # caddy
+        rc, out = self.run_main(["stats", "--field", "BasePhysics.fMass", "--carrying", "BasePhysics",
+                                 "--lacking", "BasePhysics"] + self.common)
+        self.assertEqual(rc, 1)
+        self.assertIn("no records carry", out)
+
+    def test_bits_records(self) -> None:
+        rc, out = self.run_main(["bits", "--field", f"BasePhysics.0x{H_FLAGS:08X}", "--records", "--json"]
+                                + self.common)
+        res = json.loads(out)
+        self.assertEqual(res["nonzero"], 2)
+        self.assertIsNone(res["enum_values"])  # the synthetic PSO has no enum
+        z = f"{_key('zion2')}<{_key('car')}"
+        self.assertEqual(res["per_bit"]["0"]["records"], [z])
+        rc, out = self.run_main(["bits", "--field", f"BasePhysics.0x{H_FLAGS:08X}", "--records"] + self.common)
+        self.assertIn("non-zero 2", out)
+        self.assertIn("bit  1", out)  # unset bits are listed too
+        self.assertIn(z, out)
+        rc, out = self.run_main(["bits", "--field", f"BasePhysics.0x{H_FLAGS:08X}"] + self.common)
+        self.assertNotIn("non-zero", out)  # default output unchanged
+        self.assertNotIn("bit  1", out)
+
+    def test_correlate_element_index(self) -> None:
+        orig = hi.load_ratings
+        hi.load_ratings = lambda path: {"car": {"fSpeedRating": 1.0}, "zion2": {"fSpeedRating": 3.0}}
+        try:
+            rc, out = self.run_main(["correlate", "--field", "Suspension[1].fSuspensionRaise", "--field",
+                                     "Suspension.fSuspensionRaise", "--inherit", "--against", "fSpeedRating",
+                                     "--json"] + self.common)
+        finally:
+            hi.load_ratings = orig
+        r = json.loads(out)["results"]
+        self.assertEqual((r[0]["label"], r[0]["records_with_field"], r[0]["extra_leaves_ignored"]),
+                         (f"0x{H_ARR:08X}[1].fSuspensionRaise", 2, 0))
+        self.assertEqual((r[1]["label"], r[1]["extra_leaves_ignored"]), (f"0x{H_ARR:08X}[0].fSuspensionRaise", 2))
+
+    def test_components_json_label_status(self) -> None:
+        rc, out = self.run_main(["components", "--json"] + self.common)
+        rows = {r["struct_hash"]: r for r in json.loads(out)}
+        self.assertEqual((rows[f"0x{BASE:08X}"]["label"], rows[f"0x{BASE:08X}"]["label_status"]),
+                         ("ChassisHandlingData", "confirmed"))
+        self.assertEqual(rows[f"0x{SUSP_HOLDER:08X}"]["label_status"], "unknown")  # no layout, no resolver
+
+    def test_help_mentions_new_options(self) -> None:
+        env = os.environ.copy()
+        env["GTA6_DIR"] = str(REPO_ROOT / "__nonexistent_gta6_dir__")
+        for sub, opts in ((["stats"], ("--by-value", "--carrying", "--lacking", "--max-names", "--parents")),
+                          (["bits"], ("--records",))):
+            p = subprocess.run([sys.executable, "-B", str(TOOLS_DIR / "handling_inspect.py")] + sub + ["--help"],
+                               cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            for o in opts:
+                self.assertIn(o, p.stdout)
 
 
 if __name__ == "__main__":

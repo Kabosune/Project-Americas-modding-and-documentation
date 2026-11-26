@@ -1,10 +1,14 @@
 {
   "format": 1,
-  "component": "Differential",
+  "component": "VehicleDifferentialInfo",
+  "aliases": [
+    "Differential"
+  ],
   "struct_hash": "0x041D94B8",
   "size": 24,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('VehicleDifferentialInfo') == 0x041D94B8 (struct-name probe, T054); old label 'Differential' kept as alias (T062)",
   "note": "T052: inline x3 in DrivetrainTraction (FrontDifferential +0x6C, RearDifferential +0x84, CentreDifferential +0x9C)",
   "fields": {
     "0x8A8BBB97": {

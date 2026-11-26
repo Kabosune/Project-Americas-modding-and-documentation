@@ -1,11 +1,15 @@
 {
   "format": 1,
-  "component": "Suspension",
+  "component": "SuspensionInfo",
+  "aliases": [
+    "Suspension"
+  ],
   "struct_hash": "0xBDAF2DC0",
   "size": 240,
   "hash_variant": "joaat_lit",
-  "label_status": "struct name confirmed (T054): joaat_lit('SuspensionInfo') == 0xBDAF2DC0; label kept as 'Suspension' so existing --field/--component specs keep working",
-  "note": "Not carried directly in HandlingData: element of the atArray suspensionInfo (0xA7494918) of top-level SuspensionHandlingData 0xC746F5ED (see chassis_c746f5ed.json). One element per suspension setup, applied to the axles in Axles (or, with Layout=Single, to the wheels in Wheels). docs/vehicle_handling_suspension_damage.md",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('SuspensionInfo') == 0xBDAF2DC0 (struct-name probe, T054); old label 'Suspension' kept as alias (T062)",
+  "note": "Not carried directly in HandlingData: element of the atArray suspensionInfo (0xA7494918) of top-level SuspensionHandlingData 0xC746F5ED (see suspension_handling_c746f5ed.json). One element per suspension setup, applied to the axles in Axles (or, with Layout=Single, to the wheels in Wheels). docs/vehicle_handling_suspension_damage.md",
   "fields": {
     "0xEFB55BA5": {
       "offset": "0x08",

@@ -284,6 +284,39 @@ def _array_elements(dec: pd.PsoDecoder, sd: pd.PsoStructDef, mem: pd.PsoMemberDe
     return elem, [(blk.data, boff + i * esz, False) for i in range(cnt)]
 
 
+def _flat_map_entries(dec: pd.PsoDecoder, mem: pd.PsoMemberDef, buf: bytes,
+                      off: int) -> Optional[List[Tuple[pd.PsoStructDef, bytes, int]]]:
+    """Occupied entries of an atFlatHashMap whose entries are structs: [(entry struct, buf, pos)].
+
+    Layout as in pso_decode: u32 num_groups, u32 count, u64 psoStructId -> groups of
+    16 control bytes (< 0x80 = occupied) + 16 entries (group member #3 = entry array).
+    Returns None when the entries are not structs (caller then keeps the decoded value).
+    """
+    num_groups, count, sid = struct.unpack_from("<IIQ", buf, off)
+    if not (num_groups and count and sid):
+        return []
+    bid, boff = pd.decode_struct_id(sid)
+    blk = dec.pso.blocks.get(bid)
+    grp_sd = dec.pso.structs.get(blk.struct_hash) if blk else None
+    if grp_sd is None or len(grp_sd.members) < 4:
+        return None
+    entries_mem = grp_sd.members[3]
+    if entries_mem.flags >= len(grp_sd.members):
+        return None
+    elem = grp_sd.members[entries_mem.flags]
+    esd = dec.pso.structs.get(elem.referent_hash) if elem.type_id == 0x05 else None
+    if esd is None:
+        return None
+    out = []
+    for g in range(num_groups):
+        gbase = boff + g * grp_sd.size
+        ctrl = blk.data[gbase: gbase + 16]
+        for slot in range(min(16, len(ctrl))):
+            if ctrl[slot] < 0x80:
+                out.append((esd, blk.data, gbase + entries_mem.offset + slot * esd.size))
+    return out
+
+
 def flatten_struct(dec: pd.PsoDecoder, sd: pd.PsoStructDef, buf: bytes, base: int, top_hash: int,
                    abs_base: Optional[int], path: Tuple = (), depth: int = 0) -> List[Leaf]:
     """Flatten struct `sd` at buf[base:] into leaves (recursing into inline structs and arrays of structs)."""
@@ -311,6 +344,14 @@ def flatten_struct(dec: pd.PsoDecoder, sd: pd.PsoStructDef, buf: bytes, base: in
                 if sub is not None:
                     out += flatten_struct(dec, sub, blk.data, boff, top_hash, None,
                                           path + ((sd.name_hash, m.index, None),), depth + 1)
+                    continue
+        if m.type_id == 0x75:  # MAP_ATFLATHASHMAP: flatten each occupied entry struct (out of line)
+            entries = _flat_map_entries(dec, m, buf, pos)
+            if entries is not None:
+                for i, (esd, ebuf, epos) in enumerate(entries):
+                    out += flatten_struct(dec, esd, ebuf, epos, top_hash, None,
+                                          path + ((sd.name_hash, m.index, i),), depth + 1)
+                if entries:
                     continue
         if m.type_id in _ARRAY_TYPES:
             elem, items = _array_elements(dec, sd, m, buf, pos)
@@ -344,8 +385,13 @@ def flatten_struct(dec: pd.PsoDecoder, sd: pd.PsoStructDef, buf: bytes, base: in
 
 
 def flatten_component(cat: Catalog, comp: Component) -> List[Leaf]:
-    sd = cat.component_struct(comp)
-    return flatten_struct(cat.decoder, sd, cat.component_buf(comp), comp.offset, comp.struct_hash, 0)
+    """Leaves of one component instance (memoised per catalog: components are shared by many records)."""
+    cache = cat.__dict__.setdefault("_leaf_cache", {})
+    key = (comp.block_id, comp.offset, comp.struct_hash)
+    if key not in cache:
+        sd = cat.component_struct(comp)
+        cache[key] = flatten_struct(cat.decoder, sd, cat.component_buf(comp), comp.offset, comp.struct_hash, 0)
+    return cache[key]
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +419,28 @@ def validate_layout(doc: Dict[str, Any], fname: str = "<layout>",
     if not isinstance(fields, dict):
         errs.append(f"{fname}: fields must be an object")
         return errs
+    enums = doc.get("enums", {})
+    if not isinstance(enums, dict):
+        errs.append(f"{fname}: enums must be an object")
+        enums = {}
+    for ekey, vals in enums.items():
+        try:
+            eh = int(ekey, 16)
+        except ValueError:
+            errs.append(f"{fname}:enums:{ekey}: key must be 0xENUMHASH")
+            continue
+        if not isinstance(vals, dict):
+            errs.append(f"{fname}:enums:{ekey}: must map value index -> name")
+            continue
+        edef = pso.enums.get(eh) if pso is not None else None
+        if pso is not None and edef is None:
+            errs.append(f"{fname}:enums:{ekey}: enum not in PSO schema")
+        for idx, name in vals.items():
+            if not isinstance(name, str) or not idx.isdigit():
+                errs.append(f"{fname}:enums:{ekey}:{idx}: needs 'index': 'Name'")
+                continue
+            if edef is not None and edef.value_to_hash.get(int(idx)) != hr.joaat_lit(name):
+                errs.append(f"{fname}:enums:{ekey}:{idx}: joaat_lit({name!r}) != enum value hash")
     sd = pso.structs.get(sh) if pso is not None else None
     if pso is not None and sd is None:
         errs.append(f"{fname}: struct {pd.h32(sh)} not in PSO schema")
@@ -436,6 +504,17 @@ class Namer:
         self.layouts = layouts
         self.db = db
         self.label_to_hash = {d["component"].lower(): sh for sh, d in layouts.items()}
+        self.enum_names: Dict[int, Dict[int, str]] = {}
+        for d in layouts.values():
+            for ekey, vals in d.get("enums", {}).items():
+                self.enum_names.setdefault(int(ekey, 16), {}).update({int(i): n for i, n in vals.items()})
+
+    def enum_value_name(self, enum_hash: int, index: int, value_hash: Optional[int] = None) -> Optional[str]:
+        """Layout enum names first, then hash_resolver (joaat_lit of the value hash)."""
+        n = self.enum_names.get(enum_hash, {}).get(index)
+        if n is None and value_hash is not None and self.db is not None:
+            n = self.db.resolve_lit32(value_hash)
+        return n
 
     def component_label(self, sh: int) -> str:
         if sh in self.layouts:
@@ -634,6 +713,320 @@ def diff_leaves(a: Dict[str, str], b: Dict[str, str]) -> List[Tuple[str, Optiona
         if va != vb:
             out.append((k, va, vb))
     return out
+
+
+def average_ranks(values: List[float]) -> List[float]:
+    """1-based ranks, ties get the mean of their positions."""
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        r = (i + j) / 2.0 + 1.0
+        for k in range(i, j + 1):
+            ranks[order[k]] = r
+        i = j + 1
+    return ranks
+
+
+def pearson(xs: List[float], ys: List[float]) -> Optional[float]:
+    n = len(xs)
+    if n < 2:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxx = sum((x - mx) ** 2 for x in xs)
+    syy = sum((y - my) ** 2 for y in ys)
+    if sxx == 0 or syy == 0:
+        return None
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sxx * syy) ** 0.5
+
+
+def spearman(xs: List[float], ys: List[float]) -> Optional[float]:
+    """Spearman rank correlation (Pearson of average ranks); None if either side is constant or N < 3."""
+    if len(xs) != len(ys) or len(xs) < 3:
+        return None
+    return pearson(average_ranks(xs), average_ranks(ys))
+
+
+# ---------------------------------------------------------------------------
+# Name probing: joaat_lit brute force with meet-in-the-middle
+# ---------------------------------------------------------------------------
+# joaat_lit(s) = final(feed(0, s)); feed() and final() are both bijections on
+# u32, so a target hash can be walked backwards through the last word(s) of a
+# candidate. probe_names() runs a forward DFS over prefix + words and looks the
+# running state up in a table of "target walked back through 1 or 2 words".
+
+_INV_1025 = pow(1025, -1, 1 << 32)
+_INV_9 = pow(9, -1, 1 << 32)
+_INV_32769 = pow(32769, -1, 1 << 32)
+_M32 = 0xFFFFFFFF
+
+
+def joaat_feed(h: int, s: str) -> int:
+    for b in s.encode("utf-8"):
+        h = (h + b) & _M32
+        h = (h + (h << 10)) & _M32
+        h ^= h >> 6
+    return h
+
+
+def joaat_final(h: int) -> int:
+    h = (h + (h << 3)) & _M32
+    h ^= h >> 11
+    return (h + (h << 15)) & _M32
+
+
+def _unxorshr(y: int, k: int) -> int:
+    x = y
+    for _ in range(32 // k + 1):
+        x = y ^ (x >> k)
+    return x
+
+
+def joaat_unfinal(h: int) -> int:
+    """Inverse of joaat_final."""
+    h = (h * _INV_32769) & _M32
+    h = _unxorshr(h, 11)
+    return (h * _INV_9) & _M32
+
+
+def joaat_unfeed(h: int, s: str) -> int:
+    """Inverse of joaat_feed: the state before `s` was fed, given the state after."""
+    for b in reversed(s.encode("utf-8")):
+        h = _unxorshr(h, 6)
+        h = (h * _INV_1025) & _M32
+        h = (h - b) & _M32
+    return h
+
+
+# Built-in CamelCase word list for `probe` (vehicle handling / physics domain). Extend
+# with --words FILE; camel_tokens() of STANDARD_RAGE_VOCAB and of layout names are added too.
+PROBE_WORDS: Tuple[str, ...] = tuple("""
+Abs ABS Accel Acceleration Ackermann Ackerman Active Additional Adjust Aero Air Airborne Align Aligning All
+Allow Amount Angle Angular Anti Apply Arcade Assist Assisted Audio Auto Automatic Axle Axles Back Backward
+Balance Bar Base Bias Bike Blend Blip Blowout Body Boost Bottom Bounce Brake Braking Brakes Bump Burnout
+Burst Camber Can Cap Car Caster Castor Center Centre Centering Change Clamp Class Clutch Coast Coeff
+Coefficient Collision Combined Comp Compression Constant Contact Control Count Counter Curve Curvature Cut
+Cutoff Damage Damp Damper Damping Deadzone Decel Default Deflate Deflated Deform Deformation Delay Delta
+Depth Desired Diff Differential Dirt Disable Disabled Distance Down Downforce Downshift Drag Drift Drive
+Driven Driver Driveline Drivetrain Dry Duration Dynamic Effect Efficiency Electric Enable Enabled End
+Engine Exponent Extra Factor Falloff FallOff Fast Final Flat Flywheel Force Forward Friction Front Fuel
+Gain Gear Gearbox Gears Gradient Gravel Grip Ground Hand Handbrake HandBrake Handling Has Heat Height
+High Hold Idle Impact Impulse In Increase Inertia Initial Input Inv Inverse Is Jump Kick Kickdown Kinetic
+Lag Lateral Launch Lean Left Length Lerp Lift Limit Limited Limiter Load Lock Locked Locking Long
+Longitudinal Loss Low Lower Manual Mass Match Max Maximum Mid Middle Min Minimum Mod Mode Modifier Motor
+Mud Mult Multiplier Neutral Num Off Offroad OffRoad Offset On Open Optimal Out Output Over Overrun
+Override Oversteer Pacejka Patch Peak Pedal Per Pitch Player Point Points Power Powered Preload Pressure
+Profile Puncture Push Radius Raise Ramp Range Rate Ratio Ratios Reaction Rear Rebound Reduce Reduction
+Redline Regen Relax Relaxation Release Resist Resistance Response Return Rev Reverse Revs Right Rim Road
+Roll Rolling Rot Rotation Rpm RPM Sand Scale Scaler Self Sensitivity Shape Shift Shifting Shock Side
+Sideways Sim Skid Slide Sliding Slip Slope Slow Smooth Smoothing Snow Speed Spin Spring Stability Stall
+Start Static Steer Steering Step Steps Stiff Stiffness Stiffnesss Stop Strength Surface Susp Suspension
+Switch Tarmac Temp Temperature Threshold Throttle Time Tire Tires Toe Top Torque Track Traction Trans
+Transfer Transmission Travel Turbo Turn Tyre Tyres Under Understeer Up Upper Upshift Use Value Vel
+Velocity Vehicle Viscous Water Wear Weight Wet Wheel Wheelie Wheels Wheelspin Width Yaw Zero
+A B C D E F R X Y Z 1 2 3 4 0
+Aerodynamic Aquaplane Aquaplaning Bicycle Bite Bone Bound Bounds Broken Cadence Capsule Compound Corner
+Cornering Cruise Data Deceleration Detached Disengage Dust Engage Engagement First Frac Fraction Grade
+Gravity Gyro Hard Hash Hover Hub Id Ideal Incline Index Info Kerb Land Landing Last Line Marks Mesh Missing
+Model Name Optimum Particle Percent Prop Ptfx Punctured Rain Ray Recovery Rough Rubber Second Set Skidmark
+Skidmarks Slipping Smoke Soft Sound Sphere Spray Stabilise Stabiliser Stoppie Straight Tank Target Terrain
+Total Tracked Tracks Tread Type Uphill Downhill Vector Visual Wing Spoiler Slipstream Brakedisc Caliper
+Link Linked Cool Cooling Handlebar Handlebars Rider Wobble Countersteer Anim Animation Leaning Tilt Bars
+Wheelbase Spokes Chain Pedals Crank Brakes Grip Skidding Sliding Slider Gyroscopic Precession Inflation
+Deflation Inflate Pop Popped Pump Temperatures Optimal Cold Hot Warm Warmup Heating Overheat Grain Graining
+Rumble Shake Vibration Feedback Haptic Pad Trigger Trig Analog Digital Wheels Mph Kph Kmh Ms Wheelspeed Revs
+Disc Disk
+""".split())
+
+# GTA V handling.meta flag names (strHandlingFlags HF_*, strModelFlags MF_*, strDamageFlags DF_*,
+# CCarHandlingData strAdvancedFlags CF_*): exact candidates for `probe --enum-values`.
+PROBE_FLAG_NAMES: Tuple[str, ...] = tuple("""
+HF_SMOOTHED_COMPRESSION HF_REDUCED_MOD_MASS HF_HAS_KERS HF_HAS_RALLY_TYRES HF_NO_HANDBRAKE HF_STEER_REARWHEELS
+HF_HANDBRAKE_REARWHEELSTEER HF_STEER_ALL_WHEELS HF_FREEWHEEL_NO_GAS HF_NO_REVERSE HF_REDUCED_RIGHTING_FORCE
+HF_STEER_NO_WHEELS HF_CVT HF_ALT_EXT_WHEEL_BOUNDS HF_DONT_RAISE_BOUNDS_AT_SPEED HF_EXT_WHEEL_BOUNDS_COL
+HF_LESS_SNOW_SINK HF_TYRES_CAN_CLIP HF_REDUCED_DRIVE_OVER_DAMAGE HF_ALT_EXT_WHEEL_BOUNDS_SHRINK
+HF_OFFROAD_ABILITIES HF_OFFROAD_ABILITIES_X2 HF_TYRES_RAISE_SIDE_IMPACT_THRESHOLD
+HF_OFFROAD_INCREASED_GRAVITY_NO_FOLIAGE_DRAG HF_ENABLE_LEAN HF_FORCE_NO_TC_OR_SC HF_HEAVYARMOUR HF_ARMOURED
+HF_SELF_RIGHTING_IN_WATER HF_IMPROVED_RIGHTING_FORCE HF_LOW_SPEED_WHEELIES HF_LAST_AVAILABLE_FLAG HF_HAS_TRACKS
+MF_IS_VAN MF_IS_BUS MF_IS_LOW MF_IS_BIG MF_ABS_STD MF_ABS_OPTION MF_ABS_ALT_STD MF_ABS_ALT_OPTION
+MF_NO_DOORS MF_TANDEM_SEATS MF_SIT_IN_BOAT MF_HAS_TRACKS MF_NO_EXHAUST MF_DOUBLE_EXHAUST MF_NO1FPS_LOOK_BEHIND
+MF_CAN_ENTER_IF_NO_DOOR MF_AXLE_F_TORSION MF_AXLE_F_SOLID MF_AXLE_F_MCPHERSON MF_ATTACH_PED_TO_BODYSHELL
+MF_AXLE_R_TORSION MF_AXLE_R_SOLID MF_AXLE_R_MCPHERSON MF_DONT_FORCE_GRND_CLEARANCE MF_DONT_RENDER_STEER
+MF_NO_WHEEL_BURST MF_INDESTRUCTIBLE MF_DOUBLE_FRONT_WHEELS MF_IS_RC MF_DOUBLE_REAR_WHEELS MF_NO_WHEEL_BREAK
+MF_EXTRA_CAMBER MF_HAS_RUNNING_LIGHTS DF_DRIVER_SIDE_FRONT_DOOR DF_DRIVER_SIDE_REAR_DOOR
+DF_DRIVER_PASSENGER_SIDE_FRONT_DOOR DF_DRIVER_PASSENGER_SIDE_REAR_DOOR DF_BONNET DF_BOOT
+CF_DIFF_FRONT CF_DIFF_REAR CF_DIFF_CENTRE CF_DIFF_LIMITED_FRONT CF_DIFF_LIMITED_REAR CF_DIFF_LIMITED_CENTRE
+CF_DIFF_LOCKING_FRONT CF_DIFF_LOCKING_REAR CF_DIFF_LOCKING_CENTRE CF_GEARBOX_FULL_AUTO CF_GEARBOX_MANUAL
+CF_GEARBOX_DIRECT_SHIFT CF_GEARBOX_ELECTRIC CF_ASSIST_TRACTION_CONTROL CF_ASSIST_STABILITY_CONTROL
+CF_ALLOW_REDUCED_SUSPENSION_FORCE CF_HARD_REV_LIMIT CF_HOLD_GEAR_WITH_WHEELSPIN
+CF_INCREASE_SUSPENSION_FORCE_WITH_SPEED CF_BLOCK_INCREASED_ROT_VELOCITY_WITH_DRIVE_FORCE
+CF_REDUCED_SELF_RIGHTING_SPEED CF_CLOSE_RATIO_GEARBOX CF_FORCE_SMOOTH_RPM CF_ALLOW_TURN_ON_SPOT CF_CAN_WHEELIE
+CF_ENABLE_WHEEL_BLOCKER_SIDE_DAMAGE CF_ENABLE_WHEEL_BLOCKER_SIDE_DAMAGE_ON_MAX CF_USE_DOWNFORCE_BIAS
+CF_REDUCE_BODY_ROLL_WITH_SUSPENSION_MODS CF_ALLOWS_EXTENDED_MODS
+""".split())
+
+# Smaller core list for deep (--depth 4) searches with --core.
+PROBE_CORE_WORDS: Tuple[str, ...] = tuple("""
+Abs ABS Accel Acceleration Air Angle Anti Assist Axle Bias Bike Blend Boost Brake Braking Bump Camber Centre Change
+Clutch Coast Combined Compression Contact Control Curve Damping Decel Deceleration Delay Delta Diff Differential Down
+Downshift Drag Drift Drive Driven Drivetrain Electric Engine Factor Fast Final Force Forward Friction Front Gear Gearbox
+Grip Ground Hand Handbrake Heat High Idle Inertia Initial Input Inv Lateral Launch Lean Limit Limiter Load Lock
+Locked Locking Longitudinal Loss Low Mass Max Min Minimum Mult Off OffRoad Offset Output Peak Power Preload Pressure
+Ramp Rate Ratio Rear Reverse Rev Revs Road Roll Rolling Rpm RPM Scale Shift Side Sliding Slip Slow Speed Spin Spring
+Steer Steering Stiffness Strength Surface Throttle Time Toe Torque Traction Transmission Turn Tyre Up Upshift Vel
+Velocity Weight Wheel Wheelie Wheelspin Yaw Stability Response Smoothing Sensitivity Threshold Burnout Kick
+""".split())
+
+
+# Default name prefixes per PSO member type (Hungarian-style, as in GTA V handling.meta).
+TYPE_PREFIXES: Dict[str, Tuple[str, ...]] = {
+    "float": ("f",),
+    "bool": ("b", ""),
+    "int": ("n", "i", "u", ""),
+    "vec": ("vec", "v"),
+    "enum": ("e", "n", ""),
+    "bitset": ("", "str"),
+    "string": ("", "str", "h", "s"),
+    "array": ("", "f", "a", "n", "vec"),
+    "other": ("",),
+}
+
+
+def type_class(type_id: int) -> str:
+    if type_id in (0x20, 0x21, 0x22):
+        return "float"
+    if type_id == 0x01:
+        return "bool"
+    if 0x10 <= type_id <= 0x17:
+        return "int"
+    if type_id in _VEC_TYPES or type_id == 0x36:
+        return "vec"
+    if type_id in (0x60, 0x61, 0x62):
+        return "enum"
+    if type_id in pd._BITSET_WORD_BITS:
+        return "bitset"
+    if 0x40 <= type_id <= 0x4F:
+        return "string"
+    if type_id in _ARRAY_TYPES:
+        return "array"
+    return "other"
+
+
+def _lower_first(w: str) -> str:
+    return w[:1].lower() + w[1:]
+
+
+def probe_names(targets: Dict[int, Iterable[str]], words: List[str], depth: int = 2,
+                back: int = 1, exact: Iterable[str] = (),
+                lower_first: bool = False) -> Tuple[Dict[int, List[str]], Dict[str, Any]]:
+    """Find prefix + word_1 + ... + word_k (1 <= k <= depth) with joaat_lit == a target.
+
+    targets: member hash -> allowed prefixes (with lower_first, prefix "" also tries a
+             lower-case first word, e.g. modelName).
+    exact:   whole strings tried as-is against every target.
+    back:    words walked backwards from the target (0, 1 or 2; clamped to depth - 1).
+    Returns ({hash: [names]}, stats) where stats["candidates"] is the number of
+    (prefix, word sequence) strings covered and stats["expected_chance_hits"] the
+    expected number of purely random 32-bit matches (sum over targets of the
+    candidates allowed for that target / 2**32).
+    """
+    words = list(dict.fromkeys(w for w in words if w))
+    tgt = {h: set(p) for h, p in targets.items()}
+    hits: Dict[int, set] = defaultdict(set)
+    for s in exact:
+        h = hr.joaat_lit(s)
+        if h in tgt:
+            hits[h].add(s)
+    depth = max(1, depth)
+    back = max(0, min(back, depth - 1, 2))
+    fwd = depth - back
+    prefixes = sorted({p for ps in tgt.values() for p in ps})
+    W = len(words)
+    first = {p: (list(dict.fromkeys(words + [_lower_first(w) for w in words])) if p == "" and lower_first else words)
+             for p in prefixes}
+    n_by_prefix = {p: sum(len(first[p]) * W ** (d - 1) for d in range(1, depth + 1)) for p in prefixes}
+    expected = sum(n_by_prefix[p] for ps in tgt.values() for p in ps) / float(1 << 32)
+    # backward tables: state -> [(target, suffix)]
+    back1: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+    back2: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
+    if back >= 1:
+        for t in tgt:
+            u = joaat_unfinal(t)
+            for w in words:
+                back1[joaat_unfeed(u, w)].append((t, w))
+    if back >= 2:
+        for st, lst in list(back1.items()):
+            for t, w2 in lst:
+                for w in words:
+                    back2[joaat_unfeed(st, w)].append((t, w + w2))
+    finals = {t for t in tgt}
+    nodes = 0
+
+    def visit(p: str, h: int, name: str, k: int) -> None:
+        nonlocal nodes
+        nodes += 1
+        if k >= 1:
+            f = joaat_final(h)
+            if f in finals and p in tgt[f]:
+                hits[f].add(name)
+            for table in (back1, back2):
+                for t, suf in table.get(h, ()):
+                    if p in tgt[t]:
+                        hits[t].add(name + suf)
+        if k < fwd:
+            for w in (first[p] if k == 0 else words):
+                visit(p, joaat_feed(h, w), name + w, k + 1)
+
+    for p in prefixes:
+        visit(p, joaat_feed(0, p), p, 0)
+    # drop accidental duplicates produced by tables at depth > requested
+    out = {h: sorted(v) for h, v in hits.items()}
+    stats = {"targets": len(tgt), "words": W, "prefixes": prefixes, "depth": depth, "back": back,
+             "forward_nodes": nodes, "candidates": sum(n_by_prefix.values()),
+             "expected_chance_hits": expected}
+    return out, stats
+
+
+def camel_tokens(name: str) -> List[str]:
+    """Split a RAGE field name into CamelCase words, dropping a Hungarian prefix (f, n, b, vec, str, ...)."""
+    s = name.split("::")[-1]
+    for pre in ("m_", "vec", "str", "f", "n", "b", "u", "i", "e", "h", "v"):
+        if s.startswith(pre) and len(s) > len(pre) and s[len(pre)].isupper():
+            s = s[len(pre):]
+            break
+    out, cur = [], ""
+    for i, ch in enumerate(s):
+        if ch == "_":
+            if cur:
+                out.append(cur)
+            cur = ""
+            continue
+        prev = s[i - 1] if i else ""
+        nxt = s[i + 1] if i + 1 < len(s) else ""
+        boundary = cur and (
+            (ch.isupper() and (prev.islower() or prev.isdigit() or (prev.isupper() and nxt.islower())))
+            or (ch.isdigit() and not prev.isdigit()))
+        if boundary:
+            out.append(cur)
+            cur = ""
+        cur += ch
+    if cur:
+        out.append(cur)
+    return [t[:1].upper() + t[1:] for t in out if t]
+
+
+def phrase_vocab(names: Iterable[str], max_len: int = 3) -> List[str]:
+    """Words plus contiguous multi-word phrases (up to max_len words) of the given field names."""
+    out: List[str] = []
+    for n in names:
+        toks = camel_tokens(n)
+        for i in range(len(toks)):
+            for j in range(i + 1, min(len(toks), i + max_len) + 1):
+                out.append("".join(toks[i:j]))
+    return list(dict.fromkeys(out))
 
 
 # ---------------------------------------------------------------------------
@@ -962,6 +1355,410 @@ def cmd_layouts(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def _component_structs(cat: Catalog, sh: int) -> List[int]:
+    """sh plus every struct reachable from it in the schema (inline structs, arrays, maps, pointers)."""
+    out, todo = [], [sh]
+    while todo:
+        s = todo.pop()
+        if s in out or s not in cat.pso.structs:
+            continue
+        out.append(s)
+        for m in cat.pso.structs[s].members:
+            if m.type_id == 0x05 and m.referent_hash in cat.pso.structs:
+                todo.append(m.referent_hash)
+    # map entry / group structs are only reachable through data: add the ones seen in records
+    for r in cat.records:
+        for c in r.components:
+            if c.struct_hash != sh:
+                continue
+            for lf in flatten_component(cat, c):
+                if lf.container_hash not in out:
+                    out.append(lf.container_hash)
+                    todo.append(lf.container_hash)
+            break
+    while todo:  # inline structs of the late additions
+        s = todo.pop()
+        for m in cat.pso.structs[s].members:
+            if m.type_id == 0x05 and m.referent_hash in cat.pso.structs and m.referent_hash not in out:
+                out.append(m.referent_hash)
+                todo.append(m.referent_hash)
+    return out
+
+
+def _read_lines(paths: Optional[List[str]]) -> List[str]:
+    out: List[str] = []
+    for p in paths or []:
+        with open(p, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.split("#", 1)[0].strip()
+                if s:
+                    out.extend(s.split())
+    return out
+
+
+def cmd_probe(args: argparse.Namespace) -> int:
+    pso = None
+    if args.component or not args.hash_target:
+        cat, namer = _setup(args)
+        pso = cat.pso
+    else:
+        cat, namer = None, Namer(load_layouts(args.layouts), _load_db(args))
+    # --- targets ---
+    targets: Dict[int, set] = defaultdict(set)
+    where: Dict[int, List[str]] = defaultdict(list)
+    known: Dict[int, str] = {}
+    any_pref = sorted({p for ps in TYPE_PREFIXES.values() for p in ps})
+    if args.prefixes is not None:
+        any_pref = [p.strip() for p in args.prefixes.split(",")]
+    for spec in args.hash_target or []:
+        h = int(spec, 16)
+        targets[h].update(any_pref)
+        where[h].append("(--hash-target)")
+    if pso is not None and (args.component or not args.hash_target):
+        if args.component:
+            structs: List[int] = []
+            for c in args.component:
+                for s in _component_structs(cat, namer.parse_component(c)):
+                    if s not in structs:
+                        structs.append(s)
+        else:
+            structs = sorted(pso.structs)
+        for s in structs:
+            sd = pso.structs[s]
+            for m in sd.members:
+                if m.name_hash == pd.ANON_MEMBER_HASH:
+                    continue
+                name, status, _src = namer.member_name(s, m)
+                if status == "confirmed":
+                    known[m.name_hash] = name
+                    if not args.include_named:
+                        continue
+                pref = any_pref if (args.any_prefix or args.prefixes is not None) else TYPE_PREFIXES[type_class(m.type_id)]
+                targets[m.name_hash].update(pref)
+                where[m.name_hash].append(f"{namer.component_label(s)}+0x{m.offset:X}:{m.type_name}")
+    if args.enum_values and pso is not None:
+        # enum / bitset value names of the target structs' enums (prefix "" only)
+        for s in (structs if (args.component or not args.hash_target) else []):
+            for m in pso.structs[s].members:
+                if type_class(m.type_id) not in ("enum", "bitset"):
+                    continue
+                e = pso.enums.get(m.referent_hash)
+                if e is None:
+                    continue
+                for idx, vh in e.values:
+                    if namer.db is not None and namer.db.resolve_lit32(vh):
+                        known[vh] = namer.db.resolve_lit32(vh)
+                        if not args.include_named:
+                            continue
+                    targets[vh].add("")
+                    where[vh].append(f"enum {pd.h32(e.name_hash)}[{idx}] ({namer.component_label(s)}+0x{m.offset:X})")
+    if not targets:
+        print("no targets")
+        return 1
+    if args.decoys:
+        # calibration: same number of targets and the same prefix sets, but random hashes
+        import random
+        rng = random.Random(args.seed)
+        pref_sets = [targets[h] for h in sorted(targets)]
+        targets = defaultdict(set)
+        where = defaultdict(list)
+        known = {}
+        for i in range(args.decoys):
+            h = rng.getrandbits(32)
+            targets[h].update(pref_sets[i % len(pref_sets)])
+            where[h].append(f"(decoy {i})")
+    # --- vocabulary ---
+    words: List[str] = []
+    if not args.no_builtin:
+        words += list(PROBE_CORE_WORDS if args.core else PROBE_WORDS)
+        vocab = list(hr.STANDARD_RAGE_VOCAB) if args.rage_vocab else []
+        for doc in namer.layouts.values():  # confirmed layout names only (hypothesis names are guesses)
+            vocab += [e["name"] for e in doc.get("fields", {}).values()
+                      if isinstance(e, dict) and "name" in e and e.get("status") == "confirmed"]
+        words += phrase_vocab(vocab, max_len=args.phrases) if args.phrases else [t for n in vocab for t in camel_tokens(n)]
+    words += _read_lines(args.words)
+    words = list(dict.fromkeys(words))
+    exact = list(hr.STANDARD_RAGE_VOCAB) + list(PROBE_FLAG_NAMES) + _read_lines(args.names)
+    hits, st = probe_names(dict(targets), words, depth=args.depth, back=args.back, exact=exact,
+                           lower_first=args.lower_first)
+    rows = []
+    for h in sorted(hits, key=lambda x: where[x]):
+        rows.append({"hash": pd.h32(h), "where": where[h], "known": known.get(h), "names": hits[h]})
+    st["exact_candidates"] = len(exact)
+    if args.json:
+        print(json.dumps({"stats": st, "hits": rows}, indent=2))
+        return 0
+    print(f"targets {st['targets']}  words {st['words']}  depth {st['depth']} (back {st['back']})  "
+          f"prefixes {','.join(repr(p) for p in st['prefixes'])}")
+    print(f"candidates {st['candidates']:,} combinatorial + {len(exact)} exact; forward nodes {st['forward_nodes']:,}; "
+          f"expected chance 32-bit hits {st['expected_chance_hits']:.3f}")
+    for r in rows:
+        kn = f"  [known: {r['known']}]" if r["known"] else ""
+        print(f"  {r['hash']}  {', '.join(r['names'])}  @ {'; '.join(r['where'])}{kn}")
+    print(f"hit hashes {len(rows)}")
+    return 0
+
+
+def _field_rows(cat: Catalog, namer: Namer, sh: int, inherit: bool) -> List[Dict[str, Any]]:
+    """Per-leaf statistics of one component (top-level: per absolute leaf; nested: per member)."""
+    groups: Dict[Tuple, Dict[str, Any]] = {}
+    for rec in cat.records:
+        for comp, _owner in cat.components_of(rec, inherit):
+            for lf in flatten_component(cat, comp):
+                if comp.struct_hash == sh:
+                    # out-of-line leaves (array / map elements) are pooled over element indices
+                    key: Tuple = ("top", lf.abs_offset if lf.abs_offset is not None else -1,
+                                  _star(leaf_label(namer, lf, cat.pso)) if lf.abs_offset is None else "")
+                elif lf.container_hash == sh:
+                    key = ("nested", lf.local_offset, lf.member.index)
+                else:
+                    continue
+                g = groups.get(key)
+                if g is None:
+                    name, status, src = namer.member_name(lf.container_hash, lf.member)
+                    off = lf.abs_offset if comp.struct_hash == sh else lf.local_offset
+                    g = groups[key] = {
+                        "offset": None if off is None else f"+0x{off:X}", "sort": (off if off is not None else 1 << 30,
+                                                                                   key[2] if key[0] == "top" else ""),
+                        "label": (key[2] or leaf_label(namer, lf, cat.pso)) if comp.struct_hash == sh
+                        else namer.seg_name(lf.container_hash, lf.member),
+                        "container": pd.h32(lf.container_hash), "type": lf.member.type_name,
+                        "member_hash": pd.h32(lf.member.name_hash), "name": name, "status": status,
+                        "records": set(), "lanes": defaultdict(list), "nonnum": Counter()}
+                g["records"].add(rec.index)
+                lanes = numeric_lanes(lf)
+                if lanes and lf.member.type_id not in pd._BITSET_WORD_BITS:
+                    for ln, v in lanes.items():
+                        g["lanes"][ln].append(v)
+                else:
+                    g["nonnum"][hashable_value(lf)] += 1
+    rows = []
+    for g in sorted(groups.values(), key=lambda g: g["sort"]):
+        row = {k: v for k, v in g.items() if k not in ("records", "lanes", "nonnum", "sort")}
+        row["records"] = len(g["records"])
+        row["lanes"] = {(ln or "value"): summarize(vs) for ln, vs in sorted(g["lanes"].items())}
+        if g["nonnum"]:
+            row["non_numeric"] = {"count": sum(g["nonnum"].values()), "distinct": len(g["nonnum"]),
+                                  "most_common": g["nonnum"].most_common(1)[0]}
+        rows.append(row)
+    # schema members of sh that never appear as a leaf: containers (struct / array / map) and helpers
+    sd = cat.pso.structs.get(sh)
+    if sd is not None:
+        seen = {(int(r["offset"][1:], 16) if r["offset"] else None, r["member_hash"]) for r in rows}
+        seen_hashes = {r["member_hash"] for r in rows}
+        helpers = _helper_indices(sd)
+        for m in sorted(sd.members, key=lambda m: (m.offset, m.index)):
+            if (m.offset, pd.h32(m.name_hash)) in seen or (
+                    m.name_hash != pd.ANON_MEMBER_HASH and pd.h32(m.name_hash) in seen_hashes):
+                continue
+            name, status, _src = namer.member_name(sh, m)
+            kind = "helper" if (m.index in helpers and m.name_hash == pd.ANON_MEMBER_HASH) else "container"
+            rows.append({"offset": f"+0x{m.offset:X}", "label": name or pd.h32(m.name_hash), "container": pd.h32(sh),
+                         "type": m.type_name, "member_hash": pd.h32(m.name_hash), "name": name, "status": status,
+                         "records": 0, "lanes": {}, "kind": kind, "member_index": m.index,
+                         "referent": pd.h32(m.referent_hash) if m.type_id == 0x05 else None})
+    return rows
+
+
+def schema_member_status(namer: Namer, sd: pd.PsoStructDef) -> Counter:
+    """Count a struct's schema members: anonymous helpers vs confirmed / hypothesis / unknown names."""
+    helpers = _helper_indices(sd)
+    out: Counter = Counter()
+    for m in sd.members:
+        if m.name_hash == pd.ANON_MEMBER_HASH and m.index in helpers:
+            out["helper"] += 1
+        else:
+            out[namer.member_name(sd.name_hash, m)[1]] += 1
+    return out
+
+
+def _star(label: str) -> str:
+    """Replace element indices '[3]' by '[*]' (pool array / map elements)."""
+    out, i = [], 0
+    while i < len(label):
+        if label[i] == "[":
+            j = label.find("]", i)
+            if j > i and label[i + 1:j].isdigit():
+                out.append("[*]")
+                i = j + 1
+                continue
+        out.append(label[i])
+        i += 1
+    return "".join(out)
+
+
+def cmd_fields(args: argparse.Namespace) -> int:
+    cat, namer = _setup(args)
+    sh = namer.parse_component(args.component)
+    rows = _field_rows(cat, namer, sh, args.inherit)
+    if args.json:
+        print(json.dumps(rows, indent=2, default=str))
+        return 0
+    sd = cat.pso.structs.get(sh)
+    print(f"component {namer.component_label(sh)} ({pd.h32(sh)})  size {sd.size if sd else '?'}  "
+          f"members {len(sd.members) if sd else '?'}  leaf rows {len(rows)}{'  (inherit)' if args.inherit else ''}")
+    st = Counter(r["status"] for r in rows)
+    print("leaf rows by status: " + ", ".join(f"{k} {v}" for k, v in sorted(st.items())))
+    if sd is not None:
+        ms = schema_member_status(namer, sd)
+        print(f"schema members {len(sd.members)}: " + ", ".join(f"{k} {v}" for k, v in sorted(ms.items())))
+    for r in rows:
+        stc = {"confirmed": "C", "hypothesis": "H", "unknown": " "}[r["status"]]
+        nm = r["name"] or r["label"]
+        if r.get("kind"):
+            ref = f" -> {r['referent']}" if r.get("referent") else ""
+            print(f"  {r['offset'] or '-':>7} {r['type']:<18} {r['member_hash']} {stc} {nm:<44} ({r['kind']}{ref})")
+            continue
+        if r["lanes"]:
+            for ln, s in r["lanes"].items():
+                lab = nm if ln == "value" else f"{nm}.{ln}"
+                if not s["count"]:
+                    continue
+                print(f"  {r['offset'] or '-':>7} {r['type']:<18} {r['member_hash']} {stc} {lab:<44} n {s['count']:>4} "
+                      f"min {s['min']:<10g} max {s['max']:<10g} med {s['median']:<10g} distinct {s['distinct']}")
+        else:
+            nn = r.get("non_numeric", {})
+            mc = nn.get("most_common", ("", 0))
+            print(f"  {r['offset'] or '-':>7} {r['type']:<18} {r['member_hash']} {stc} {nm:<44} n {nn.get('count', 0):>4} "
+                  f"distinct {nn.get('distinct', 0)}  most common x{mc[1]}: {str(mc[0])[:60]}")
+    return 0
+
+
+def cmd_bits(args: argparse.Namespace) -> int:
+    cat, namer = _setup(args)
+    fs = parse_field_spec(namer, args.field)
+    per_bit: Counter = Counter()
+    words: Counter = Counter()
+    n = 0
+    nbits = 0
+    examples: Dict[int, List[str]] = defaultdict(list)
+    seen = set()
+    enum_hash: Optional[int] = None
+    for rec, _lane, _v, lf in _collect(cat, namer, fs, args.inherit):
+        if lf.member.type_id not in pd._BITSET_WORD_BITS or (rec.index, lf.path) in seen:
+            continue
+        seen.add((rec.index, lf.path))
+        enum_hash = lf.member.referent_hash
+        n += 1
+        raw = raw_bitset_hex(lf) or ""
+        words[raw] += 1
+        wb = pd._BITSET_WORD_BITS[lf.member.type_id]
+        ws = [int(x, 16) for x in raw.split()]
+        nbits = max(nbits, len(ws) * wb)
+        for wi, w in enumerate(ws):
+            for b in range(wb):
+                if w >> b & 1:
+                    bit = wi * wb + b
+                    per_bit[bit] += 1
+                    if len(examples[bit]) < args.examples:
+                        examples[bit].append(namer.model_name(rec.key))
+    edef = cat.pso.enums.get(enum_hash) if enum_hash is not None else None
+
+    def bit_name(b: int) -> Optional[str]:
+        vh = edef.value_to_hash.get(b) if edef is not None else None
+        return namer.enum_value_name(enum_hash, b, vh) if enum_hash is not None else None
+
+    def bit_hash(b: int) -> Optional[str]:
+        vh = edef.value_to_hash.get(b) if edef is not None else None
+        return pd.h32(vh) if vh is not None else None
+
+    res = {"field": args.field, "values": n, "bits": nbits, "distinct_words": len(words),
+           "enum": pd.h32(enum_hash) if enum_hash is not None else None,
+           "per_bit": {str(b): {"count": per_bit[b], "value_hash": bit_hash(b), "name": bit_name(b),
+                                "examples": examples[b]} for b in sorted(per_bit)},
+           "most_common_words": words.most_common(args.top or 10)}
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    if not n:
+        print(f"no bitset values for {args.field}")
+        return 1
+    print(f"field {args.field}  values {n}  bit width {nbits}  distinct words {len(words)}"
+          f"{'  (inherit)' if args.inherit else ''}")
+    for b in sorted(per_bit):
+        print(f"  bit {b:>2}  {bit_hash(b) or '':<10} {bit_name(b) or '?':<32} set in {per_bit[b]:>4}  "
+              f"e.g. {', '.join(examples[b])}")
+    print("  most common words: " + ", ".join(f"{w} x{c}" for w, c in words.most_common(args.top or 10)))
+    return 0
+
+
+RATING_METRICS = ("fSpeedRating", "fAccelerationRating", "fBrakesRating", "fHandlingRating", "fOverallRating")
+PERF_METRICS = ("topSpeed", "accelZeroTwenty", "accelZeroSixty", "brakingSixtyZero", "turnRadius", "maxGforceLateral")
+
+
+def load_ratings(common_rpf: str) -> Dict[str, Dict[str, float]]:
+    """common.rpf CVehiclePerformanceMaps + CVehicleBaseRatingsAndEstimatesMap (via vehicle_frag_analyzer)."""
+    import vehicle_frag_analyzer as vfa  # local import: only `correlate` needs it
+    return vfa.load_common_vehicle_perf(common_rpf)
+
+
+def correlate_table(values: Dict[int, float], metrics: Dict[int, Dict[str, float]],
+                    names: Iterable[str]) -> List[Dict[str, Any]]:
+    """values: record key -> field value; metrics: record key -> {metric: value}. Spearman per metric."""
+    out = []
+    for mname in names:
+        pairs = [(v, metrics[k][mname]) for k, v in values.items() if k in metrics and mname in metrics[k]]
+        xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
+        out.append({"metric": mname, "n": len(pairs), "spearman": spearman(xs, ys), "pearson": pearson(xs, ys),
+                    "distinct_x": len(set(xs))})
+    return out
+
+
+def cmd_correlate(args: argparse.Namespace) -> int:
+    cat, namer = _setup(args)
+    common = gta6_paths.resolve_archive(args.common_rpf, args.game_dir, "common.rpf")
+    perf = load_ratings(common)
+    if not perf:
+        raise SystemExit(f"error: no ratings/perf entries read from {common}")
+    metrics: Dict[int, Dict[str, float]] = {}
+    for name, vals in perf.items():
+        k = hr.joaat_lower(name)
+        if cat.find(k):
+            metrics[k] = vals
+    against = args.against or list(RATING_METRICS[:4]) + ["topSpeed", "accelZeroSixty", "brakingSixtyZero"]
+    specs: List[Tuple[str, FieldSpec]] = []
+    if args.field:
+        specs = [(f, parse_field_spec(namer, f)) for f in args.field]
+    else:
+        sh = namer.parse_component(args.component)
+        for r in _field_rows(cat, namer, sh, args.inherit):
+            for ln, s in r["lanes"].items():
+                if s.get("count") and s.get("distinct", 0) > 1 and r["offset"]:
+                    spec = f"{pd.h32(sh)}.{r['offset']}" + ("" if ln == "value" else f".{ln}")
+                    specs.append((spec, parse_field_spec(namer, spec)))
+    results = []
+    for spec, fs in specs:
+        vals: Dict[int, float] = {}
+        multi = 0
+        lab = ""
+        for rec, _lane, v, lf in _collect(cat, namer, fs, args.inherit):
+            if v is None:
+                continue
+            lab = lab or leaf_label(namer, lf, cat.pso)
+            if rec.key in vals:
+                multi += 1
+                continue
+            vals[rec.key] = v
+        rows = correlate_table(vals, metrics, against)
+        results.append({"field": spec, "label": lab, "records_with_field": len(vals),
+                        "joined": sum(1 for k in vals if k in metrics), "extra_leaves_ignored": multi, "metrics": rows})
+    summary = {"common_rpf_entries": len(perf), "joined_to_records": len(metrics),
+               "inherit": bool(args.inherit), "against": against}
+    if args.json:
+        print(json.dumps({"summary": summary, "results": results}, indent=2))
+        return 0
+    print(f"common.rpf entries {len(perf)}; joined to a handling record (joaat_lower(name) == key) {len(metrics)}"
+          f"{'; inherit' if args.inherit else '; direct components only'}")
+    print(f"{'field':<34} {'label':<30} {'N':>4} " + " ".join(f"{m[:13]:>13}" for m in against))
+    for r in results:
+        cells = []
+        for m in r["metrics"]:
+            cells.append(f"{'-' if m['spearman'] is None else format(m['spearman'], '+.3f')}/{m['n']}".rjust(13))
+        print(f"{r['field']:<34} {r['label'][:30]:<30} {r['joined']:>4} " + " ".join(cells))
+    print("cells: Spearman rho / N (pairs with both values); '-' = constant or N < 3")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="GTA VI modular vehicle handling PSO inspector (data.rpf HandlingData records)",
@@ -1004,6 +1801,51 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("layouts", parents=[common], help="Validate handling_layouts/*.json")
     p.add_argument("--offline", action="store_true", help="Skip schema checks (no game needed)")
     p.set_defaults(func=cmd_layouts)
+    p = sub.add_parser("fields", parents=[common, inh],
+                       help="Per-member table of one component: offset/type/hash/name/status + value range")
+    p.add_argument("--component", required=True, help="Layout label or 0xSTRUCTHASH (top-level or nested)")
+    p.set_defaults(func=cmd_fields)
+    p = sub.add_parser("bits", parents=[common, inh], help="Per-bit set counts of a bitset field")
+    p.add_argument("--field", required=True, help="COMPONENT.FIELD of a BITSET member")
+    p.add_argument("--examples", type=int, default=4, help="Example models per bit")
+    p.add_argument("--top", type=int, default=10, help="Most common raw words to show")
+    p.set_defaults(func=cmd_bits)
+    p = sub.add_parser("probe", parents=[common],
+                       help="Brute-force member names: joaat_lit(prefix + words) against schema member hashes")
+    p.add_argument("--component", action="append",
+                   help="Target members of this component and every struct nested in it (repeatable; "
+                        "default: every struct in the schema)")
+    p.add_argument("--hash-target", action="append", help="Extra target hash 0xXXXXXXXX (repeatable)")
+    p.add_argument("--words", action="append", help="Word list file (whitespace separated, # comments; repeatable)")
+    p.add_argument("--names", action="append", help="Whole-name candidate file, tried as-is (repeatable)")
+    p.add_argument("--no-builtin", action="store_true", help="Do not use the built-in word list / layout-name tokens")
+    p.add_argument("--rage-vocab", action="store_true",
+                   help="Also add CamelCase tokens of hash_resolver.STANDARD_RAGE_VOCAB (bigger, noisier)")
+    p.add_argument("--lower-first", action="store_true", help="With prefix '', also try a lower-case first word")
+    p.add_argument("--core", action="store_true", help="Use the smaller built-in core word list (for --depth 4)")
+    p.add_argument("--enum-values", action="store_true",
+                   help="Also target the value hashes of enums / bitsets used by the target structs")
+    p.add_argument("--decoys", type=int, default=0,
+                   help="Calibration: replace the targets by N random hashes (same prefix sets) to see what "
+                        "chance hits look like")
+    p.add_argument("--seed", type=int, default=52, help="Random seed for --decoys")
+    p.add_argument("--phrases", type=int, default=0,
+                   help="Use vocab phrases of up to N CamelCase words instead of single tokens (0 = tokens)")
+    p.add_argument("--depth", type=int, default=2, help="Max words after the prefix (default 2)")
+    p.add_argument("--back", type=int, default=1, help="Words matched backwards from the hash (0-2, default 1)")
+    p.add_argument("--prefixes", default=None, help="Comma list of prefixes for every target (default: by type)")
+    p.add_argument("--any-prefix", action="store_true", help="Try every known prefix on every member type")
+    p.add_argument("--include-named", action="store_true", help="Also probe members that already have a confirmed name")
+    p.set_defaults(func=cmd_probe)
+    p = sub.add_parser("correlate", parents=[common, inh],
+                       help="Spearman correlation of a field vs common.rpf ratings / performance estimates")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--field", action="append", help="COMPONENT.FIELD (repeatable)")
+    g.add_argument("--component", help="Every varying numeric leaf of this component")
+    p.add_argument("--against", action="append", choices=RATING_METRICS + PERF_METRICS,
+                   help="Metric (repeatable; default: 4 ratings + topSpeed, accelZeroSixty, brakingSixtyZero)")
+    p.add_argument("--common-rpf", default=None, help=gta6_paths.archive_help("common.rpf", "common.rpf"))
+    p.set_defaults(func=cmd_correlate)
     return ap
 
 

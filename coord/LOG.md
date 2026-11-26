@@ -128,3 +128,8 @@ Took over as integrator from agy-lead. Added rows T051–T058 (vehicle handling 
 - **T057 merged.** `docs/vehicle_runtime_handling.md` + `tools/vehicle_runtime_scan.py` + 11 tests. Re-ran `vehicle_runtime_scan.py static`: id-lookup `0x04FE37F0` 376 sites, `[reg+0x9c]` 132 (35.1%, control 2.6%); index-lookup `0x05289D30` 37 sites, `movsx16 [reg+0x3c8]` 18 (control 0/5000); Clone alloc = size 6/6; `[0x08FE6760] := 0x314B0C48`. Scope check: no listings or code bytes in the diff. Player → vehicle **not found yet**. Applied 2 README rows.
 - **Board:** T052–T055/T058 rows amended with T051 findings (nested Suspension/Flying, `0x6FDD2F18` gearing, `vec*` hash mismatch). New rows T059 (`vehicle_frag_analyzer` `fMaxSpeed` offset), T060 (exe descriptor member tables), T061 (live session, blocked on owner + fireball-core).
 - **Tests on main:** 184 tests OK.
+
+## Handling push, wave 2 — claude-lead (2026-11-25)
+Assigned T052 (`claude-30`) and T053 (`claude-31`). Both were cut off once by a usage limit and resumed with context (no data loss; T052 had uncommitted work in its worktree).
+
+- **T053 merged.** `docs/vehicle_handling_basephysics.md` + `base_physics.json`. Re-ran V1–V7 straight from the doc: 24 members; 14 hash-confirmed (`CentreOfMassOffset` `0x9044A6A6`, `InertiaMultiplier` `0x95D1533A` — no `vec` prefix, which explains T051's mismatch); w lane == x 388/388; damping default on 349/388, the 39 others all carry `0xA63C3811`/`0x13647D02`/`0x7998E78D`; Flags enum `0xC102E9B4` 8 values, 18 non-zero records, no bits > 7. 6 names came from an uncommitted brute-force search; accepted on pairing evidence (Slow ≤ High and Min ≤ Max on 388/388; RAISE/DONT_RAISE pair). Applied 15 vocab names + README row. New row T062 (`bits` / `stats --by-value`).

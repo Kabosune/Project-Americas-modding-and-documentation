@@ -224,6 +224,12 @@ STANDARD_RAGE_VOCAB: Tuple[str, ...] = (
     "fUvAnimationMult", "fMiscGadgetVar", "fWheelImpactOffset", "fBodyDamageControlEffectMult",
     "fSubmergeLevelToPullHeliUnderwater", "fPropRadius", "fImpellerOffset",
     "fImpellerForceMult", "fProwRaiseMult",
+    # BasePhysics names confirmed by joaat_lit == schema member / enum hash (T053)
+    "CentreOfMassOffset", "InertiaMultiplier", "LinearC", "LinearV", "AngularC",
+    "AngularV", "AngularV2", "fSlowSpeedGroundClearance", "fHighSpeedGroundClearance",
+    "fMinGroundClearanceSpeedThreshold", "fMaxGroundClearanceSpeedThreshold",
+    "HF_DONT_FORCE_GRND_CLEARANCE", "HF_DONT_RAISE_BOUNDS_AT_SPEED",
+    "HF_IMPROVED_RIGHTING_FORCE", "HF_RAISE_BOUNDS_AT_SPEED",
     "vecCentreOfMassOffset", "vecInertiaMultiplier", "fDriveBiasFront", "nInitialDriveGears",
     "fInitialDriveForce", "fDriveInertia", "fClutchChangeRateScaleUpShift",
     "fClutchChangeRateScaleDownShift", "fInitialDriveMaxFlatVel", "fBrakeForce",

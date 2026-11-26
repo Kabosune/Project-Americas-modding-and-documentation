@@ -744,9 +744,10 @@ def cmd_storage(args: argparse.Namespace) -> int:
 
 def cmd_find_copies(args: argparse.Namespace) -> int:
     gd = args.game_dir
-    rels = args.rpf or DEFAULT_COPY_SCAN
+    rels = (args.rpf or DEFAULT_COPY_SCAN) + (args.extra or [])
     want = [hi.RECORD_STRUCT, ROOT_STRUCT]
-    total_hits = 0
+    total_hits = n_arch = tot_z = tot_r = 0
+    tot_bytes = 0
     for rel in rels:
         path = gta6_paths.resolve_archive(rel, gd, rel)
         if not os.path.isfile(path):
@@ -758,12 +759,18 @@ def cmd_find_copies(args: argparse.Namespace) -> int:
             hits, nz, nr = scan_copies(view, want)
             scanned = len(view)
         total_hits += len(hits)
+        n_arch += 1
+        tot_z += nz
+        tot_r += nr
+        tot_bytes += scanned
         print(f"{rel}: scanned {scanned / 2**20:,.1f} of {size / 2**20:,.1f} MiB; PSIN PSOs zlib {nz}, raw {nr}; "
               f"directory hits {len(hits)}")
         for h in hits:
             print(f"  0x{h['offset']:X} {h['kind']} blocks {h['blocks']} PSIN {h['psin_size']} B hashes "
                   + ", ".join(pd.h32(x) for x in h["hashes"]))
-    print(f"total directory hits for {', '.join(pd.h32(x) for x in want)}: {total_hits} in {len(rels)} archive(s)")
+    print(f"total: {n_arch} archive(s) scanned, {tot_bytes / 2**20:,.1f} MiB ({tot_bytes / 2**30:,.2f} GiB); "
+          f"PSIN PSOs zlib {tot_z}, raw {tot_r}; directory hits for "
+          f"{', '.join(pd.h32(x) for x in want)}: {total_hits}")
     return 0
 
 
@@ -813,6 +820,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("find-copies", help="Bounded scan for other PSOs carrying the handling structs")
     p.add_argument("--rpf", action="append", help="Archive (relative to --game-dir; repeatable). "
                    "Default: the metadata archives under 2 GiB")
+    p.add_argument("--extra", action="append", help="Archive to scan in addition to the default set (repeatable)")
     p.add_argument("--max-mb", type=int, default=0, help="Scan at most this many MiB per archive (0 = all)")
     p.set_defaults(func=cmd_find_copies)
     return ap

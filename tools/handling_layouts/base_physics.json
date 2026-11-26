@@ -1,10 +1,14 @@
 {
   "format": 1,
-  "component": "BasePhysics",
+  "component": "ChassisHandlingData",
+  "aliases": [
+    "BasePhysics"
+  ],
   "struct_hash": "0xB4E0F8B0",
   "size": 208,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('ChassisHandlingData') == 0xB4E0F8B0 (struct-name probe, T054); old label 'BasePhysics' kept as alias (T062)",
   "note": "docs/vehicle_handling_basephysics.md (T053). The 10 members without a hash-matched name are left out on purpose (tool shows their hash); see the doc for their value ranges.",
   "fields": {
     "0x23762435": {

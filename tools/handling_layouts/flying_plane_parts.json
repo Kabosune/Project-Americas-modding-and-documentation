@@ -4,7 +4,8 @@
   "struct_hash": "0xCA68DF05",
   "size": 144,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('PlaneParts') == 0xCA68DF05; label chosen in T055; hash_resolver STANDARD_RAGE_VOCAB has the name",
   "note": "T055: inline at AircraftHandling +0x08. Seven arrays and one inline struct of PlanePartBone (0xCF3E8BCC); empty on helicopters and drones",
   "fields": {
     "0x516E322E": {

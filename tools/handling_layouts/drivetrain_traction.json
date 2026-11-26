@@ -1,10 +1,14 @@
 {
   "format": 1,
-  "component": "DrivetrainTraction",
+  "component": "WheelsHandlingData",
+  "aliases": [
+    "DrivetrainTraction"
+  ],
   "struct_hash": "0xEDF48412",
   "size": 528,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('WheelsHandlingData') == 0xEDF48412 (struct-name probe, T054); old label 'DrivetrainTraction' kept as alias (T062)",
   "note": "T052: docs/vehicle_handling_drivetrain.md. Names marked confirmed match joaat_lit; depth-3 hits are also checked against values (see doc).",
   "fields": {
     "0xD9CD734B": {
@@ -216,13 +220,6 @@
       "type": "FLOAT",
       "status": "confirmed",
       "note": "probe d2 (expected chance 0.017); 0.001 on 4-wheelers, 0 otherwise"
-    },
-    "0x3355ED14": {
-      "offset": "0x1B8",
-      "name": "WheelBones",
-      "type": "MAP_ATFLATHASHMAP",
-      "status": "hypothesis",
-      "note": "Hypothesis: map wheel bone (Key = wheel_lf ...) -> bone set 0xEC2715CD"
     },
     "0xBC174DC7": {
       "offset": "0x1F8",

@@ -1,10 +1,14 @@
 {
   "format": 1,
-  "component": "Transmission",
+  "component": "DrivetrainHandlingData",
+  "aliases": [
+    "Transmission"
+  ],
   "struct_hash": "0x6FDD2F18",
   "size": 248,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('DrivetrainHandlingData') == 0x6FDD2F18 (struct-name probe, T054); old label 'Transmission' kept as alias (T062)",
   "note": "T052: label is a Hypothesis (clutch / gearbox / shift parameters). vehicle_frag_analyzer.py calls it CarDynamics",
   "fields": {
     "0x151369AA": {

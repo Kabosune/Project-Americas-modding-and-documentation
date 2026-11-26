@@ -4,7 +4,8 @@
   "struct_hash": "0x6D59C63D",
   "size": 160,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "label_status": "hypothesis",
+  "label_note": "descriptive label, not the struct name (joaat_lit('FlyingHandling') = 0xB0EFF90A); the struct name hash does not resolve yet",
   "note": "Not carried directly: inline STRUCT (member 0xDB9DC63A) at +0xC0 of AircraftHandling 0xF162038F and +0x20 of VerticalFlyingHandling 0x6BBB5D79. T055: docs/vehicle_handling_bike_flying.md",
   "fields": {
     "0xFADA0C06": {

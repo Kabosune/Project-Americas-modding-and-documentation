@@ -4,8 +4,9 @@
   "struct_hash": "0xC746F5ED",
   "size": 72,
   "hash_variant": "joaat_lit",
-  "label_status": "struct name confirmed (T054): joaat_lit('SuspensionHandlingData') == 0xC746F5ED (vehicle_frag_analyzer calls it ChassisFlags; ChassisHandlingData is 0xB4E0F8B0 = BasePhysics)",
-  "note": "Top-level component holding the suspensionInfo array (struct SuspensionInfo 0xBDAF2DC0, label Suspension), a wheel-bone -> suspension-bone map and 6 floats + Flags. docs/vehicle_handling_suspension_damage.md",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('SuspensionHandlingData') == 0xC746F5ED (struct-name probe, T054)",
+  "note": "Top-level component holding the suspensionInfo array (struct SuspensionInfo 0xBDAF2DC0, old label Suspension), a wheel-bone -> suspension-bone map and 6 floats + Flags. docs/vehicle_handling_suspension_damage.md",
   "fields": {
     "0xA7494918": {
       "offset": "0x08",

@@ -1,10 +1,14 @@
 {
   "format": 1,
-  "component": "BikeHandling",
+  "component": "BikeHandlingData",
+  "aliases": [
+    "BikeHandling"
+  ],
   "struct_hash": "0x53C1E998",
   "size": 168,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('BikeHandlingData') == 0x53C1E998 (struct-name probe, T054); old label 'BikeHandling' kept as alias (T062)",
   "note": "",
   "fields": {
     "0x46DDAD83": {

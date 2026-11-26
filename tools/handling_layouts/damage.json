@@ -1,10 +1,14 @@
 {
   "format": 1,
-  "component": "Damage",
+  "component": "VehicleDamageHandlingData",
+  "aliases": [
+    "Damage"
+  ],
   "struct_hash": "0x7475B8EA",
   "size": 40,
   "hash_variant": "joaat_lit",
-  "label_status": "struct name confirmed (T054): joaat_lit('VehicleDamageHandlingData') == 0x7475B8EA; label kept as 'Damage'",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('VehicleDamageHandlingData') == 0x7475B8EA (struct-name probe, T054); old label 'Damage' kept as alias (T062)",
   "note": "10 direct records (VEHICLE root, land root 0xE260F38A, aircraft roots 0x196DDA40/0x2BBCA379, 6 military 0x31903E62 family); 623 with --inherit. docs/vehicle_handling_suspension_damage.md",
   "fields": {
     "0x453939B1": {

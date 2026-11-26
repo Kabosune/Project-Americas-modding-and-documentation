@@ -1,10 +1,15 @@
-"""Offline unit tests for RAGE 9 PSO decoding fixes (T041).
+"""Offline unit tests for RAGE 9 PSO decoding fixes (T041 & T042).
 
-Covers the four decoder bugs that caused 137 non-legacy failures across data.rpf:
+Covers T041 decoder fixes:
   1. Vector/matrix type sizes: 0x32 (VECTOR3, 12B), 0x33 (16B), 0x34 (16B), 0x36 (MAT34V, 64B).
-  2. BITSET (0x65) uses uint32_le words (ceil(bits/32)*4), not uint64_le words.
-  3. MAP_ATFLATHASHMAP (0x75) header is <IIQ (num_groups, count, sid), not <IIII (sid, count, num_groups, pad).
-  4. Map types 0x73/0x76/0x77 also own anonymous (0x00000100) key/value helper members that must be skipped.
+  2. BITSET32 (0x65) uses uint32_le words (ceil(bits/32)*4), not uint64_le words.
+  3. MAP_ATFLATHASHMAP (0x75) header is <IIQ (num_groups, count, sid), not <IIII.
+  4. Map/set types 0x73/0x76/0x77 skip anonymous (0x00000100) helper members.
+
+And T042 rare psoType decoders:
+  5. 0x0C (HASH64_REF), 0x0D (GUID128), 0x40 (STRING_MEMBER), 0x44 (STRING_ATSTRING SSO + heap),
+     0x4B (ATNONFINALHASHSTRING), 0x54 (ARRAY_ATFIXEDVECTOR), 0x63 (BITSET8), 0x64 (BITSET16),
+     0x68 (BITSET64), 0x73 (MAP_ATHASHMAP), 0x76 (SET_ATHASHSET), 0x77 (SET_ATFLATHASHSET).
 """
 
 import os
@@ -236,26 +241,212 @@ class PsoDecodeFixTests(unittest.TestCase):
         self.assertEqual(out["0x00000030"][1]["0x063FA3F2"], 404)
         self.assertEqual(out["0x00000031"], [])
 
-    def test_unknown_map_helper_members_skipped(self):
-        """Anonymous helper members referenced by 0x73/0x76/0x77 must not be decoded as real fields."""
-        root_members = [
-            (0x00000100, 0x00, 0x4F, 0x05, 0, 0),  # [0] key helper
-            (0x00000100, 0x00, 0x07, 0x00, 0, 0),  # [1] val helper (POINTER64!)
-            (0x5924A07C, 0x00, 0x73, 0x00, 0, (1 << 16) | 0),  # [2] unknown map 0x73
+    def test_hash_map_0x73_and_helper_members_skipped(self):
+        """MAP_ATHASHMAP (0x73) decodes occupied slots and skips anonymous key/value helper members."""
+        # Entry struct 0x00000100: size 16 (u32 key, u32 pad, u64 val)
+        entry_members = [
+            (0x6098A50E, 0x00, 0x4A, 0, 0, 0),
+            (0x063FA3F2, 0x08, 0x17, 0, 0, 0),
         ]
-        # Put bytes at +0x00 that would fail with invalid block id 256 if decoded as POINTER64
-        root_data = struct.pack("<QQ", 0x0000008500000100, 0)
+        root_members = [
+            (0x00000100, 0x00, 0x4A, 0x00, 0, 0),  # [0] key helper
+            (0x00000100, 0x00, 0x07, 0x00, 0, 0),  # [1] val helper (POINTER64; must be skipped!)
+            (0x5924A07C, 0x00, 0x73, 0x00, 0, (1 << 16) | 0),  # [2] MAP_ATHASHMAP
+        ]
+        # 4 slots: slot 0 empty, slot 1 occupied, slot 2 empty, slot 3 occupied
+        slots = (
+            struct.pack("<IIQ", 0, 0, 0)
+            + struct.pack("<IIQ", 0xDEADBEEF, 0, 111)
+            + struct.pack("<IIQ", 0, 0, 0)
+            + struct.pack("<IIQ", 0xCAFEBABE, 0, 222)
+        )
+        root_data = struct.pack("<IIQ", 4, 2, 2)  # cap=4, count=2, sid=blk#2
 
         raw = _build_pso(
-            structs=[(0xDDD00001, 16, root_members)],
-            blocks=[(0xDDD00001, root_data)],
+            structs=[
+                (0x00000100, 16, entry_members),
+                (0xDDD00001, 16, root_members),
+            ],
+            blocks=[
+                (0xDDD00001, root_data),
+                (0x00000100, slots),
+            ],
         )
         pso = pso_decode.parse_pso_bytes(raw)
         dec = pso_decode.PsoDecoder(pso)
         out = dec.decode_root()
 
         self.assertNotIn("__base__", out)
-        self.assertEqual(out["0x5924A07C"]["__unknown_type__"], "0x73")
+        self.assertEqual(len(out["0x5924A07C"]), 2)
+        self.assertEqual(out["0x5924A07C"][0]["0x6098A50E"], "0xDEADBEEF")
+        self.assertEqual(out["0x5924A07C"][0]["0x063FA3F2"], 111)
+        self.assertEqual(out["0x5924A07C"][1]["0x6098A50E"], "0xCAFEBABE")
+        self.assertEqual(out["0x5924A07C"][1]["0x063FA3F2"], 222)
+        self.assertEqual(dec.unknown_types, {})
+
+    def test_rare_scalars_and_strings(self):
+        """0x0C (HASH64_REF), 0x0D (GUID128), 0x40 (STRING_MEMBER), 0x44 (STRING_ATSTRING SSO/heap), 0x4B."""
+        # Layout:
+        # +0x00: 0x0C HASH64_REF (8B)
+        # +0x08: 0x0D GUID128 (16B)
+        # +0x18: 0x40 STRING_MEMBER (16B, ref=16)
+        # +0x28: 0x44 STRING_ATSTRING inline SSO (16B)
+        # +0x38: 0x44 STRING_ATSTRING heap (16B)
+        # +0x48: 0x44 STRING_ATSTRING empty (16B)
+        # +0x58: 0x4B ATNONFINALHASHSTRING (4B) + 4B pad
+        # +0x60: 0x5C ARRAY_ATVECTOR of 0x44 (16B) -> total size 0x70 (112B)
+        members = [
+            (0x00000001, 0x00, 0x0C, 0, 0, 0),
+            (0x00000002, 0x08, 0x0D, 0, 0, 0),
+            (0x00000003, 0x18, 0x40, 0, 0, 16),
+            (0x00000004, 0x28, 0x44, 0, 0, 0),
+            (0x00000005, 0x38, 0x44, 0, 0, 0),
+            (0x00000006, 0x48, 0x44, 0, 0, 0),
+            (0x00000007, 0x58, 0x4B, 0, 0, 0),
+            (0x00000100, 0x00, 0x44, 0, 0, 0),  # [7] helper for ATVECTOR
+            (0x00000008, 0x60, 0x5C, 0, 7, 0),  # [8] ARRAY_ATVECTOR of 0x44
+        ]
+        guid_bytes = bytes.fromhex("229f40359a0b72449dbcbecac74b6f8c")
+        str_member = b"MKT_ORBIT" + b"\x00" * 7
+        sso_str = b"pickups" + b"\x00" * 8 + bytes([0x80 | 7])
+        heap_text = b"cam_DisablePullAround\x00"
+        heap_hdr = struct.pack("<QHHI", 2, len(heap_text) - 1, len(heap_text), 1)
+        empty_hdr = b"\x00" * 16
+        vec_hdr = struct.pack("<IIQ", 2, 2, 3)  # count=2, cap=2, sid=blk#3
+
+        root_data = (
+            struct.pack("<Q", 0x0000000069CB16DD)
+            + guid_bytes
+            + str_member
+            + sso_str
+            + heap_hdr
+            + empty_hdr
+            + struct.pack("<II", 0xD3B307EA, 0)
+            + vec_hdr
+        )
+        self.assertEqual(len(root_data), 0x70)
+
+        vec_elem0 = b"pedprofiletags\x00" + bytes([0x80 | 14])
+        vec_elem1 = heap_hdr
+
+        raw = _build_pso(
+            structs=[(0xEEE10001, len(root_data), members)],
+            blocks=[
+                (0xEEE10001, root_data),
+                (0x10, heap_text),
+                (0x44, vec_elem0 + vec_elem1),
+            ],
+        )
+        pso = pso_decode.parse_pso_bytes(raw)
+        dec = pso_decode.PsoDecoder(pso)
+        out = dec.decode_root()
+
+        self.assertEqual(out["0x00000001"], "0x0000000069CB16DD")
+        self.assertEqual(out["0x00000002"], "35409f22-0b9a-4472-9dbc-becac74b6f8c")
+        self.assertEqual(out["0x00000003"], "MKT_ORBIT")
+        self.assertEqual(out["0x00000004"], "pickups")
+        self.assertEqual(out["0x00000005"], "cam_DisablePullAround")
+        self.assertEqual(out["0x00000006"], "")
+        self.assertEqual(out["0x00000007"], "0xD3B307EA")
+        self.assertEqual(out["0x00000008"], ["pedprofiletags", "cam_DisablePullAround"])
+        self.assertEqual(dec.unknown_types, {})
+
+    def test_bitset_variants_and_fixed_vector(self):
+        """0x63 (BITSET8), 0x64 (BITSET16), 0x68 (BITSET64), and 0x54 (ARRAY_ATFIXEDVECTOR)."""
+        # Layout:
+        # +0x00: 0x63 BITSET8 (10 bits -> 2B)
+        # +0x02: 0x64 BITSET16 (16 bits -> 2B) + 4B pad
+        # +0x08: 0x68 BITSET64 (137 bits -> 24B)
+        # +0x20: 0x54 ARRAY_ATFIXEDVECTOR of 0x4A (cap=4 -> 8 + 16 = 24B) -> total size 0x38 (56B)
+        members = [
+            (0x00000001, 0x00, 0x63, 0, 10, 0xEEE20001),
+            (0x00000002, 0x02, 0x64, 0, 16, 0xEEE20001),
+            (0x00000003, 0x08, 0x68, 0, 137, 0),
+            (0x00000100, 0x00, 0x4A, 0, 0, 0),  # [3] helper elem
+            (0x00000004, 0x20, 0x54, 0, 3, 4),  # [4] ARRAY_ATFIXEDVECTOR cap=4
+        ]
+        root_data = bytearray(0x38)
+        # BITSET8: bits 1 and 9
+        root_data[0x00] = 1 << 1
+        root_data[0x01] = 1 << 1  # bit 9
+        # BITSET16: bits 0 and 12
+        struct.pack_into("<H", root_data, 0x02, (1 << 0) | (1 << 12))
+        # BITSET64: bits 5 (word 0) and 130 (word 2, bit 2)
+        struct.pack_into("<QQQ", root_data, 0x08, 1 << 5, 0, 1 << 2)
+        # ARRAY_ATFIXEDVECTOR: cap=4, count=2, elems=[0x11111111, 0x22222222, 0, 0]
+        struct.pack_into("<IIIIII", root_data, 0x20, 4, 2, 0x11111111, 0x22222222, 0, 0)
+
+        raw = _build_pso(
+            structs=[(0xEEE20002, len(root_data), members)],
+            blocks=[(0xEEE20002, bytes(root_data))],
+            enums=[(0xEEE20001, [(0, 0xAA000000), (1, 0xAA000001)])],
+        )
+        pso = pso_decode.parse_pso_bytes(raw)
+        dec = pso_decode.PsoDecoder(pso)
+        out = dec.decode_root()
+
+        self.assertEqual(out["0x00000001"], ["1:0xAA000001", 9])
+        self.assertEqual(out["0x00000002"], ["0:0xAA000000", 12])
+        self.assertEqual(out["0x00000003"], [5, 130])
+        self.assertEqual(out["0x00000004"], ["0x11111111", "0x22222222"])
+        self.assertEqual(dec.unknown_types, {})
+
+    def test_hash_sets_0x76_and_0x77(self):
+        """0x76 (SET_ATHASHSET) and 0x77 (SET_ATFLATHASHSET) decode cleanly without skipping member [0]."""
+        # Swiss-table group struct 0x00000100 for 0x77: 16B ctrl + 16 * 8B (0x4F) = 144B
+        grp_members = [
+            (0x00000100, 0x00, 0x11, 0, 0, 0),
+            (0xB8794C89, 0x00, 0x50, 0, 0, 16),
+            (0x00000100, 0x00, 0x4F, 5, 0, 0),
+            (0x93C495AF, 0x10, 0x50, 0, 2, 16),
+        ]
+        # Root struct: [0] is a real anonymous base-like field (U32) to verify 0x76/0x77 don't add 0 to helper refs!
+        root_members = [
+            (0x00000100, 0x00, 0x15, 0, 0, 0),  # [0] real field at +0x00 (must NOT be skipped!)
+            (0x00000100, 0x00, 0x4A, 0, 0, 0),  # [1] key helper for 0x76
+            (0x00000010, 0x08, 0x76, 0, 0, 1),  # [2] SET_ATHASHSET (ref=1, high16=0)
+            (0x00000100, 0x00, 0x4F, 5, 0, 0),  # [3] key helper for 0x77
+            (0x00000011, 0x18, 0x77, 0, 0, 3),  # [4] SET_ATFLATHASHSET (ref=3, high16=0)
+        ]
+        root_data = (
+            struct.pack("<II", 42, 0)
+            + struct.pack("<IIQ", 4, 2, 2)  # 0x76: cap=4, count=2, sid=blk#2
+            + struct.pack("<IIQ", 1, 2, 3)  # 0x77: num_groups=1, count=2, sid=blk#3
+        )
+        # blk#2: 4 slots of 0x4A (2 occupied)
+        set76_data = struct.pack("<4I", 0, 0x11CA4541, 0, 0x6FFA9DD3)
+        # blk#3: 1 Swiss group of 0x4F (slots 0 and 3 occupied)
+        grp_data = bytearray(b"\x80" * 16 + b"\x00" * 128)
+        grp_data[0] = 0x32
+        grp_data[3] = 0x0A
+        struct.pack_into("<Q", grp_data, 16 + 0 * 8, 0xD6E689D51EF2AA32)
+        struct.pack_into("<Q", grp_data, 16 + 3 * 8, 0x3D8CC59D3040AA0A)
+
+        raw = _build_pso(
+            structs=[
+                (0x00000100, 144, grp_members),
+                (0xEEE30001, len(root_data), root_members),
+            ],
+            blocks=[
+                (0xEEE30001, root_data),
+                (0x4A, set76_data),
+                (0x00000100, bytes(grp_data)),
+            ],
+        )
+        pso = pso_decode.parse_pso_bytes(raw)
+        dec = pso_decode.PsoDecoder(pso)
+        out = dec.decode_root()
+
+        self.assertEqual(out["__base__"], 42)
+        self.assertEqual(out["0x00000010"], ["0x11CA4541", "0x6FFA9DD3"])
+        self.assertEqual(
+            out["0x00000011"],
+            [
+                {"hash64": "0xD6E689D51EF2AA32", "ns": 5},
+                {"hash64": "0x3D8CC59D3040AA0A", "ns": 5},
+            ],
+        )
+        self.assertEqual(dec.unknown_types, {})
 
 
 if __name__ == "__main__":

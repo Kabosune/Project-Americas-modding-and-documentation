@@ -41,6 +41,8 @@ PSO_TYPES: Dict[int, str] = {
     0x05: "STRUCT",
     0x07: "POINTER64",
     0x08: "GUID_REF",
+    0x0C: "HASH64_REF",
+    0x0D: "GUID128",
     0x10: "S8",
     0x11: "U8",
     0x12: "S16",
@@ -60,25 +62,36 @@ PSO_TYPES: Dict[int, str] = {
     0x36: "MAT34V",
     0x40: "STRING_MEMBER",
     0x42: "STRING_POINTER64",
+    0x44: "STRING_ATSTRING",
     0x4A: "ATFINALHASHSTRING",
+    0x4B: "ATNONFINALHASHSTRING",
     0x4D: "ATHASHSTRING32",
     0x4F: "ATHASHSTRING64",
     0x50: "ARRAY_MEMBER",
     0x52: "ARRAY_ATARRAY",
     0x53: "ARRAY_ATFIXEDARRAY",
+    0x54: "ARRAY_ATFIXEDVECTOR",
     0x5C: "ARRAY_ATVECTOR",
     0x60: "ENUM8",
     0x61: "ENUM16",
     0x62: "ENUM32",
-    0x65: "BITSET",
+    0x63: "BITSET8",
+    0x64: "BITSET16",
+    0x65: "BITSET32",
+    0x68: "BITSET64",
     0x71: "MAP_ATBINARYMAP",
+    0x73: "MAP_ATHASHMAP",
     0x75: "MAP_ATFLATHASHMAP",
+    0x76: "SET_ATHASHSET",
+    0x77: "SET_ATFLATHASHSET",
 }
 
 PRIMITIVE_SIZES: Dict[int, int] = {
     0x01: 1,   # BOOL
     0x07: 8,   # POINTER64 (psoStructId u64)
     0x08: 8,   # GUID_REF (u64)
+    0x0C: 8,   # HASH64_REF (u64)
+    0x0D: 16,  # GUID128 (16B little-endian GUID / 128-bit ID)
     0x10: 1,   # S8
     0x11: 1,   # U8
     0x12: 2,   # S16
@@ -97,7 +110,9 @@ PRIMITIVE_SIZES: Dict[int, int] = {
     0x34: 16,  # VEC4V (16-byte SIMD vector, 4 x float32)
     0x36: 64,  # MAT34V (4 x Vec3V = 16 x float32)
     0x42: 8,   # STRING_POINTER64
+    0x44: 16,  # STRING_ATSTRING (16-byte SSO atString)
     0x4A: 4,   # ATFINALHASHSTRING
+    0x4B: 4,   # ATNONFINALHASHSTRING
     0x4D: 4,   # ATHASHSTRING32 (namespace in sub_type)
     0x4F: 8,   # ATHASHSTRING64 (namespace in sub_type)
     0x52: 16,  # ARRAY_ATARRAY
@@ -106,7 +121,17 @@ PRIMITIVE_SIZES: Dict[int, int] = {
     0x61: 2,   # ENUM16
     0x62: 4,   # ENUM32
     0x71: 24,  # MAP_ATBINARYMAP
+    0x73: 16,  # MAP_ATHASHMAP (open-addressed)
     0x75: 16,  # MAP_ATFLATHASHMAP (Swiss-table)
+    0x76: 16,  # SET_ATHASHSET (open-addressed)
+    0x77: 16,  # SET_ATFLATHASHSET (Swiss-table)
+}
+
+_BITSET_WORD_BITS: Dict[int, int] = {
+    0x63: 8,
+    0x64: 16,
+    0x65: 32,
+    0x68: 64,
 }
 
 ANON_MEMBER_HASH = 0x00000100
@@ -428,25 +453,33 @@ class PsoDecoder:
         if t == 0x05:  # STRUCT
             sub = self.pso.structs.get(mem.referent_hash)
             return sub.size if sub else 0
-        if t == 0x65:  # BITSET (uint32-word aligned)
-            num_bits = mem.flags if mem.flags > 0 else 32
-            return ((num_bits + 31) // 32) * 4
+        if t == 0x40:  # STRING_MEMBER (inline char[N])
+            return mem.referent_hash
+        if t in _BITSET_WORD_BITS:  # BITSET8 / BITSET16 / BITSET32 / BITSET64
+            wb = _BITSET_WORD_BITS[t]
+            num_bits = mem.flags if mem.flags > 0 else wb
+            return ((num_bits + wb - 1) // wb) * (wb // 8)
         if t == 0x50:  # ARRAY_MEMBER (T[N])
             elem = sd.members[mem.flags]
             return self.member_size(sd, elem) * mem.referent_hash
         if t == 0x53:  # ARRAY_ATFIXEDARRAY (T[N] + uint32 count + 4B pad)
             elem = sd.members[mem.flags]
             return self.member_size(sd, elem) * mem.referent_hash + 8
+        if t == 0x54:  # ARRAY_ATFIXEDVECTOR (uint32 cap + uint32 count + T[N])
+            elem = sd.members[mem.flags]
+            return 8 + self.member_size(sd, elem) * mem.referent_hash
         return 0
 
     def _referenced_helper_indices(self, sd: PsoStructDef) -> set:
         refs = set()
         for m in sd.members:
-            if m.type_id in (0x50, 0x52, 0x53, 0x5C):
+            if m.type_id in (0x50, 0x52, 0x53, 0x54, 0x5C):
                 refs.add(m.flags)
-            elif m.type_id in (0x71, 0x73, 0x75, 0x76, 0x77):
+            elif m.type_id in (0x71, 0x73, 0x75):
                 refs.add(m.referent_hash & 0xFFFF)
                 refs.add((m.referent_hash >> 16) & 0xFFFF)
+            elif m.type_id in (0x76, 0x77):
+                refs.add(m.referent_hash & 0xFFFF)
         return refs
 
     def decode_root(self) -> Any:
@@ -539,6 +572,20 @@ class PsoDecoder:
             val = struct.unpack_from("<Q", buf, off)[0]
             return {"guid_ref": h64(val)}
 
+        if t == 0x0C:  # HASH64_REF (8-byte hash/type reference)
+            return h64(struct.unpack_from("<Q", buf, off)[0])
+
+        if t == 0x0D:  # GUID128 (16-byte little-endian GUID / 128-bit ID)
+            return str(uuid.UUID(bytes_le=buf[off : off + 16]))
+
+        if t == 0x40:  # STRING_MEMBER (inline fixed char[N])
+            n = mem.referent_hash
+            raw_s = buf[off : off + n]
+            nul = raw_s.find(b"\x00")
+            if nul != -1:
+                raw_s = raw_s[:nul]
+            return raw_s.decode("utf-8", errors="replace")
+
         if t == 0x42:  # STRING_POINTER64
             sid = struct.unpack_from("<Q", buf, off)[0]
             if sid == 0:
@@ -551,7 +598,23 @@ class PsoDecoder:
             raw_s = blk.data[boff:] if end == -1 else blk.data[boff:end]
             return raw_s.decode("utf-8", errors="replace")
 
-        if t == 0x4A:  # ATFINALHASHSTRING
+        if t == 0x44:  # STRING_ATSTRING (16-byte SSO atString)
+            b15 = buf[off + 15]
+            if b15 & 0x80:
+                slen = b15 & 0x7F
+                if slen > 15:
+                    raise ValueError(f"STRING_ATSTRING inline length {slen} > 15")
+                return buf[off : off + slen].decode("utf-8", errors="replace")
+            sid, slen, _scap, _sflg = struct.unpack_from("<QHHI", buf, off)
+            if sid == 0 or slen == 0:
+                return ""
+            bid, boff = decode_struct_id(sid)
+            blk = self.pso.blocks.get(bid)
+            if blk is None or boff + slen > len(blk.data):
+                raise ValueError(f"STRING_ATSTRING out of bounds: bid={bid} off={boff} len={slen}")
+            return blk.data[boff : boff + slen].decode("utf-8", errors="replace")
+
+        if t in (0x4A, 0x4B):  # ATFINALHASHSTRING / ATNONFINALHASHSTRING
             return h32(struct.unpack_from("<I", buf, off)[0])
 
         if t == 0x4D:  # ATHASHSTRING32 (namespaced)
@@ -574,6 +637,15 @@ class PsoDecoder:
             if count > max_count:
                 raise ValueError(f"ATFIXEDARRAY count {count} > max {max_count}")
             return [self.decode_member(sd, elem, buf, off + i * esz, depth + 1) for i in range(count)]
+
+        if t == 0x54:  # ARRAY_ATFIXEDVECTOR (uint32 cap + uint32 count + T[N])
+            elem = sd.members[mem.flags]
+            esz = self.member_size(sd, elem)
+            max_count = mem.referent_hash
+            _cap, count = struct.unpack_from("<II", buf, off)
+            if count > max_count:
+                raise ValueError(f"ATFIXEDVECTOR count {count} > max {max_count}")
+            return [self.decode_member(sd, elem, buf, off + 8 + i * esz, depth + 1) for i in range(count)]
 
         if t == 0x52:  # ARRAY_ATARRAY: u64 sid, u16 count, u16 cap, u32 pad
             sid, count, _cap = struct.unpack_from("<QHH", buf, off)
@@ -611,14 +683,16 @@ class PsoDecoder:
                 return {"value": val, "hash": h32(ed.value_to_hash[val])}
             return val
 
-        if t == 0x65:  # BITSET (uint32-word aligned)
-            num_bits = mem.flags if mem.flags > 0 else 32
-            n_words = (num_bits + 31) // 32
-            words = struct.unpack_from(f"<{n_words}I", buf, off)
+        if t in _BITSET_WORD_BITS:  # BITSET8 / BITSET16 / BITSET32 / BITSET64
+            wb = _BITSET_WORD_BITS[t]
+            wfmt = {8: "B", 16: "H", 32: "I", 64: "Q"}[wb]
+            num_bits = mem.flags if mem.flags > 0 else wb
+            n_words = (num_bits + wb - 1) // wb
+            words = struct.unpack_from(f"<{n_words}{wfmt}", buf, off)
             ed = self.pso.enums.get(mem.referent_hash)
             bits = []
             for bit_idx in range(num_bits):
-                if (words[bit_idx // 32] >> (bit_idx % 32)) & 1:
+                if (words[bit_idx // wb] >> (bit_idx % wb)) & 1:
                     if ed and bit_idx in ed.value_to_hash:
                         bits.append(f"{bit_idx}:{h32(ed.value_to_hash[bit_idx])}")
                     else:
@@ -653,21 +727,75 @@ class PsoDecoder:
                 for i in range(count)
             ]
 
-        if t == 0x75:  # MAP_ATFLATHASHMAP (Swiss-table): u32 num_groups, u32 count, u64 sid
+        if t == 0x73:  # MAP_ATHASHMAP (open-addressed): u32 cap, u32 count, u64 sid
+            cap, count, sid = struct.unpack_from("<IIQ", buf, off)
+            if count == 0 or sid == 0 or cap == 0:
+                return []
+            bid, boff = decode_struct_id(sid)
+            blk = self.pso.blocks.get(bid)
+            if blk is None:
+                raise ValueError(f"ATHASHMAP invalid block id {bid}")
+            entry_sd = self.pso.structs.get(blk.struct_hash)
+            if entry_sd is not None:
+                km = entry_sd.members[0]
+                ksz = self.member_size(entry_sd, km)
+                items = []
+                for slot in range(cap):
+                    ebase = boff + slot * entry_sd.size
+                    if any(blk.data[ebase + km.offset : ebase + km.offset + ksz]):
+                        items.append(self.decode_struct(entry_sd, blk.data, ebase, depth + 1))
+                return items
+            km = sd.members[mem.referent_hash & 0xFFFF]
+            vm = sd.members[(mem.referent_hash >> 16) & 0xFFFF]
+            ksz = self.member_size(sd, km)
+            vsz = self.member_size(sd, vm)
+            esz = ksz + vsz
+            items = []
+            for slot in range(cap):
+                ebase = boff + slot * esz
+                if any(blk.data[ebase : ebase + ksz]):
+                    items.append(
+                        {
+                            "key": self.decode_member(sd, km, blk.data, ebase, depth + 1),
+                            "value": self.decode_member(sd, vm, blk.data, ebase + ksz, depth + 1),
+                        }
+                    )
+            return items
+
+        if t == 0x76:  # SET_ATHASHSET (open-addressed): u32 cap, u32 count, u64 sid
+            cap, count, sid = struct.unpack_from("<IIQ", buf, off)
+            if count == 0 or sid == 0 or cap == 0:
+                return []
+            bid, boff = decode_struct_id(sid)
+            blk = self.pso.blocks.get(bid)
+            if blk is None:
+                raise ValueError(f"ATHASHSET invalid block id {bid}")
+            km = sd.members[mem.referent_hash & 0xFFFF]
+            ksz = self.member_size(sd, km)
+            if ksz == 0:
+                raise ValueError(f"ATHASHSET zero element size for type 0x{km.type_id:02X}")
+            items = []
+            for slot in range(cap):
+                ebase = boff + slot * ksz
+                if any(blk.data[ebase : ebase + ksz]):
+                    items.append(self.decode_member(sd, km, blk.data, ebase, depth + 1))
+            return items
+
+        if t in (0x75, 0x77):  # MAP_ATFLATHASHMAP / SET_ATFLATHASHSET (Swiss-table): u32 num_groups, u32 count, u64 sid
             num_groups, count, sid = struct.unpack_from("<IIQ", buf, off)
             if count == 0 or sid == 0 or num_groups == 0:
                 return []
             bid, boff = decode_struct_id(sid)
             blk = self.pso.blocks.get(bid)
             if blk is None:
-                raise ValueError(f"ATFLATHASHMAP invalid block id {bid}")
+                raise ValueError(f"ATFLATHASH invalid block id {bid}")
             grp_sd = self.pso.structs.get(blk.struct_hash)
             if grp_sd is None:
-                raise ValueError(f"ATFLATHASHMAP missing group struct {h32(blk.struct_hash)}")
+                raise ValueError(f"ATFLATHASH missing group struct {h32(blk.struct_hash)}")
             # Group layout: 16 control bytes (0x80 = empty, <0x80 = occupied) + 16 entries
             entries_mem = grp_sd.members[3]
             elem_mem = grp_sd.members[entries_mem.flags]
-            entry_sd = self.pso.structs.get(elem_mem.referent_hash)
+            entry_sd = self.pso.structs.get(elem_mem.referent_hash) if elem_mem.type_id == 0x05 else None
             items = []
             for g in range(num_groups):
                 gbase = boff + g * grp_sd.size

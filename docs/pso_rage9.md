@@ -148,7 +148,7 @@ len(LSCH_payload) == num_structs * 32 + sum(struct[i].num_members) * 16
 
 ### RAGE 9 `psoType` Field Type Table
 
-All 22 `(type_id, sub_type)` pairs empirically verified in `data.rpf`, `levels.rpf`, and `anim.rpf`:
+All 44 `type_id` values empirically observed and decoded with **0 unknown hits** across `data.rpf` (full), `script.rpf` (full), `pack\story000\story000_script.rpf` (full), `anim.rpf`, `levels.rpf`, and `packs.rpf` (types whose exact C++ class name is inferred rather than string-confirmed are labeled **Hypothesis:**):
 
 | `type_id` | `sub_type` | Name | Size (B) | Binary Layout in `PSIN` |
 | :---: | :---: | :--- | :---: | :--- |
@@ -156,10 +156,17 @@ All 22 `(type_id, sub_type)` pairs empirically verified in `data.rpf`, `levels.r
 | `0x05` | `0x00` | `STRUCT` | `S.size` | Inline embedded struct (`referent_hash` = struct hash in `LSCH`) |
 | `0x07` | `0x00` | `POINTER64` | 8 | `uint64 psoStructId` (`0` = NULL; target struct type comes from `blocks[bid].struct_hash`) |
 | `0x08` | `0x00` | `GUID_REF` | 8 | `uint64` global ID handle/hash (100% correlated with non-empty `LGID` section) |
-| `0x11` | `0x00` | `U8` | 1 | `uint8` (used e.g. for Swiss-table control bytes in `0x75`) |
+| `0x0C` | `0x00` | `HASH64_REF` | 8 | `uint64_le` (all 51/51 hits in `data.rpf` hold a 32-bit hash in low 4B and `0` in high 4B; **Hypothesis:** serialized `parStructure*` / 64-bit type-hash slot) |
+| `0x0D` | `0x00` | `GUID128` | 16 | 16-byte little-endian GUID / 128-bit ID (`uuid.UUID(bytes_le=...)`; RFC 4122 UUIDv4 in `data.rpf`, 128-bit ID in `story000_script.rpf`; **Hypothesis:** `atGuid`) |
+| `0x10` | `0x00` | `S8` | 1 | `int8` |
+| `0x11` | `0x00` | `U8` | 1 | `uint8` (used e.g. for Swiss-table control bytes in `0x75`/`0x77`) |
+| `0x12` | `0x00` | `S16` | 2 | `int16_le` |
 | `0x13` | `0x00` | `U16` | 2 | `uint16_le` |
 | `0x14` | `0x00` | `S32` | 4 | `int32_le` (signed) |
 | `0x15` | `0x00` | `U32` | 4 | `uint32_le` (unsigned) |
+| `0x16` | `0x00` | `S64` | 8 | `int64_le` |
+| `0x17` | `0x00` | `U64` | 8 | `uint64_le` |
+| `0x20` | `0x00` | `FLOAT16` | 2 | IEEE 754 binary16 `float16_le` |
 | `0x21` | `0x00` | `FLOAT` | 4 | IEEE 754 `float32_le` |
 | `0x30` | `0x00` | `VEC2V` | 8 | 2 × `float32_le` |
 | `0x31` | `0x00` | `VEC3V` | 16 | 4 × `float32_le` (16-byte SIMD vector) |
@@ -167,26 +174,43 @@ All 22 `(type_id, sub_type)` pairs empirically verified in `data.rpf`, `levels.r
 | `0x33` | `0x00` | `VEC3V_ALT` | 16 | 4 × `float32_le` (16-byte SIMD vector) |
 | `0x34` | `0x00` | `VEC4V` | 16 | 4 × `float32_le` (16-byte SIMD vector) |
 | `0x36` | `0x00` | `MAT34V` | 64 | 16 × `float32_le` (4 × 16-byte `Vec3V` rows, 64 bytes) |
+| `0x40` | `0x00` | `STRING_MEMBER` | `N` | Inline fixed-size NUL-terminated `char[N]` (`referent_hash` = `N`) |
 | `0x42` | `0x00` | `STRING_POINTER64` | 8 | `uint64 psoStructId` pointing to NUL-terminated UTF-8/ASCII string in a `PSIN` char block (`hash=0x10`) |
+| `0x44` | `0x00` | `STRING_ATSTRING` | 16 | 16-byte Small-String-Optimized (SSO) `atString` (see below) |
 | `0x4A` | `0x00` | `ATFINALHASHSTRING` | 4 | `uint32_le` Jenkins hash |
-| `0x4D` | `0x12` | `ATHASHSTRING32` | 4 | `uint32_le` hash in string namespace `sub_type` (`0x12`) |
-| `0x4F` | `0x0F` | `ATHASHSTRING64` | 8 | `uint64_le` hash in string namespace `sub_type` (`0x0F`) |
+| `0x4B` | `0x00` | `ATNONFINALHASHSTRING` | 4 | `uint32_le` hash (**Hypothesis:** `atHashValue` / non-final 32-bit hash string) |
+| `0x4D` | `0x12` | `ATHASHSTRING32` | 4 | `uint32_le` hash in string namespace `sub_type` |
+| `0x4F` | `0x0F` | `ATHASHSTRING64` | 8 | `uint64_le` hash in string namespace `sub_type` |
 | `0x50` | `0x00` | `ARRAY_MEMBER` | `N * esz` | Fixed C array `T[N]` inline (`flags` = element member index, `referent_hash` = `N`) |
 | `0x52` | `0x00` | `ARRAY_ATARRAY` | 16 | `uint64 psoStructId`, `uint16 count`, `uint16 capacity`, `uint32 pad` (`flags` = element member index) |
 | `0x53` | `0x00` | `ARRAY_ATFIXEDARRAY` | `N * esz + 8` | Inline `T[N]` followed by `uint32 count`, `uint32 pad` (`flags` = elem index, `referent_hash` = `N`) |
+| `0x54` | `0x00` | `ARRAY_ATFIXEDVECTOR` | `8 + N * esz` | Header-first fixed array: `uint32 capacity` (`= N`), `uint32 count`, followed by inline `T[N]` (`flags` = elem index, `referent_hash` = `N`; **Hypothesis:** `atFixedVector` / `atFixedArray` variant) |
 | `0x5C` | `0x00` | `ARRAY_ATVECTOR` | 16 | `uint32 count`, `uint32 capacity`, `uint64 psoStructId` (`flags` = element member index) |
+| `0x60` | `0x00` | `ENUM8` | 1 | `int8` enum value (`referent_hash` = enum hash in `LENM`) |
 | `0x62` | `0x00` | `ENUM32` | 4 | `int32_le` enum value (`referent_hash` = enum hash in `LENM`) |
-| `0x65` | `0x00` | `BITSET` | `ceil(bits/32)*4` | `uint32_le` bitmask words (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
+| `0x63` | `0x00` | `BITSET8` | `ceil(bits/8)` | `uint8` bitmask bytes (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
+| `0x64` | `0x00` | `BITSET16` | `ceil(bits/16)*2` | `uint16_le` bitmask words (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
+| `0x65` | `0x00` | `BITSET32` | `ceil(bits/32)*4` | `uint32_le` bitmask words (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
+| `0x68` | `0x00` | `BITSET64` | `ceil(bits/64)*8` | `uint64_le` bitmask words (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
 | `0x71` | `0x00` | `MAP_ATBINARYMAP` | 24 | `uint64 sorted`, `uint64 psoStructId`, `uint16 count`, `uint16 capacity`, `uint32 pad` (`referent_hash` = `(val_idx << 16) \| key_idx`) |
-| `0x75` | `0x00` | `MAP_ATFLATHASHMAP` | 16 | Swiss-table flat hash map: `uint32 num_groups`, `uint32 count`, `uint64 psoStructId` (new in RAGE 9) |
+| `0x73` | `0x00` | `MAP_ATHASHMAP` | 16 | Open-addressed hash map: `uint32 capacity`, `uint32 count`, `uint64 psoStructId` (`referent_hash` = `(val_idx << 16) \| key_idx`) |
+| `0x75` | `0x00` | `MAP_ATFLATHASHMAP` | 16 | Swiss-table flat hash map: `uint32 num_groups`, `uint32 count`, `uint64 psoStructId` (`referent_hash` = `(val_idx << 16) \| key_idx`) |
+| `0x76` | `0x00` | `SET_ATHASHSET` | 16 | Open-addressed hash set: `uint32 capacity`, `uint32 count`, `uint64 psoStructId` (`referent_hash` = `key_idx` in low 16 bits) |
+| `0x77` | `0x00` | `SET_ATFLATHASHSET` | 16 | Swiss-table flat hash set: `uint32 num_groups`, `uint32 count`, `uint64 psoStructId` (`referent_hash` = `key_idx` in low 16 bits) |
 
-Map types `0x73`, `0x76`, and `0x77` (16-byte headers observed rarely in `data.rpf`) also pack `(val_idx << 16) | key_idx` into `referent_hash` referencing anonymous (`0x00000100`) helper members, which decoders must skip when iterating real struct fields.
+#### RAGE 9 SSO `STRING_ATSTRING` (`0x44`)
 
-#### RAGE 9 Swiss-Table `MAP_ATFLATHASHMAP` (`0x75`)
+Always **16 bytes** (`PRIMITIVE_SIZES[0x44] = 16`). Byte `+0x0F` selects inline small-string optimization vs heap-backed `PSIN` storage:
+- **Inline SSO (`buf[+0x0F] & 0x80 != 0`)**: string length `L = buf[+0x0F] & 0x7F` (`0..14`), stored inline at `buf[+0x00 : +0x00 + L]` (verified e.g. in `packs.rpf @ 0x08A49040` `blk#1`: `"pedprofiletags\x00\x8E"`, `"pickups\x00...\x87"`).
+- **Heap-backed (`buf[+0x0F] & 0x80 == 0`)**: `<QHHI` (`uint64 psoStructId`, `uint16 length`, `uint16 capacity`, `uint32 flags` = `1`). If `sid == 0` or `length == 0`, the string is empty (`""`); otherwise `sid` points to `length` UTF-8 bytes in a `PSIN` char block (`hash=0x10`).
 
-Observed in `anim.rpf @ 0x00006000` and 262 schema members across `data.rpf`: the 16-byte header is `<IIQ` (`uint32 num_groups`, `uint32 count`, `uint64 psoStructId`). The `psoStructId` points to a `PSIN` block of `num_groups` groups, where each group is a synthetic `LSCH` struct (`0x00000101` / `0x00000103` / etc.) containing:
-- `uint8 control[16]` (`type=0x50` of `0x11`): `0x80` = empty slot, `0x00..0x7F` = occupied slot (H2 hash tag)
-- `Entry entries[16]` (`type=0x50` of `0x05`): 16 key/value entry structs (`0x00000100` / `0x00000102` / etc.).
+#### RAGE 9 Hash Maps & Sets (`0x73`, `0x75`, `0x76`, `0x77`)
+
+- **Open-addressed (`0x73` `MAP_ATHASHMAP`, `0x76` `SET_ATHASHSET`)**: 16-byte header `<IIQ` (`uint32 capacity`, `uint32 count`, `uint64 psoStructId`). `psoStructId` points to a contiguous array of `capacity` slots (entry structs for `0x73`, raw key elements for `0x76`). Empty slots have all-zero key bytes; across all verified instances in `data.rpf` (27/27) and `packs.rpf` (10/10), the number of non-zero key slots equals `count` exactly.
+- **Swiss-table (`0x75` `MAP_ATFLATHASHMAP`, `0x77` `SET_ATFLATHASHSET`)**: 16-byte header `<IIQ` (`uint32 num_groups`, `uint32 count`, `uint64 psoStructId`). `psoStructId` points to `num_groups` synthetic group structs (`0x00000100` / `0x00000101` / etc.) containing:
+  - `uint8 control[16]` (`type=0x50` of `0x11`): `0x80` = empty slot, `0x00..0x7F` = occupied slot (H2 hash tag)
+  - `Entry entries[16]` (`type=0x50` of `0x05` for `0x75` maps, or `type=0x50` of the key type such as `0x4F` for `0x77` sets).
+- **Helper-member ownership**: Maps (`0x71`, `0x73`, `0x75`) pack `(val_idx << 16) | key_idx` into `referent_hash`, while sets (`0x76`, `0x77`) store only `key_idx` in the low 16 bits (high 16 bits are `0`). Decoders must only mark `key_idx` as a skipped anonymous (`0x00000100`) helper for `0x76`/`0x77`, not index `0`.
 
 ---
 
@@ -315,21 +339,32 @@ python -B tools/pso_decode.py verify data.rpf --max-mb 0 --limit 0
 
 - **2,081 / 2,081 RAGE 9 PSOs passed (100.00%)** (`2,081 / 2,135` total zlib-wrapped PSOs; the remaining **54** are legacy big-endian `PMAP`/`PSCH` PSOs documented in [pso_legacy_psch.md](pso_legacy_psch.md), which fail `parse_pso_bytes` with `Missing required section LSCH`):
   - **44,672** schema structs, **291,558** schema members, **13,540** schema enums parsed with exact byte accounting across all 7 sections (`PSIN`, `LSCH`, `LENM`, `LSNS`, `LGID`, `LRSC`, `CHKS`).
-  - **376,743** struct instances and **2,119,470** fields recursively decoded into valid JSON with **0 RAGE 9 decode errors**.
+  - **377,560** struct instances and **2,122,147** fields recursively decoded into valid JSON with **`Unknown types hit: None`** and **0 RAGE 9 decode errors**.
 
-#### Bounded multi-archive sample
+#### Full `script.rpf` + `pack\story000\story000_script.rpf` sweep
 
 ```powershell
-python -B tools/pso_decode.py verify data.rpf levels.rpf anim.rpf --max-mb 128 --limit 500
+python -B tools/pso_decode.py verify script.rpf pack\story000\story000_script.rpf --max-mb 0 --limit 0
 ```
 
-- **507 / 507 PSOs passed (100.00% pass rate)** across `data.rpf` (500/500), `levels.rpf` (6/6), and `anim.rpf` (1/1):
-  - **24,954** schema structs, **157,870** schema members, **7,304** schema enums parsed with exact byte accounting across all 7 sections (`PSIN`, `LSCH`, `LENM`, `LSNS`, `LGID`, `LRSC`, `CHKS`).
-  - **140,580** struct instances and **560,764** fields recursively decoded into valid JSON with **0 unknown field types** and **0 errors**.
+- **3,127 / 3,127 RAGE 9 PSOs passed (100.00%)** (`1,009 / 1,009` in `script.rpf`, `2,118 / 2,118` in `story000_script.rpf`):
+  - **56,817** schema structs, **479,319** schema members, **9,305** schema enums.
+  - **558,051** struct instances and **2,010,890** fields recursively decoded into valid JSON with **`Unknown types hit: None`** and **0 errors**.
+
+#### Bounded multi-archive sample (`anim.rpf`, `levels.rpf`, `packs.rpf`)
+
+```powershell
+python -B tools/pso_decode.py verify anim.rpf levels.rpf packs.rpf --max-mb 256 --limit 500
+```
+
+- **441 / 441 RAGE 9 PSOs passed (100.00%)** across `anim.rpf` (1/1), `levels.rpf` (6/6), and `packs.rpf` (434/434):
+  - **4,043** schema structs, **40,770** schema members, **1,211** schema enums.
+  - **24,638** struct instances and **132,610** fields recursively decoded into valid JSON with **`Unknown types hit: None`** and **0 errors**.
 
 ---
 
 ## 10. Open Questions
 
-- **Rare `psoType` IDs in full `data.rpf`**: Across all 2,081 RAGE 9 PSOs in `data.rpf`, 11 rare `psoType` IDs are decoded via the fallback raw-8-byte stub (`0x0C`, `0x0D`, `0x40` `STRING_MEMBER`, `0x44`, `0x4B`, `0x63`, `0x64`, `0x68`, `0x73`, `0x76`, `0x77`). Characterizing their exact binary layouts (especially the 16-byte map variants `0x73`/`0x76`/`0x77` and string variants `0x40`/`0x44`/`0x4B`) is left for follow-up work.
+- **Exact C++ class names for rare `psoType` IDs**: Binary layouts are empirically verified for `0x0C` (8B hash/type ref), `0x0D` (16B GUID/128-bit ID), `0x4B` (4B hash), and `0x54` (header-first fixed array), but their exact RAGE 9 C++ type names (`parStructure*` / `atGuid` / `atHashValue` / `atFixedVector`) are hypotheses pending further schema name correlation.
 - **Exact distinction between `0x31` (`VEC3V`) and `0x33` (`VEC3V_ALT`)**: Both are 16-byte 4-float SIMD vectors; distinguishing their semantic C++ types (e.g. `Vec3V` vs `QuatV` or color/direction subtype) requires further schema correlation.
+- **Unscanned regions of multi-GB archives**: Full sweeps of `packs.rpf` (4.8 GB), `anim.rpf` (4.4 GB), and `levels.rpf` (76 GB) beyond the first 256 MiB may reveal additional rare `psoType` IDs (e.g., `0x22` `DOUBLE` or `0x61` `ENUM16`, which are already implemented in `pso_decode.py` but not yet hit in the verified subsets).

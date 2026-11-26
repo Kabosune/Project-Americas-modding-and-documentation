@@ -1,6 +1,6 @@
 # GTA VI (RAGE 9) World Asset Cross-Link Pipeline & `RDS5`/`ETPF` Directory Specification
 
-End-to-end binary linkage specification connecting GTA VI world placements (`.ymap`), archetype definitions (`.ytyp`), renderable drawables (`.ydr`), and tiled streaming textures (`.ttpf` `RDS5`/`ETPF`), verified strictly against unencrypted RPF9 and TTDB assets in `d:\Games\GTA6` (zero executables or DLLs touched).
+End-to-end binary linkage specification connecting GTA VI world placements (`.ymap`), archetype definitions (`.ytyp`), renderable drawables (`.ydr`), and tiled streaming textures (`.ttpf` `RDS5`/`ETPF`), verified strictly against unencrypted RPF9 and TTDB assets in `D:\Games\GTA6` (zero executables or DLLs touched).
 
 Companion CLI tool: [tools/world_linker.py](../tools/world_linker.py).
 
@@ -21,32 +21,34 @@ flowchart LR
 
 ## 2. `RDS5` / `ETPF` (`.ttpf`) Directory, Sharding & Streaming Mip Headers
 
-Across all **57 `.ttpf` files** (`46` in `data\ttdb\**` + `11` in `pack\*\data\ttdb\**`), totaling **57.94 GiB** on disk (`141.18 GiB` uncompressed, **1,026,890 `RDS5` chunks**, **357,115 textures**, **357,067 unique `atHash64` keys**):
+Across all **57 `.ttpf` files** (`46` in `data\ttdb\**` + `11` in `pack\*\data\ttdb\**`), totaling **57.94 GiB** on disk (`62,217,061,888 B`), **141.18 GiB** uncompressed (`151,591,378,944 B`), **1,026,890 `RDS5` chunks**, **357,115 textures**, and **357,067 unique `atHash64` keys**:
 
 ### 2.1 `ETPF` Hash Algorithm, 1:1 Parallel Ordering & Sharding Rule
 
 1. **Hash Algorithm (`hashes_sorted[N]`):**
    - Empirically verified as **`atHash64(name) = MurmurHash3_x64_128(name.lower().encode("utf-8"), seed=0).h1`** (same algorithm as PSO `0x4F` `ATHASHSTRING64`).
-   - Verified via **669** exact plaintext string matches from harvested XML/shader/texture identifiers (e.g., `INFO_MRSH` → `0x003AB1B4158C824D` at `ttdb_graphics.ttpf[0]`, `AD_SCOO` → `0x0074FB2A5C064239` at `ttdb_graphics.ttpf[1]`) and **26,223+** exact 64-bit hits from `.ydr` shader `grcTextureReference` tables.
+   - Verified via exact plaintext lookups (`INFO_MRSH` → `0x003AB1B4158C824D` at `ttdb_graphics.ttpf[0]`, `AD_SCOO` → `0x0074FB2A5C064239` at `ttdb_graphics.ttpf[1]`) and **26,223** exact 64-bit hits from `.ydr` shader `grcTextureReference` tables (`22,761` in `shared_minigame000.rpf` + `3,462` in the 120-region `levels.rpf` sample).
 2. **1:1 Parallel Layout (`TextureDesc[i]` ↔ `hashes_sorted[i]`):**
-   - `hashes_sorted[N]` at `ETPF + 0x10 + 16*N` is **strictly ascending in 57 / 57 `.ttpf` files**, enabling direct $O(\log N)$ binary search.
-   - The TTDB compiler sorts textures by `atHash64` *before* packing pages into the `RDS5` stream, so `TextureDesc[i].page_offset` is monotonically increasing and index `i` maps directly 1:1 to `TextureDesc[i]` and `hashes_secondary[i]`.
+   - `hashes_sorted[N]` at `ETPF + 0x10 + 16*N` is **strictly ascending in `57 / 57` `.ttpf` files**, enabling direct $O(\log N)$ binary search.
+   - `TextureDesc[i].page_offset` is **strictly increasing in `57 / 57` `.ttpf` files**, so index `i` maps directly 1:1 across `TextureDesc[i]`, `hashes_sorted[i]`, and `hashes_secondary[i]`.
 3. **Deterministic File Sharding (`36 / 36` Sharded Files = 100.0% Exact):**
    - Every multi-shard database named `<base>_<k>_<mask>.ttpf` (e.g., `ttdb_maps_0_7.ttpf..ttdb_maps_7_7.ttpf`, `ttdb_terrain_0_7.ttpf..7_7.ttpf`, `ttdb_interiors_0_3.ttpf..3_3.ttpf`, `ttdb_terrain_image_based_0_1.ttpf..1_1.ttpf`) shards strictly by the low bits of `atHash64`:
      ```text
      shard_index = atHash64 & shard_mask    # verified 0 mismatches across 36/36 sharded files
      ```
 4. **Trailing `extra_blob[E]` (`ETPF + 0x10 + 32*N`):**
-   - Always 16-byte aligned (`E % 16 == 0` in 57/57 files) and zero-padded to the 4 KB boundary before `RDS5` chunk 0.
-   - Average size per texture (`E / N`) ranges from `16.0 B` (`platform.ttpf`, `N=1, E=16`) and `18.68 B` (`ttdb_graphics.ttpf`, short UI/ad names) to `30.58 B` (`ttdb_maps_0_7.ttpf`) and `47.47 B` (`decorations_0_3.ttpf`, long ped decoration names) with uniform high entropy — consistent with a 16-byte block-encrypted string/metadata table (not needed for hash lookup or pixel extraction).
+   - Always 16-byte aligned (`E % 16 == 0` in `57 / 57` files) and zero-padded up to `RDS5` chunk 0 (`57 / 57` files; chunk 0 is 256-byte aligned in `57 / 57` files and 4 KB aligned relative to `etpf_offset` in `55 / 57` files).
+   - Average size per texture (`E / N`) ranges from `16.00 B` (`platform.ttpf`, `N=1, E=16`) and `18.68 B` (`ttdb_graphics.ttpf`, `N=912, E=17,040`) to `30.57 B` (`ttdb_maps_0_7.ttpf`, `N=17,773, E=543,408`) and `47.47 B` (`decorations_0_3.ttpf`, `N=1,742, E=82,688`).
+   - **Hypothesis:** `extra_blob[E]` is a 16-byte block-encrypted string/metadata table (not needed for hash lookup or pixel extraction).
 
 ### 2.2 Hex-Backed `ETPF` & `RDS5` Mip/Tile Chunk Mapping
 
-Every texture in `ETPF` starts on an **exact `RDS5` chunk boundary** (`0` unaligned starts across all `17,773` textures in `ttdb_maps_0_7.ttpf` and all `912` textures in `ttdb_graphics.ttpf`).
+Every texture in `ETPF` starts on an **exact `RDS5` chunk boundary** (`357,115 / 357,115` textures aligned, `0` unaligned starts across all `57` `.ttpf` files).
 
 For a texture at `[page_offset .. page_offset + page_span)`:
 - Binary-searching `RDS5` chunk table entries on `uncomp_page = (q >> 30) & 0x3FFFFF` yields the exact chunk sequence `[c_0, c_1, ..., c_m]` stored **smallest mip-tail first** and **full-resolution mip 0 last**.
-- For 2D textures, `len(chunks) - 1 == streaming_mip_count` (`d1[2:0]`). For 2D arrays / 3D volumes (`dim_type` `3` or `5`, `tile_mode == 0`), each 64 KB slice occupies its own 16-page chunk (e.g., `ttdb_graphics.ttpf[78]`, `256×256` BC5 64-slice volume → `64 × 16p = 1,024p`).
+- For 2D textures (`dim_type == 1`) with `mips > 1`, `len(chunks) - 1 == streaming_mip_count` (`d1[2:0]`) holds for **303,629 / 303,727** (`99.97%`) textures across all 57 `.ttpf` files; single-mip (`mips == 1`) 2D textures occupy 1 chunk in `10,818 / 52,675` cases and multiple chunks when larger.
+- For 2D arrays / 3D volumes (`dim_type` `3` or `5`, `tile_mode == 0`), data is packed into 16-page (64 KB) chunks (e.g., `ttdb_graphics.ttpf[78]`, `256×256×16` `BC5_UNORM` `2D_ARRAY`, `dim_type=5`, `tile_mode=0` → `64 × 16p = 1,024p`).
 
 #### Concrete Hex-Verified Lookup Examples
 
@@ -63,7 +65,7 @@ For a texture at `[page_offset .. page_offset + page_span)`:
 
 ### 3.1 `.ymap` (`CMapData`, `0xD3593FA6`) → `.ytyp` (`CMapTypes`, `0xD98BB561`)
 
-Both `.ymap` and `.ytyp` are stored as paged-zlib `0DRP` (`PRD0`) resources in `levels.rpf` and pack world RPFs (`shared_minigame000.rpf`, `story000.rpf`). Note that `data.rpf` contains `0` `CMapTypes` / `CMapData` (`11,859` other `0DRP` resources, primarily localization tables).
+Both `.ymap` and `.ytyp` are stored as paged-zlib `0DRP` (`PRD0`) resources in `levels.rpf` and pack world RPFs (`shared_minigame000.rpf`, `story000.rpf`). Note that `data.rpf` contains `0` `CMapTypes` / `CMapData` (`11,901` other `0DRP` resources).
 
 - **`CMapData` (`0xD3593FA6`, 1,120 B):**
   - `+0x008`: `name` (`uint32` `atStringHash`), `+0x010`: `h64` (`uint64` `atHash64`)
@@ -85,12 +87,12 @@ Both `.ymap` and `.ytyp` are stored as paged-zlib `0DRP` (`PRD0`) resources in `
 - **`CBaseArchetypeDef` (`0x82D6FC83`, 184 B):**
   - **`+0x008`: `asset_h64` (`uint64` `atHash64(stem)`)** — matches `rmcDrawable` name stem (`*.#dr` without `.#dr`)
   - `+0x010`: `txd_h64` (`uint64`, `ns=0x02`), `+0x018`: `dd_h64` (`uint64`, `ns=0x06`), `+0x020`: `phys_h64` (`uint64`, `ns=0x03`)
-  - `+0x038`: `lodDist` (`float`), **`+0x040/+0x04C`: `bbMin/bbMax` (`float[3]`)** — matches `rmcDrawable +0x30/+0x40` to `< 0.0005 m`
+  - `+0x038`: `lodDist` (`float`), **`+0x040/+0x04C`: `bbMin/bbMax` (`float[3]`)** — matches `rmcDrawable +0x30/+0x40` to `< 0.0005 m` for `733 / 820` (`89.4%`, median `0.00021 m`) matched pairs in `shared_minigame000.rpf`
   - **`+0x078`: `name32` (`uint32` `atStringHash(stem)`)**, `+0x084`: `assetType` (`1`=Fragment, `2`=Drawable, `3`=DrawableDict), `+0x088`: `assetName32`
 
 ### 3.3 `.ydr` (`rmcDrawable`) → `.ttpf` (`RDS5`/`ETPF`) Texture Bridge
 
-Verified by hex-dumping `levels.rpf @ 0x01C5F17000` (`ap_04_bridge_05_detail.#dr`):
+Verified by inspecting `levels.rpf @ 0x01C5F17000` (`ap_04_bridge_05_detail.#dr`):
 
 1. `rmcDrawable +0x10` → **`grmShaderGroup*`** (`0x50001D70`)
 2. `grmShaderGroup +0x10` → **`grmShader**`** (`0x50002030`), `+0x18`: `uint16 shader_count, capacity` (`3, 3`)
@@ -103,14 +105,14 @@ Verified by hex-dumping `levels.rpf @ 0x01C5F17000` (`ap_04_bridge_05_detail.#dr
 5. **`grcTextureName` (32 B / `0x20` B stride, e.g. `0x500020A0`):**
 
 ```text
-# levels.rpf @ 0x01C5F17000 (ap_04_bridge_05_detail.#dr), virt +0x20A0:
-+0x00: 75 20 00 50 00 00 00 00  -> ptr64 empty/inline string (0x50002095)
+# levels.rpf @ 0x01C5F17000 (ap_04_bridge_05_detail.#dr), virt +0x20A0 (32 bytes):
++0x00: 95 20 00 50 00 00 00 00  -> ptr64 empty/inline string (0x50002095)
 +0x08: 40 EC EB 3E 06 5C F8 9B  -> uint64 atHash64 = 0x9BF85C063EEBEC40  (ttdb_terrain_0_7.ttpf[5426])
 +0x10: 06 00 00 00 00 00 00 00  -> uint64 namespace = 6 (TTDB/texture namespace)
 +0x18: 56 3C 27 DB 00 00 00 00  -> uint32 atStringHash = 0xDB273C56
 ```
 
-The ~14.5% of `.ydr` `grcTextureName` hashes not present in any `.ttpf` file resolve to **resident `.ytd` fallback textures** in `textures.rpf` (verified via `hash_resolver.py`: `0xAA3EEFF23A15DC75` = `blank_ma`, `0x1E2C9340E14A7D07` = `blank_white`, `0x8017FC8D8F665CD6` = `blank_terrain_ma`).
+Among the ~14.5% of `.ydr` `grcTextureName` hashes not present in any `.ttpf` file, common shared fallback textures appear repeatedly in `shared_minigame000.rpf` (`0xAA3EEFF23A15DC75` = `blank_ma`, `347` misses; `0x1E2C9340E14A7D07` = `blank_white`, `346` misses; `0x8017FC8D8F665CD6` = `blank_terrain_ma`, `132` misses). **Hypothesis:** the remaining non-TTDB hashes are resident `.ytd` or runtime-generated textures (e.g., in `textures.rpf`).
 
 ---
 
@@ -118,11 +120,11 @@ The ~14.5% of `.ydr` `grcTextureName` hashes not present in any `.ttpf` file res
 
 | Archive & Scope | `.ytyp` (`Archetypes`) | `.ymap` (`Entities`) | `.ydr` (`With TTDB Hits`) | `.ymap` → `.ytyp` (32b & 64b) | `.ytyp` → `.ydr` | `.ydr` TexRef → `.ttpf` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`shared_minigame000.rpf`** *(full 773 MB scan)* | `27` (`5,584`) | `678` (`20,224`) | `849` (`844 / 844 = 100%`) | **`20,185 / 20,224` (`99.8%`)** | `942 / 5,584` (`16.9%`*) | **`22,761 / 26,632` (`85.5%`)** |
+| **`shared_minigame000.rpf`** *(full 773.03 MiB scan)* | `27` (`5,584`) | `678` (`20,224`) | `849` (`844 / 844 = 100%`) | **`20,185 / 20,224` (`99.8%`)** | `942 / 5,584` (`16.9%`*) | **`22,761 / 26,632` (`85.5%`)** |
 | **`levels.rpf`** *(120 × 512 KB = 60 MB sample of 70.92 GiB)* | `7` (`3,308`) | `81` (`432`) | `94` (`94 / 94 = 100%`) | `11 / 432` (`2.5%`†) | `0 / 3,308` (`0.0%`†) | **`3,462 / 4,055` (`85.4%`)** |
 
 \*Remaining archetypes in `shared_minigame000.rpf` reference `.ydd` drawable dictionaries, `.yft` fragments, uncompressed `RSC8` drawables, or shared props located in `levels.rpf`.  
-†In a 0.08% random slice of the 70.92 GiB `levels.rpf`, `.ymap`, `.ytyp`, and `.ydr` resources sit in separate streaming sectors; `.ydr` → `.ttpf` resolution remains **85.4%** across every sampled drawable.
+†In a 0.08% sampled slice of the 70.92 GiB `levels.rpf`, `.ymap`, `.ytyp`, and `.ydr` resources sit in separate streaming sectors; `.ydr` → `.ttpf` resolution remains **85.4%** across every sampled drawable.
 
 ---
 
@@ -146,20 +148,40 @@ The ~14.5% of `.ydr` `grcTextureName` hashes not present in any `.ttpf` file res
 
 ---
 
-## 6. CLI Usage ([tools/world_linker.py](../tools/world_linker.py))
+## 6. Verification
+
+Every count, alignment invariant, sharding rate, hex-backed bridge offset, and cross-link percentage in this document can be reproduced directly against `D:\Games\GTA6` using [tools/world_linker.py](../tools/world_linker.py):
 
 ```powershell
-# 1. Index & verify all 57 RDS5/ETPF .ttpf files (sorting + 36/36 sharding checks)
-python -B tools/world_linker.py ttdb-index --game-dir d:\Games\GTA6 --list-files
+# 1. Full invariant verification (57 .ttpf files, ETPF/RDS5 alignment, 2D mip-chunk rule,
+#    YDR bridge @ levels.rpf 0x01C5F17000, data.rpf 0DRP count, shared_minigame000.rpf stats & AABB)
+python -B tools/world_linker.py verify --game-dir D:\Games\GTA6
 
-# 2. Direct binary-search lookup by plaintext name or 64-bit atHash64 (prints exact RDS5 chunks)
-python -B tools/world_linker.py ttdb-lookup INFO_MRSH AD_SCOO 0x9BF85C063EEBEC40 0x239E561341E59B20
+# 2. Index & list all 57 RDS5/ETPF .ttpf files (sorting + 36/36 sharding checks)
+python -B tools/world_linker.py ttdb-index --game-dir D:\Games\GTA6 --list-files
 
-# 3. Scan CMapTypes (.ytyp) archetypes and CMapData (.ymap) placements in levels.rpf
-python -B tools/world_linker.py ytyp-scan d:\Games\GTA6\levels.rpf --sample-regions 120 --limit 10
-python -B tools/world_linker.py ymap-scan d:\Games\GTA6\levels.rpf --sample-regions 120 --limit 10
+# 3. Direct binary-search lookup by plaintext name or 64-bit atHash64 (prints exact RDS5 chunks)
+python -B tools/world_linker.py ttdb-lookup --game-dir D:\Games\GTA6 INFO_MRSH AD_SCOO 0x9BF85C063EEBEC40 0x239E561341E59B20
 
-# 4. End-to-end cross-link trace (.ymap -> .ytyp -> .ydr -> .ttpf)
-python -B tools/world_linker.py trace d:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf --limit 5
-python -B tools/world_linker.py trace d:\Games\GTA6\levels.rpf --sample-regions 120 --limit 5
+# 4. Scan CMapTypes (.ytyp) archetypes and CMapData (.ymap) placements in levels.rpf (120-region sample)
+python -B tools/world_linker.py ytyp-scan D:\Games\GTA6\levels.rpf --sample-regions 120 --limit 10
+python -B tools/world_linker.py ymap-scan D:\Games\GTA6\levels.rpf --sample-regions 120 --limit 10
+
+# 5. End-to-end cross-link trace (.ymap -> .ytyp -> .ydr -> .ttpf)
+python -B tools/world_linker.py trace D:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf --game-dir D:\Games\GTA6 --limit 5
+python -B tools/world_linker.py trace D:\Games\GTA6\levels.rpf --game-dir D:\Games\GTA6 --sample-regions 120 --limit 5
 ```
+
+Verified summary from `verify` + `trace` on `D:\Games\GTA6`:
+- **TTDB (`.ttpf`):** `57` files (`46` in `data\ttdb`, `11` in `pack\*\data\ttdb`), `57.94 GiB` disk / `141.18 GiB` uncompressed, `1,026,890` `RDS5` chunks, `357,115` textures (`357,067` unique `atHash64`), `57 / 57` `hashes_sorted` ascending, `57 / 57` `page_offset` ascending, `36 / 36` shard masks exact, `57 / 57` `extra_blob % 16 == 0`, `57 / 57` zero-padded to chunk 0 (`57 / 57` 256-byte aligned, `55 / 57` 4 KB relative to `etpf_offset`), `357,115 / 357,115` chunk-boundary aligned (`0` unaligned), `303,629 / 303,727` 2D `mips > 1` satisfy `len(chunks) - 1 == stream_mips`.
+- **YDR bridge (`levels.rpf @ 0x01C5F17000`):** `ap_04_bridge_05_detail.#dr` → `sg=0x50001D70` → `sh_arr=0x50002030(3,3)` → `sh0=0x50001DF0(0xD41DDCC3)` → `tref=0x50001500(flags=0x00000980)` → `tname=0x500020A0(str=0x50002095, h64=0x9BF85C063EEBEC40, ns=6, h32=0xDB273C56)` → `data\ttdb\terrain\ttdb_terrain_0_7.ttpf[5426]`.
+- **RPF9 scans:** `data.rpf` has `11,901` `0DRP` resources (`0` `CMapTypes`, `0` `CMapData`); `shared_minigame000.rpf` yields `20,185 / 20,224` (`99.8%`) `.ymap` → `.ytyp`, `942 / 5,584` (`16.9%`) `.ytyp` → `.ydr`, `22,761 / 26,632` (`85.5%`) `.ydr` → `.ttpf`, `733 / 820` (`89.4%`) AABB `< 0.0005 m`; `levels.rpf` (120-region sample) yields `3,462 / 4,055` (`85.4%`) `.ydr` → `.ttpf`.
+
+---
+
+## 7. Open Questions
+
+1. **98 exceptions to `len(chunks) - 1 == stream_mips` (`303,629 / 303,727`):** What distinguishes the remaining `98` multi-mip 2D textures where chunk count differs from `stream_mips + 1` (e.g., large single-mip tail splits or oversized mip 0 chunks)?
+2. **2 files where `(chunk0 - etpf_offset) % 0x1000 != 0` (`55 / 57`):** Which two `.ttpf` files use a non-4 KB relative padding to chunk 0 and what determines their alignment rule?
+3. **`extra_blob[E]` structure:** Confirm whether `extra_blob` stores per-texture debug names or streaming metadata and how it is keyed/indexed (offline research only, without touching DRM/keys).
+4. **AABB mismatch tail (`87 / 820` pairs with error `>= 0.0005 m`):** Determine whether the larger `CBaseArchetypeDef` vs `rmcDrawable` AABB deltas correspond to composite/LOD bounds, wind/cloth expansion margins, or hash-32 collisions.

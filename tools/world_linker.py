@@ -16,6 +16,7 @@ Subcommands:
   ytyp-scan    Scan RPF9 archives (or a single offset) for CMapTypes (.ytyp) archetypes.
   ymap-scan    Scan RPF9 archives (or a single offset) for CMapData (.ymap) placements.
   trace        End-to-end cross-link .ymap -> .ytyp -> .ydr -> .ttpf with hit rates & chains.
+  verify       Run all world_asset_pipeline.md invariant checks against a GTA VI install.
 """
 
 from __future__ import annotations
@@ -464,6 +465,179 @@ def build_ttdb_memory_index(game_dir: str) -> Tuple[Dict[int, Tuple[str, int, in
         })
 
     return h64_map, summaries
+
+
+def verify_ttpf_file(path: str, game_dir: str = "") -> Optional[Dict[str, Any]]:
+    """Verify RDS5/ETPF structural, sorting, sharding, alignment, and 2D mip-chunk invariants for one .ttpf file."""
+    rel = os.path.relpath(path, game_dir) if game_dir else path
+    disk_sz = os.path.getsize(path)
+    shard = parse_shard_info(path)
+    with open(path, "rb") as f:
+        rds = read_rds5_header(f)
+        chunks = read_rds5_chunks(f, rds["chunk_count"])
+        f.seek(rds["etpf_offset"])
+        em, ev, cnt, extra = struct.unpack("<4sIII", f.read(16))
+        if em != b"ETPF":
+            return None
+        descs_raw = f.read(cnt * 16)
+        hs1 = struct.unpack(f"<{cnt}Q", f.read(cnt * 8))
+        end_extra = rds["etpf_offset"] + 16 + cnt * 32 + extra
+        first_chunk_off = chunks[0][0] if chunks else 0
+        pad_len = first_chunk_off - end_extra
+        f.seek(end_extra)
+        pad_bytes = f.read(max(0, pad_len)) if pad_len >= 0 else b"\x01"
+
+    is_sorted = all(hs1[i] < hs1[i + 1] for i in range(cnt - 1))
+    shard_bad = 0
+    if shard is not None:
+        k, mask = shard
+        shard_bad = sum(1 for v in hs1 if (v & mask) != k)
+
+    pages = [struct.unpack_from("<I", descs_raw, i * 16 + 8)[0] & 0x1FFFFF for i in range(cnt)]
+    pages_strict = all(pages[i] < pages[i + 1] for i in range(cnt - 1))
+
+    chunk_pages = [c[2] for c in chunks[:-1]]
+    chunk_page_set = set(chunk_pages)
+    unaligned_starts = sum(1 for pg in pages if pg not in chunk_page_set)
+
+    dim2d_gt1_total = 0
+    dim2d_gt1_exact = 0
+    dim2d_m1_total = 0
+    dim2d_m1_single = 0
+    for i in range(cnt):
+        d0, d1 = struct.unpack_from("<II", descs_raw, i * 16)
+        dim_type = (d1 >> 21) & 7
+        if dim_type != 1:
+            continue
+        mips = ((d0 >> 28) & 0xF) + 1
+        stream_mips = d1 & 7
+        p0 = pages[i]
+        p1 = pages[i + 1] if i + 1 < cnt else rds["uncomp_pages"]
+        idx0 = bisect.bisect_left(chunk_pages, p0)
+        idx1 = bisect.bisect_left(chunk_pages, p1)
+        n_chunks = max(0, idx1 - idx0)
+        if mips > 1:
+            dim2d_gt1_total += 1
+            if n_chunks - 1 == stream_mips:
+                dim2d_gt1_exact += 1
+        else:
+            dim2d_m1_total += 1
+            if n_chunks == 1:
+                dim2d_m1_single += 1
+
+    return {
+        "file": rel,
+        "disk_bytes": disk_sz,
+        "uncomp_bytes": rds["uncomp_size"],
+        "chunks": rds["chunk_count"] - 1,
+        "textures": cnt,
+        "extra_bytes": extra,
+        "extra_per_tex": round(extra / cnt, 2) if cnt else 0.0,
+        "extra_align16": (extra % 16) == 0,
+        "zero_padded_to_chunk0": pad_len >= 0 and all(b == 0 for b in pad_bytes),
+        "chunk0_align256": (first_chunk_off % 0x100) == 0,
+        "chunk0_rel_align4k": ((first_chunk_off - rds["etpf_offset"]) % 0x1000) == 0,
+        "hashes_sorted": is_sorted,
+        "pages_strict": pages_strict,
+        "shard": list(shard) if shard else None,
+        "shard_mismatches": shard_bad,
+        "unaligned_starts": unaligned_starts,
+        "dim2d_gt1_total": dim2d_gt1_total,
+        "dim2d_gt1_exact": dim2d_gt1_exact,
+        "dim2d_m1_total": dim2d_m1_total,
+        "dim2d_m1_single": dim2d_m1_single,
+    }
+
+
+def inspect_ydr_bridge(virt: bytes) -> Optional[Dict[str, Any]]:
+    """Inspect the rmcDrawable -> grmShaderGroup -> grmShader -> grcTextureReference -> grcTextureName pointer chain."""
+    yr = parse_ydr_virt(virt)
+    if not yr:
+        return None
+    sg_ptr = struct.unpack_from("<Q", virt, 0x10)[0]
+    sg = sg_ptr & 0x0FFFFFFF
+    if sg + 0x20 > len(virt):
+        return None
+    sh_arr_ptr, sh_cnt, sh_cap = struct.unpack_from("<QHH", virt, sg + 0x10)
+    sh_arr = sh_arr_ptr & 0x0FFFFFFF
+    if sh_cnt == 0 or sh_arr + 8 > len(virt):
+        return None
+    sh0_ptr = struct.unpack_from("<Q", virt, sh_arr)[0]
+    so0 = sh0_ptr & 0x0FFFFFFF
+    if so0 + 0x18 > len(virt):
+        return None
+    sh0_hash, sh0_marker = struct.unpack_from("<II", virt, so0)
+    ta_ptr = struct.unpack_from("<Q", virt, so0 + 0x10)[0]
+    ta = ta_ptr & 0x0FFFFFFF
+    first_ref = None
+    for slot in range(24):
+        if ta + (slot + 1) * 8 > len(virt):
+            break
+        tp = struct.unpack_from("<Q", virt, ta + slot * 8)[0]
+        if tp == 0:
+            continue
+        if (tp >> 28) != 5:
+            break
+        to = tp & 0x0FFFFFFF
+        if to + 0x38 > len(virt):
+            break
+        flags = struct.unpack_from("<I", virt, to + 0x10)[0]
+        np_ptr = struct.unpack_from("<Q", virt, to + 0x30)[0]
+        if (np_ptr >> 28) != 5:
+            break
+        npo = np_ptr & 0x0FFFFFFF
+        if npo + 0x20 > len(virt):
+            break
+        str_ptr, h64, ns, h32 = struct.unpack_from("<QQQI", virt, npo)
+        first_ref = {
+            "slot": slot,
+            "tref_ptr": tp,
+            "flags": flags,
+            "tname_ptr": np_ptr,
+            "str_ptr": str_ptr,
+            "hash64": h64,
+            "namespace": ns,
+            "hash32": h32,
+            "tname_bytes_hex": virt[npo : npo + 32].hex(),
+        }
+        break
+    return {
+        "name": yr["name"],
+        "sg_ptr": sg_ptr,
+        "sh_arr_ptr": sh_arr_ptr,
+        "shader_count": sh_cnt,
+        "shader_capacity": sh_cap,
+        "sh0_ptr": sh0_ptr,
+        "sh0_hash": sh0_hash,
+        "sh0_marker": sh0_marker,
+        "tref_arr_ptr": ta_ptr,
+        "first_ref": first_ref,
+    }
+
+
+def count_0drp_in_rpf(rpf_path: str) -> Dict[str, int]:
+    """Count total 0DRP resources, CMapTypes, and CMapData in an RPF9 archive."""
+    total_0drp = 0
+    cmaptypes = 0
+    cmapdata = 0
+    for _base, buf in iter_rpf_regions(rpf_path):
+        blen = len(buf)
+        for rel in range(0, blen - 32, 0x1000):
+            if buf[rel : rel + 16] != b"\x00" * 16 or buf[rel + 16 : rel + 18] != b"\x78\xda":
+                continue
+            try:
+                virt = zlib.decompressobj().decompress(buf[rel + 16 : min(blen, rel + 16 + 131072)])
+            except Exception:
+                continue
+            if len(virt) >= 0x50 and virt[0x10:0x14] == b"0DRP":
+                total_0drp += 1
+                hdr = parse_0drp_header(virt)
+                if hdr:
+                    if hdr["root_hash"] == HASH_CMAPTYPES:
+                        cmaptypes += 1
+                    elif hdr["root_hash"] == HASH_CMAPDATA:
+                        cmapdata += 1
+    return {"total_0drp": total_0drp, "cmaptypes": cmaptypes, "cmapdata": cmapdata}
 
 
 # ---------------------------------------------------------------------------
@@ -1387,17 +1561,263 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_verify(args: argparse.Namespace) -> int:
+    """Verify every quantitative claim in docs/world_asset_pipeline.md against --game-dir."""
+    gd = args.game_dir
+    paths = find_ttpf_files(gd)
+    n_data = sum(1 for p in paths if os.path.relpath(p, gd).lower().startswith("data" + os.sep))
+    n_pack = sum(1 for p in paths if os.path.relpath(p, gd).lower().startswith("pack" + os.sep))
+
+    file_checks: List[Dict[str, Any]] = []
+    for p in paths:
+        res = verify_ttpf_file(p, gd)
+        if res:
+            file_checks.append(res)
+
+    h64_map, _ = build_ttdb_memory_index(gd)
+    tot_disk = sum(s["disk_bytes"] for s in file_checks)
+    tot_uncomp = sum(s["uncomp_bytes"] for s in file_checks)
+    tot_chunks = sum(s["chunks"] for s in file_checks)
+    tot_tex = sum(s["textures"] for s in file_checks)
+    sorted_ok = sum(1 for s in file_checks if s["hashes_sorted"])
+    pages_ok = sum(1 for s in file_checks if s["pages_strict"])
+    sharded = [s for s in file_checks if s["shard"] is not None]
+    sharded_ok = sum(1 for s in sharded if s["shard_mismatches"] == 0)
+    align16_ok = sum(1 for s in file_checks if s["extra_align16"])
+    zpad_ok = sum(1 for s in file_checks if s["zero_padded_to_chunk0"])
+    c0_256_ok = sum(1 for s in file_checks if s["chunk0_align256"])
+    c0_rel4k_ok = sum(1 for s in file_checks if s["chunk0_rel_align4k"])
+    unaligned_starts = sum(s["unaligned_starts"] for s in file_checks)
+    dim2d_gt1_tot = sum(s["dim2d_gt1_total"] for s in file_checks)
+    dim2d_gt1_ok = sum(s["dim2d_gt1_exact"] for s in file_checks)
+    dim2d_m1_tot = sum(s["dim2d_m1_total"] for s in file_checks)
+    dim2d_m1_ok = sum(s["dim2d_m1_single"] for s in file_checks)
+
+    print(f"=== World Asset Pipeline Verification ({gd}) ===")
+    print(f"  TTDB files          : {len(file_checks)} ({n_data} in data\\ttdb, {n_pack} in pack\\*\\data\\ttdb)")
+    print(f"  Disk / Uncomp size  : {tot_disk / (1024**3):.2f} GiB / {tot_uncomp / (1024**3):.2f} GiB")
+    print(f"  RDS5 chunks         : {tot_chunks:,}")
+    print(f"  Textures (unique)   : {tot_tex:,} ({len(h64_map):,} unique atHash64)")
+    print(f"  hashes_sorted asc   : {sorted_ok} / {len(file_checks)}")
+    print(f"  page_offset asc     : {pages_ok} / {len(file_checks)}")
+    print(f"  Shard mask exact    : {sharded_ok} / {len(sharded)}")
+    print(f"  extra_blob % 16==0  : {align16_ok} / {len(file_checks)}")
+    print(f"  Zero-pad to chunk 0 : {zpad_ok} / {len(file_checks)} (chunk0 % 0x100==0: {c0_256_ok}/{len(file_checks)}, rel 4KB: {c0_rel4k_ok}/{len(file_checks)})")
+    print(f"  Chunk start aligned : {tot_tex - unaligned_starts:,} / {tot_tex:,} (unaligned={unaligned_starts})")
+    print(f"  2D mips>1 chunks-1==sm: {dim2d_gt1_ok:,} / {dim2d_gt1_tot:,}")
+    print(f"  2D mips==1 1-chunk  : {dim2d_m1_ok:,} / {dim2d_m1_tot:,}")
+
+    # Spot-check E/N on specific files
+    spot_files = {
+        os.path.join("data", "ttdb", "ui", "platform.ttpf"),
+        os.path.join("data", "ttdb", "graphics", "ttdb_graphics.ttpf"),
+        os.path.join("data", "ttdb", "maps", "ttdb_maps_0_7.ttpf"),
+        os.path.join("data", "ttdb", "peds", "decorations_0_3.ttpf"),
+    }
+    spot_en = {}
+    for s in file_checks:
+        if s["file"] in spot_files:
+            spot_en[s["file"]] = {"N": s["textures"], "E": s["extra_bytes"], "E_per_tex": s["extra_per_tex"]}
+            print(f"  E/N spot-check      : {s['file']} -> N={s['textures']:,}, E={s['extra_bytes']:,}, E/N={s['extra_per_tex']:.2f} B")
+
+    # Spot-check ttdb_graphics.ttpf[78]
+    gfx_path = os.path.join(gd, "data", "ttdb", "graphics", "ttdb_graphics.ttpf")
+    gfx78_info = None
+    if os.path.isfile(gfx_path):
+        with open(gfx_path, "rb") as f:
+            rds = read_rds5_header(f)
+            chunks = read_rds5_chunks(f, rds["chunk_count"])
+            f.seek(rds["etpf_offset"] + 16 + 78 * 16)
+            d0, d1, d2, d3 = struct.unpack("<IIII", f.read(16))
+            _, _, nd2, _ = struct.unpack("<IIII", f.read(16))
+        desc78 = decode_etpf_desc(d0, d1, d2, d3, nd2 & 0x1FFFFF)
+        ch78 = lookup_chunks_for_range(chunks, desc78["page_offset"], desc78["page_span"])
+        gfx78_info = {
+            "dims": f"{desc78['width']}x{desc78['height']}x{desc78['depth']}",
+            "dxgi": desc78["dxgi_name"],
+            "dim_type": desc78["dim_type"],
+            "dim_name": desc78["dim_name"],
+            "tile_mode": desc78["tile_mode"],
+            "page_span": desc78["page_span"],
+            "chunk_count": len(ch78),
+            "chunk_pages": sorted({c["uncomp_pages"] for c in ch78}),
+        }
+        print(
+            f"  ttdb_graphics[78]   : {gfx78_info['dims']} {gfx78_info['dxgi']} {gfx78_info['dim_name']} "
+            f"(dim_type={gfx78_info['dim_type']}, tm={gfx78_info['tile_mode']}) -> "
+            f"{gfx78_info['chunk_count']} chunks of {gfx78_info['chunk_pages']}p = {gfx78_info['page_span']}p"
+        )
+
+    # Concrete YDR -> TTPF bridge hex check (levels.rpf @ 0x01C5F17000)
+    levels_rpf = os.path.join(gd, LEVELS_REL)
+    bridge_info = None
+    if os.path.isfile(levels_rpf):
+        with open(levels_rpf, "rb") as f:
+            f.seek(0x01C5F17000)
+            if f.read(16) == b"\x00" * 16:
+                virt = zlib.decompressobj().decompress(f.read(131072))
+                bridge_info = inspect_ydr_bridge(virt)
+        if bridge_info and bridge_info["first_ref"]:
+            fr = bridge_info["first_ref"]
+            tt_hit = h64_map.get(fr["hash64"])
+            print(
+                f"  YDR bridge check    : {bridge_info['name']} sg=0x{bridge_info['sg_ptr']:X} "
+                f"sh_arr=0x{bridge_info['sh_arr_ptr']:X}({bridge_info['shader_count']},{bridge_info['shader_capacity']}) "
+                f"sh0=0x{bridge_info['sh0_ptr']:X}(0x{bridge_info['sh0_hash']:08X}) "
+                f"tref=0x{fr['tref_ptr']:X}(flags=0x{fr['flags']:08X}) "
+                f"tname=0x{fr['tname_ptr']:X}(str=0x{fr['str_ptr']:X}, h64=0x{fr['hash64']:016X}, ns={fr['namespace']}, h32=0x{fr['hash32']:08X})"
+            )
+            if tt_hit:
+                print(f"    -> TTDB hit       : {tt_hit[0]}[{tt_hit[1]}]")
+
+    # data.rpf 0DRP check
+    data_rpf = os.path.join(gd, "data.rpf")
+    data_0drp = None
+    if os.path.isfile(data_rpf):
+        data_0drp = count_0drp_in_rpf(data_rpf)
+        print(
+            f"  data.rpf 0DRP       : {data_0drp['total_0drp']:,} total "
+            f"(CMapTypes={data_0drp['cmaptypes']}, CMapData={data_0drp['cmapdata']})"
+        )
+
+    # shared_minigame000.rpf full scan: struct sizes, AABB match, fallback misses, hit rates
+    mg_rpf = os.path.join(gd, MINIGAME_REL)
+    mg_report = None
+    if os.path.isfile(mg_rpf):
+        mg_res = scan_rpf_world(mg_rpf, want_ytyp=True, want_ymap=True, want_ydr=True)
+        struct_sizes: Dict[str, int] = {}
+        with open(mg_rpf, "rb") as fh:
+            for yt in mg_res["ytyps"][:5]:
+                v = read_0drp_virtual(fh, yt["offset"])
+                h = parse_0drp_header(v) if v else None
+                if h:
+                    for k, sz in h["struct_sizes"].items():
+                        if k in KNOWN_STRUCT_NAMES:
+                            struct_sizes[KNOWN_STRUCT_NAMES[k]] = sz
+            for ym in mg_res["ymaps"][:30]:
+                v = read_0drp_virtual(fh, ym["offset"])
+                h = parse_0drp_header(v) if v else None
+                if h:
+                    for k, sz in h["struct_sizes"].items():
+                        if k in KNOWN_STRUCT_NAMES:
+                            struct_sizes[KNOWN_STRUCT_NAMES[k]] = sz
+
+        arch_by_32 = {a["name32"]: a for yt in mg_res["ytyps"] for a in yt["archetypes"]}
+        arch_by_64 = {a["asset_h64"]: a for yt in mg_res["ytyps"] for a in yt["archetypes"] if a["asset_h64"]}
+        ydr_by_32 = {yr["hash32"]: yr for yr in mg_res["ydrs"]}
+        ydr_by_64 = {yr["hash64"]: yr for yr in mg_res["ydrs"]}
+
+        tot_arch = sum(len(y["archetypes"]) for y in mg_res["ytyps"])
+        tot_ent = sum(len(y["entities"]) for y in mg_res["ymaps"])
+        ent_hit_32 = sum(1 for ym in mg_res["ymaps"] for e in ym["entities"] if e["arch_name32"] in arch_by_32)
+        ent_hit_64 = sum(1 for ym in mg_res["ymaps"] for e in ym["entities"] if e["arch_h64"] in arch_by_64)
+        arch_hit_ydr = sum(
+            1 for yt in mg_res["ytyps"] for a in yt["archetypes"]
+            if a["name32"] in ydr_by_32 or a["asset_h64"] in ydr_by_64
+        )
+        tot_trefs = sum(len(r["tex_refs"]) for r in mg_res["ydrs"])
+        tref_hit = sum(1 for r in mg_res["ydrs"] for tr in r["tex_refs"] if tr["hash64"] in h64_map)
+
+        aabb_errs = []
+        for yr in mg_res["ydrs"]:
+            a = arch_by_32.get(yr["hash32"])
+            if a:
+                err = max(
+                    max(abs(a["bb_min"][k] - yr["bb_min"][k]) for k in range(3)),
+                    max(abs(a["bb_max"][k] - yr["bb_max"][k]) for k in range(3)),
+                )
+                aabb_errs.append(err)
+        aabb_errs.sort()
+        aabb_sub_05mm = sum(1 for e in aabb_errs if e < 0.0005)
+        aabb_median = aabb_errs[len(aabb_errs) // 2] if aabb_errs else 0.0
+
+        miss_cnt: Counter = Counter()
+        for yr in mg_res["ydrs"]:
+            for tr in yr["tex_refs"]:
+                if tr["hash64"] not in h64_map:
+                    miss_cnt[tr["hash64"]] += 1
+        fallbacks = {
+            nm: {"hash64": f"0x{at_hash64(nm):016X}", "misses": miss_cnt[at_hash64(nm)]}
+            for nm in ("blank_ma", "blank_white", "blank_terrain_ma")
+        }
+
+        mg_report = {
+            "ytyps": len(mg_res["ytyps"]),
+            "archetypes": tot_arch,
+            "ymaps": len(mg_res["ymaps"]),
+            "entities": tot_ent,
+            "ydrs": len(mg_res["ydrs"]),
+            "ent_hit_ytyp32": ent_hit_32,
+            "ent_hit_ytyp64": ent_hit_64,
+            "arch_hit_ydr": arch_hit_ydr,
+            "tref_total": tot_trefs,
+            "tref_hit_ttdb": tref_hit,
+            "struct_sizes": struct_sizes,
+            "aabb_pairs": len(aabb_errs),
+            "aabb_lt_0005m": aabb_sub_05mm,
+            "aabb_median_m": round(aabb_median, 5),
+            "fallbacks": fallbacks,
+        }
+        print(f"  shared_minigame000  : {len(mg_res['ytyps'])} YTYP ({tot_arch:,} arch), {len(mg_res['ymaps'])} YMAP ({tot_ent:,} ent), {len(mg_res['ydrs'])} YDR")
+        print(f"    ymap->ytyp 32b/64b: {ent_hit_32:,}/{tot_ent:,} ({100*ent_hit_32/tot_ent:.1f}%) / {ent_hit_64:,}/{tot_ent:,} ({100*ent_hit_64/tot_ent:.1f}%)")
+        print(f"    ytyp->ydr         : {arch_hit_ydr:,}/{tot_arch:,} ({100*arch_hit_ydr/tot_arch:.1f}%)")
+        print(f"    ydr->ttpf         : {tref_hit:,}/{tot_trefs:,} ({100*tref_hit/tot_trefs:.1f}%)")
+        print(f"    0DRP struct sizes : {struct_sizes}")
+        print(f"    AABB <0.0005m     : {aabb_sub_05mm}/{len(aabb_errs)} ({100*aabb_sub_05mm/max(1, len(aabb_errs)):.1f}%, median={aabb_median:.5f}m)")
+        print(f"    Fallback misses   : " + ", ".join(f"{k}={v['misses']} ({v['hash64']})" for k, v in fallbacks.items()))
+
+    if args.json:
+        os.makedirs(os.path.dirname(os.path.abspath(args.json)), exist_ok=True)
+        with open(args.json, "w", encoding="utf-8") as wf:
+            json.dump({
+                "game_dir": gd,
+                "ttdb": {
+                    "files": len(file_checks),
+                    "data_files": n_data,
+                    "pack_files": n_pack,
+                    "disk_bytes": tot_disk,
+                    "uncomp_bytes": tot_uncomp,
+                    "chunks": tot_chunks,
+                    "textures": tot_tex,
+                    "unique_hashes": len(h64_map),
+                    "sorted_ok": sorted_ok,
+                    "pages_strict_ok": pages_ok,
+                    "sharded_ok": sharded_ok,
+                    "sharded_total": len(sharded),
+                    "extra_align16_ok": align16_ok,
+                    "zero_padded_ok": zpad_ok,
+                    "chunk0_align256_ok": c0_256_ok,
+                    "chunk0_rel_align4k_ok": c0_rel4k_ok,
+                    "unaligned_starts": unaligned_starts,
+                    "dim2d_gt1_exact": dim2d_gt1_ok,
+                    "dim2d_gt1_total": dim2d_gt1_tot,
+                    "dim2d_m1_single": dim2d_m1_ok,
+                    "dim2d_m1_total": dim2d_m1_tot,
+                    "spot_en": spot_en,
+                    "ttdb_graphics_78": gfx78_info,
+                },
+                "ydr_bridge": bridge_info,
+                "data_rpf_0drp": data_0drp,
+                "shared_minigame000": mg_report,
+            }, wf, indent=2)
+        print(f"\n  Wrote verification report -> {args.json}")
+    return 0
+
+
 def default_json_path(args: argparse.Namespace) -> str:
     """Bare-flag outputs under D:\\GTA6-work\\world_linker\\:
 
     ttdb-index --out   -> ttdb_index.json
     ttdb-lookup --json -> ttdb_lookup.json
     trace --json       -> <archive>_trace.json
+    verify --json      -> world_verify.json
     """
     if args.cmd == "ttdb-index":
         name = "ttdb_index.json"
     elif args.cmd == "ttdb-lookup":
         name = "ttdb_lookup.json"
+    elif args.cmd == "verify":
+        name = "world_verify.json"
     else:
         name = f"{os.path.splitext(os.path.basename(args.rpf))[0]}_trace.json"
     return gta6_paths.default_out_dir(TOOL, name)
@@ -1474,6 +1894,10 @@ def main() -> int:
     p_tr.add_argument("--max-textures", type=int, default=6, help="Max textures per traced chain")
     json_arg(p_tr, "--json", "JSON trace", "<archive>_trace.json")
 
+    p_ver = sub.add_parser("verify", help="Verify all world_asset_pipeline.md invariants against --game-dir")
+    gta6_paths.add_game_dir_arg(p_ver, suppress=True)
+    json_arg(p_ver, "--json", "JSON verification report", "world_verify.json")
+
     args = ap.parse_args()
     resolve_paths(args)
     if args.cmd == "ttdb-index":
@@ -1486,6 +1910,8 @@ def main() -> int:
         return cmd_ymap_scan(args)
     if args.cmd == "trace":
         return cmd_trace(args)
+    if args.cmd == "verify":
+        return cmd_verify(args)
     return 1
 
 

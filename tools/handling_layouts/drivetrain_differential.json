@@ -33,7 +33,7 @@
       "name": "fAccelerationRamp",
       "type": "FLOAT",
       "status": "confirmed",
-      "note": "probe d2 (expected chance 0.017); 1 when the axle is driven"
+      "note": "probe d2 (expected chance 0.017); 0/1: 1 on 126 front / 218 rear instances"
     },
     "0xDCABF5C1": {
       "offset": "0x10",

@@ -54,9 +54,10 @@ PSO_TYPES: Dict[int, str] = {
     0x22: "DOUBLE",
     0x30: "VEC2V",
     0x31: "VEC3V",
-    0x32: "VEC4V",
-    0x33: "MAT34V",
-    0x34: "MAT44V",
+    0x32: "VECTOR3",
+    0x33: "VEC3V_ALT",
+    0x34: "VEC4V",
+    0x36: "MAT34V",
     0x40: "STRING_MEMBER",
     0x42: "STRING_POINTER64",
     0x4A: "ATFINALHASHSTRING",
@@ -89,11 +90,12 @@ PRIMITIVE_SIZES: Dict[int, int] = {
     0x20: 2,   # FLOAT16
     0x21: 4,   # FLOAT
     0x22: 8,   # DOUBLE
-    0x30: 8,   # VEC2V
-    0x31: 16,  # VEC3V / VEC4V (16-byte SIMD vector)
-    0x32: 16,  # VEC4V
-    0x33: 48,  # MAT34V
-    0x34: 64,  # MAT44V
+    0x30: 8,   # VEC2V (2 x float32)
+    0x31: 16,  # VEC3V (16-byte SIMD vector, 4 x float32)
+    0x32: 12,  # VECTOR3 (3 x float32, non-SIMD)
+    0x33: 16,  # VEC3V_ALT (16-byte SIMD vector, 4 x float32)
+    0x34: 16,  # VEC4V (16-byte SIMD vector, 4 x float32)
+    0x36: 64,  # MAT34V (4 x Vec3V = 16 x float32)
     0x42: 8,   # STRING_POINTER64
     0x4A: 4,   # ATFINALHASHSTRING
     0x4D: 4,   # ATHASHSTRING32 (namespace in sub_type)
@@ -426,9 +428,9 @@ class PsoDecoder:
         if t == 0x05:  # STRUCT
             sub = self.pso.structs.get(mem.referent_hash)
             return sub.size if sub else 0
-        if t == 0x65:  # BITSET (uint64-word aligned)
+        if t == 0x65:  # BITSET (uint32-word aligned)
             num_bits = mem.flags if mem.flags > 0 else 32
-            return ((num_bits + 63) // 64) * 8
+            return ((num_bits + 31) // 32) * 4
         if t == 0x50:  # ARRAY_MEMBER (T[N])
             elem = sd.members[mem.flags]
             return self.member_size(sd, elem) * mem.referent_hash
@@ -442,7 +444,7 @@ class PsoDecoder:
         for m in sd.members:
             if m.type_id in (0x50, 0x52, 0x53, 0x5C):
                 refs.add(m.flags)
-            elif m.type_id in (0x71, 0x75):
+            elif m.type_id in (0x71, 0x73, 0x75, 0x76, 0x77):
                 refs.add(m.referent_hash & 0xFFFF)
                 refs.add((m.referent_hash >> 16) & 0xFFFF)
         return refs
@@ -506,12 +508,11 @@ class PsoDecoder:
             return struct.unpack_from("<d", buf, off)[0]
         if t == 0x30:  # VEC2V
             return [round(v, 6) for v in struct.unpack_from("<2f", buf, off)]
-        if t in (0x31, 0x32):  # VEC3V / VEC4V (16-byte SIMD)
+        if t == 0x32:  # VECTOR3 (12-byte non-SIMD)
+            return [round(v, 6) for v in struct.unpack_from("<3f", buf, off)]
+        if t in (0x31, 0x33, 0x34):  # VEC3V / VEC3V_ALT / VEC4V (16-byte SIMD)
             return [round(v, 6) for v in struct.unpack_from("<4f", buf, off)]
-        if t == 0x33:  # MAT34V
-            vals = [round(v, 6) for v in struct.unpack_from("<12f", buf, off)]
-            return [vals[i : i + 4] for i in range(0, 12, 4)]
-        if t == 0x34:  # MAT44V
+        if t == 0x36:  # MAT34V (64-byte: 4 x Vec3V)
             vals = [round(v, 6) for v in struct.unpack_from("<16f", buf, off)]
             return [vals[i : i + 4] for i in range(0, 16, 4)]
 
@@ -610,14 +611,14 @@ class PsoDecoder:
                 return {"value": val, "hash": h32(ed.value_to_hash[val])}
             return val
 
-        if t == 0x65:  # BITSET
+        if t == 0x65:  # BITSET (uint32-word aligned)
             num_bits = mem.flags if mem.flags > 0 else 32
-            n_words = (num_bits + 63) // 64
-            words = struct.unpack_from(f"<{n_words}Q", buf, off)
+            n_words = (num_bits + 31) // 32
+            words = struct.unpack_from(f"<{n_words}I", buf, off)
             ed = self.pso.enums.get(mem.referent_hash)
             bits = []
             for bit_idx in range(num_bits):
-                if (words[bit_idx // 64] >> (bit_idx % 64)) & 1:
+                if (words[bit_idx // 32] >> (bit_idx % 32)) & 1:
                     if ed and bit_idx in ed.value_to_hash:
                         bits.append(f"{bit_idx}:{h32(ed.value_to_hash[bit_idx])}")
                     else:
@@ -652,9 +653,9 @@ class PsoDecoder:
                 for i in range(count)
             ]
 
-        if t == 0x75:  # MAP_ATFLATHASHMAP (Swiss-table): u32 sid, u32 count, u32 num_groups, u32 pad
-            sid, count, num_groups, _pad = struct.unpack_from("<IIII", buf, off)
-            if count == 0 or sid == 0:
+        if t == 0x75:  # MAP_ATFLATHASHMAP (Swiss-table): u32 num_groups, u32 count, u64 sid
+            num_groups, count, sid = struct.unpack_from("<IIQ", buf, off)
+            if count == 0 or sid == 0 or num_groups == 0:
                 return []
             bid, boff = decode_struct_id(sid)
             blk = self.pso.blocks.get(bid)

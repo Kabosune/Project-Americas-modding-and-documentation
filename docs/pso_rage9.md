@@ -161,7 +161,12 @@ All 22 `(type_id, sub_type)` pairs empirically verified in `data.rpf`, `levels.r
 | `0x14` | `0x00` | `S32` | 4 | `int32_le` (signed) |
 | `0x15` | `0x00` | `U32` | 4 | `uint32_le` (unsigned) |
 | `0x21` | `0x00` | `FLOAT` | 4 | IEEE 754 `float32_le` |
+| `0x30` | `0x00` | `VEC2V` | 8 | 2 × `float32_le` |
 | `0x31` | `0x00` | `VEC3V` | 16 | 4 × `float32_le` (16-byte SIMD vector) |
+| `0x32` | `0x00` | `VECTOR3` | 12 | 3 × `float32_le` (12-byte non-SIMD vector) |
+| `0x33` | `0x00` | `VEC3V_ALT` | 16 | 4 × `float32_le` (16-byte SIMD vector) |
+| `0x34` | `0x00` | `VEC4V` | 16 | 4 × `float32_le` (16-byte SIMD vector) |
+| `0x36` | `0x00` | `MAT34V` | 64 | 16 × `float32_le` (4 × 16-byte `Vec3V` rows, 64 bytes) |
 | `0x42` | `0x00` | `STRING_POINTER64` | 8 | `uint64 psoStructId` pointing to NUL-terminated UTF-8/ASCII string in a `PSIN` char block (`hash=0x10`) |
 | `0x4A` | `0x00` | `ATFINALHASHSTRING` | 4 | `uint32_le` Jenkins hash |
 | `0x4D` | `0x12` | `ATHASHSTRING32` | 4 | `uint32_le` hash in string namespace `sub_type` (`0x12`) |
@@ -171,15 +176,17 @@ All 22 `(type_id, sub_type)` pairs empirically verified in `data.rpf`, `levels.r
 | `0x53` | `0x00` | `ARRAY_ATFIXEDARRAY` | `N * esz + 8` | Inline `T[N]` followed by `uint32 count`, `uint32 pad` (`flags` = elem index, `referent_hash` = `N`) |
 | `0x5C` | `0x00` | `ARRAY_ATVECTOR` | 16 | `uint32 count`, `uint32 capacity`, `uint64 psoStructId` (`flags` = element member index) |
 | `0x62` | `0x00` | `ENUM32` | 4 | `int32_le` enum value (`referent_hash` = enum hash in `LENM`) |
-| `0x65` | `0x00` | `BITSET` | `ceil(bits/64)*8` | `uint64_le` bitmask words (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
+| `0x65` | `0x00` | `BITSET` | `ceil(bits/32)*4` | `uint32_le` bitmask words (`flags` = bit count, `referent_hash` = enum hash in `LENM`) |
 | `0x71` | `0x00` | `MAP_ATBINARYMAP` | 24 | `uint64 sorted`, `uint64 psoStructId`, `uint16 count`, `uint16 capacity`, `uint32 pad` (`referent_hash` = `(val_idx << 16) \| key_idx`) |
-| `0x75` | `0x00` | `MAP_ATFLATHASHMAP` | 16 | Swiss-table flat hash map: `uint32 psoStructId`, `uint32 count`, `uint32 num_groups`, `uint32 pad` (new in RAGE 9) |
+| `0x75` | `0x00` | `MAP_ATFLATHASHMAP` | 16 | Swiss-table flat hash map: `uint32 num_groups`, `uint32 count`, `uint64 psoStructId` (new in RAGE 9) |
+
+Map types `0x73`, `0x76`, and `0x77` (16-byte headers observed rarely in `data.rpf`) also pack `(val_idx << 16) | key_idx` into `referent_hash` referencing anonymous (`0x00000100`) helper members, which decoders must skip when iterating real struct fields.
 
 #### RAGE 9 Swiss-Table `MAP_ATFLATHASHMAP` (`0x75`)
 
-Observed in `anim.rpf @ 0x00006000`: the `psoStructId` points to a `PSIN` block of `num_groups` groups, where each group is a synthetic `LSCH` struct (`0x00000101`) containing:
+Observed in `anim.rpf @ 0x00006000` and 262 schema members across `data.rpf`: the 16-byte header is `<IIQ` (`uint32 num_groups`, `uint32 count`, `uint64 psoStructId`). The `psoStructId` points to a `PSIN` block of `num_groups` groups, where each group is a synthetic `LSCH` struct (`0x00000101` / `0x00000103` / etc.) containing:
 - `uint8 control[16]` (`type=0x50` of `0x11`): `0x80` = empty slot, `0x00..0x7F` = occupied slot (H2 hash tag)
-- `Entry entries[16]` (`type=0x50` of `0x05`): 16 key/value entry structs (`0x00000100`).
+- `Entry entries[16]` (`type=0x50` of `0x05`): 16 key/value entry structs (`0x00000100` / `0x00000102` / etc.).
 
 ---
 
@@ -300,9 +307,29 @@ python tools/pso_decode.py verify d:\Games\GTA6\data.rpf d:\Games\GTA6\levels.rp
 
 ### Automated Verification Results
 
-*(Verified via `python tools/pso_decode.py verify d:\Games\GTA6\data.rpf d:\Games\GTA6\levels.rpf d:\Games\GTA6\anim.rpf --max-mb 128 --limit 500`)*
+#### Full `data.rpf` sweep
+
+```powershell
+python -B tools/pso_decode.py verify data.rpf --max-mb 0 --limit 0
+```
+
+- **2,081 / 2,081 RAGE 9 PSOs passed (100.00%)** (`2,081 / 2,135` total zlib-wrapped PSOs; the remaining **54** are legacy big-endian `PMAP`/`PSCH` PSOs documented in [pso_legacy_psch.md](pso_legacy_psch.md), which fail `parse_pso_bytes` with `Missing required section LSCH`):
+  - **44,672** schema structs, **291,558** schema members, **13,540** schema enums parsed with exact byte accounting across all 7 sections (`PSIN`, `LSCH`, `LENM`, `LSNS`, `LGID`, `LRSC`, `CHKS`).
+  - **376,743** struct instances and **2,119,470** fields recursively decoded into valid JSON with **0 RAGE 9 decode errors**.
+
+#### Bounded multi-archive sample
+
+```powershell
+python -B tools/pso_decode.py verify data.rpf levels.rpf anim.rpf --max-mb 128 --limit 500
+```
 
 - **507 / 507 PSOs passed (100.00% pass rate)** across `data.rpf` (500/500), `levels.rpf` (6/6), and `anim.rpf` (1/1):
   - **24,954** schema structs, **157,870** schema members, **7,304** schema enums parsed with exact byte accounting across all 7 sections (`PSIN`, `LSCH`, `LENM`, `LSNS`, `LGID`, `LRSC`, `CHKS`).
   - **140,580** struct instances and **560,764** fields recursively decoded into valid JSON with **0 unknown field types** and **0 errors**.
-  - All 22 observed `(type_id, sub_type)` pairs covered, including `STRING_POINTER64` (`0x42`), `GUID_REF` (`0x08` + `LGID` UUIDv4), `BITSET` (`0x65`), `ARRAY_ATFIXEDARRAY` (`0x53`), `ARRAY_ATVECTOR` (`0x5C`), `MAP_ATBINARYMAP` (`0x71`), and the new RAGE 9 Swiss-table `MAP_ATFLATHASHMAP` (`0x75`).
+
+---
+
+## 10. Open Questions
+
+- **Rare `psoType` IDs in full `data.rpf`**: Across all 2,081 RAGE 9 PSOs in `data.rpf`, 11 rare `psoType` IDs are decoded via the fallback raw-8-byte stub (`0x0C`, `0x0D`, `0x40` `STRING_MEMBER`, `0x44`, `0x4B`, `0x63`, `0x64`, `0x68`, `0x73`, `0x76`, `0x77`). Characterizing their exact binary layouts (especially the 16-byte map variants `0x73`/`0x76`/`0x77` and string variants `0x40`/`0x44`/`0x4B`) is left for follow-up work.
+- **Exact distinction between `0x31` (`VEC3V`) and `0x33` (`VEC3V_ALT`)**: Both are 16-byte 4-float SIMD vectors; distinguishing their semantic C++ types (e.g. `Vec3V` vs `QuatV` or color/direction subtype) requires further schema correlation.

@@ -32,6 +32,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 import gta6_paths  # noqa: E402
+import stream_scan  # noqa: E402
 
 TOOL = "navmesh_export"
 DEFAULT_REL = "navmeshes.rpf"
@@ -76,40 +77,26 @@ def decode_nav_idx(nav_idx: int):
     return nav_idx & 0x1FF, (nav_idx >> 9) & 0x1FF
 
 
-def read_rsc_virtual(f, base: int, max_chunks: int = 64) -> bytes:
-    """Decompress the full virtual segment of a RAGE 9 RSC resource at `base`."""
-    f.seek(base)
-    if f.read(16) != b"\x00" * 16:
+def read_rsc_virtual(src, base: int, max_chunks: int = 64) -> bytes:
+    """Decompress the full virtual segment of a RAGE 9 RSC resource at `base`.
+
+    `src` may be a `stream_scan.FileView`, `bytes`/`bytearray`/`memoryview`, or a binary file object.
+    """
+    view = src if isinstance(src, (stream_scan.FileView, bytes, bytearray, memoryview)) else stream_scan.FileView(src)
+    if view[base : base + 16] != b"\x00" * 16:
         return b""
     cur = base + 16
     out = bytearray()
     for _ in range(max_chunks):
-        f.seek(cur)
-        hdr2 = f.read(2)
+        hdr2 = view[cur : cur + 2]
         if hdr2 not in (b"\x78\xda", b"\x78\x9c", b"\x78\x01"):
             break
-        f.seek(cur)
-        raw = f.read(2 * 1024 * 1024)
-        d = zlib.decompressobj()
         try:
-            part = d.decompress(raw)
+            part, _eof, comp = stream_scan.inflate(view, cur, 16 * 1024 * 1024)
         except Exception:
             break
-        if not d.eof:
-            f.seek(cur)
-            raw = f.read(16 * 1024 * 1024)
-            d = zlib.decompressobj()
-            try:
-                part = d.decompress(raw)
-            except Exception:
-                break
         out.extend(part)
-        comp = len(raw) - len(d.unused_data)
         cur = align16(cur + comp)
-        if len(out) >= 16:
-            pmap = struct.unpack_from("<Q", out, 8)[0]
-            if is_virt_ptr(pmap) and (pmap & 0x0FFFFFFF) < len(out):
-                break
     return bytes(out)
 
 
@@ -347,46 +334,45 @@ def parse_navmesh_full(virt: bytes):
     }
 
 
+def scan_view_headers(view):
+    """Streaming scan of a FileView or bytes yielding (kind, offset, header_dict_or_None).
+
+    Only decompresses the first 240 bytes of each 0x1000-aligned RSC resource.
+    """
+    pat = b"\x00" * 16 + b"\x78"
+    n = len(view)
+    pos = 0
+    while True:
+        idx = view.find(pat, pos)
+        if idx == -1:
+            break
+        if (idx & 0xFFF) == 0 and idx + 18 <= n and view[idx + 17] in (0xDA, 0x9C, 0x01):
+            try:
+                hdr = zlib.decompressobj().decompress(view[idx + 16 : idx + 16 + 1024], 0xF0)
+            except Exception:
+                hdr = b""
+            if len(hdr) >= 0x50 and hdr[0x10:0x14] == b"0DRP":
+                yield ("0DRP", idx, None)
+            elif len(hdr) >= 0xF0:
+                nav = parse_navmesh_header(hdr)
+                if nav is not None:
+                    yield ("NAVMESH", idx, nav)
+                else:
+                    # Check for paired CNavMeshHeightMesh (version == 8 at +0x10, 128 at +0x28..0x30)
+                    vt, pmap = struct.unpack_from("<QQ", hdr, 0)
+                    if vt == 0 and is_virt_ptr(pmap):
+                        yield ("HEIGHTMESH_OR_OTHER", idx, None)
+        pos = idx + 0x1000 - (idx & 0xFFF)
+
+
 def scan_archive_headers(rpf_path: str):
     """Fast streaming scan of navmeshes.rpf yielding (kind, offset, header_dict_or_None).
 
-    Only decompresses the first 240 bytes of each 0x1000-aligned RSC resource,
-    scanning the full 6.71 GB archive in ~7-10 seconds.
+    Streams through stream_scan.FileView in bounded memory, scanning the full 6.71 GB
+    archive in ~7-10 seconds.
     """
-    fsize = os.path.getsize(rpf_path)
-    pat = b"\x00" * 16 + b"\x78"
-    chunk_sz = 64 * 1024 * 1024
-    overlap = 0x2000
-
-    with open(rpf_path, "rb") as f:
-        pos = 0
-        while pos < fsize:
-            f.seek(pos)
-            buf = f.read(chunk_sz + overlap)
-            if not buf:
-                break
-            scan_end = min(len(buf), chunk_sz)
-            idx = buf.find(pat, 0, scan_end)
-            while idx != -1:
-                if (idx & 0xFFF) == 0 and idx + 18 <= len(buf) and buf[idx + 17] in (0xDA, 0x9C, 0x01):
-                    abs_off = pos + idx
-                    try:
-                        hdr = zlib.decompressobj().decompress(buf[idx + 16 : idx + 16 + 1024], 0xF0)
-                    except Exception:
-                        hdr = b""
-                    if len(hdr) >= 0x50 and hdr[0x10:0x14] == b"0DRP":
-                        yield ("0DRP", abs_off, None)
-                    elif len(hdr) >= 0xF0:
-                        nav = parse_navmesh_header(hdr)
-                        if nav is not None:
-                            yield ("NAVMESH", abs_off, nav)
-                        else:
-                            # Check for paired CNavMeshHeightMesh (version == 8 at +0x10, 128 at +0x28..0x30)
-                            vt, pmap = struct.unpack_from("<QQ", hdr, 0)
-                            if vt == 0 and is_virt_ptr(pmap):
-                                yield ("HEIGHTMESH_OR_OTHER", abs_off, None)
-                idx = buf.find(pat, idx + 0x1000 - (idx & 0xFFF), scan_end)
-            pos += chunk_sz
+    with stream_scan.FileView.open_path(rpf_path) as view:
+        yield from scan_view_headers(view)
 
 
 def find_tile_offsets(rpf_path: str, targets=None, grid_rect=None, find_global=False, build_id=None):
@@ -443,8 +429,8 @@ def cmd_inspect(args):
         print("Specify --offset 0x..., --grid GX GY, or --global-mesh", file=sys.stderr)
         sys.exit(1)
 
-    with open(args.rpf, "rb") as f:
-        virt = read_rsc_virtual(f, offset)
+    with stream_scan.FileView.open_path(args.rpf) as view:
+        virt = read_rsc_virtual(view, offset)
     if not virt:
         print(f"Failed to decompress RSC virtual segment at 0x{offset:X}", file=sys.stderr)
         sys.exit(1)
@@ -590,10 +576,10 @@ def cmd_export_obj(args):
     v_base = 1
     all_ok = True
 
-    with open(args.rpf, "rb") as rf, open(args.out, "w", encoding="utf-8") as wf:
+    with stream_scan.FileView.open_path(args.rpf) as view, open(args.out, "w", encoding="utf-8") as wf:
         wf.write("# RAGE 9 CNavMesh world-space export (navmesh_export.py)\n")
         for off in offsets:
-            virt = read_rsc_virtual(rf, off)
+            virt = read_rsc_virtual(view, off)
             mesh = parse_navmesh_full(virt)
             if not mesh:
                 print(f"Skipping 0x{off:X}: not a valid CNavMesh", file=sys.stderr)
@@ -1023,32 +1009,551 @@ def _rng(vals):
     return f"min={min(vals):+.2f} avg={sum(vals) / len(vals):+.2f} max={max(vals):+.2f}"
 
 
+def _link_stat_new():
+    return {
+        "n": 0,
+        "dz_min": float("inf"),
+        "dz_max": float("-inf"),
+        "dz_sum": 0.0,
+        "dz_neg": 0,
+        "dxy_min": float("inf"),
+        "dxy_max": float("-inf"),
+        "dxy_sum": 0.0,
+    }
+
+
+def _link_stat_add(st: dict, dz: float, dxy: float):
+    st["n"] += 1
+    if dz < st["dz_min"]:
+        st["dz_min"] = dz
+    if dz > st["dz_max"]:
+        st["dz_max"] = dz
+    st["dz_sum"] += dz
+    if dz < 0.0:
+        st["dz_neg"] += 1
+    if dxy < st["dxy_min"]:
+        st["dxy_min"] = dxy
+    if dxy > st["dxy_max"]:
+        st["dxy_max"] = dxy
+    st["dxy_sum"] += dxy
+
+
+def _link_stat_fmt(st: dict) -> str:
+    n = st["n"]
+    if n == 0:
+        return "n=0"
+    return (
+        f"n={n:,}  dz min={st['dz_min']:+.2f} avg={st['dz_sum'] / n:+.2f} max={st['dz_max']:+.2f}"
+        f"  dxy min={st['dxy_min']:+.2f} avg={st['dxy_sum'] / n:+.2f} max={st['dxy_max']:+.2f}"
+        f"  dz<0: {st['dz_neg']:,}"
+    )
+
+
+DZ_BUCKET_EDGES = (-10.0, -5.0, -2.0, 0.0, 2.0, 5.0, 10.0)
+DZ_BUCKET_LABELS = ("<-10m", "[-10,-5)", "[-5,-2)", "[-2,0)", "[0,+2)", "[+2,+5)", "[+5,+10)", ">=+10m")
+
+
+def _dz_bucket_idx(dz: float) -> int:
+    for i, edge in enumerate(DZ_BUCKET_EDGES):
+        if dz < edge:
+            return i
+    return len(DZ_BUCKET_EDGES)
+
+
+def verify_view_all(view) -> dict:
+    """Single-pass streaming verification of every CNavMesh in `view` (FileView or bytes).
+
+    Holds only one decompressed tile in memory at a time. Computes archive-wide header
+    invariants plus per-tile structural, water/+0x28, special-link type & neighbour-tile
+    dz, split-array, quadtree, and aux-pair checks across all tiles.
+    """
+    t0 = time.time()
+    arch = {
+        "file_size": len(view), "n_0drp": 0, "drp_first": None, "drp_last": None,
+        "n_nav": 0, "transform_identity": 0, "uverts_zero": 0, "aux_odd": 0,
+        "dynamic": Counter(), "global": [], "other": 0,
+    }
+    cells = {}
+    tiles_by_bid = Counter()
+
+    decompress_fail = 0
+    tiles_checked = 0
+    world_tiles_checked = 0
+    tree_ext_ok = 0
+    world_origin_ok = 0
+    split_stats = {
+        label: {"checked": 0, "full_ok": 0, "starts_ok": 0, "sum_ok": 0, "count_ok": 0, "type_tags": Counter()}
+        for label in ("compressed_verts", "vertex_indices", "adj_polys", "polys")
+    }
+    sum_nverts_ok = 0
+    slice_gaps_total = 0
+    poly_nav_idx_mismatch = 0
+    pad1e_nonzero = 0
+    per_flags = {}
+
+    slink_slice_refs = 0
+    slink_slice_mismatch = 0
+    link_by_type = {}
+    link_same_tile = _link_stat_new()
+    link_cross_tile = _link_stat_new()
+    link_cross_by_type = {}
+    link_cross_kind = Counter()  # "from_only", "to_only", "both"
+    link_cross_dz_hist = [0] * len(DZ_BUCKET_LABELS)
+    link_cross_min_ex = None  # (dz, off, own_nav, fn, tn, lt, dxy)
+    link_cross_max_ex = None
+
+    aux_records_total = 0
+    aux_pairs_total = 0
+    aux_pairs_same_pos = 0
+
+    qt_leaf_reserved_nz = 0
+    qt_world_shapes = Counter()
+
+    inv65535 = 1.0 / 65535.0
+    poly_unpack = struct.Struct("<III12xHH2xHI4xI").iter_unpack
+    slink_unpack = struct.Struct("<6HHHIIII").iter_unpack
+
+    for kind, off, nav in scan_view_headers(view):
+        if kind == "0DRP":
+            arch["n_0drp"] += 1
+            if arch["drp_first"] is None:
+                arch["drp_first"] = off
+            arch["drp_last"] = off
+            continue
+        if kind != "NAVMESH":
+            arch["other"] += 1
+            continue
+
+        # Archive-level header accounting
+        arch["n_nav"] += 1
+        arch["transform_identity"] += tuple(nav["transform"]) == IDENTITY_34
+        arch["uverts_zero"] += nav["p_uncompressed_verts"] == 0
+        arch["aux_odd"] += nav["num_aux_b8"] & 1
+        if nav["is_global"]:
+            arch["global"].append((off, nav["flags"], nav["num_verts"], nav["num_polys"], nav["extents"]))
+        elif nav["is_dynamic"]:
+            arch["dynamic"][(nav["flags"], nav["nav_idx"], nav["build_id"])] += 1
+        elif nav["is_world_tile"]:
+            cells.setdefault(nav["build_id"], set()).add((nav["grid_x"], nav["grid_y"]))
+            tiles_by_bid[nav["build_id"]] += 1
+
+        # Full tile decompression (one tile in memory at a time)
+        virt = read_rsc_virtual(view, off)
+        if not virt or len(virt) < 0xF0:
+            decompress_fail += 1
+            continue
+        h = nav
+        tiles_checked += 1
+        own_nav = h["nav_idx"]
+        ext = h["extents"]
+        sx, sy, sz = ext[0] * inv65535, ext[1] * inv65535, ext[2] * inv65535
+
+        # Quadtree root AABB & tree walk
+        tree_min = (0.0, 0.0, 0.0)
+        tree_max = ext
+        if is_virt_ptr(h["p_sector_tree"]):
+            to = h["p_sector_tree"] & 0x0FFFFFFF
+            if to + 0x30 <= len(virt):
+                tree_min = struct.unpack_from("<3f", virt, to)
+                tree_max = struct.unpack_from("<3f", virt, to + 0x10)
+            qt_nodes = 0
+            qt_leaves = 0
+            qt_max_depth = 0
+            stack = [(h["p_sector_tree"], 0)]
+            while stack:
+                ptr, depth = stack.pop()
+                o = ptr & 0x0FFFFFFF
+                if o + 0x60 > len(virt):
+                    continue
+                qt_nodes += 1
+                if depth > qt_max_depth:
+                    qt_max_depth = depth
+                ld = struct.unpack_from("<Q", virt, o + 0x2C)[0]
+                if is_virt_ptr(ld):
+                    qt_leaves += 1
+                    lo = ld & 0x0FFFFFFF
+                    if lo + 0x20 <= len(virt):
+                        r00, _, r10 = struct.unpack_from("<QQQ", virt, lo)
+                        if r00 != 0:
+                            qt_leaf_reserved_nz += 1
+                        if r10 != 0:
+                            qt_leaf_reserved_nz += 1
+                else:
+                    for ci in range(4):
+                        cp = struct.unpack_from("<Q", virt, o + 0x34 + ci * 8)[0]
+                        if is_virt_ptr(cp):
+                            stack.append((cp, depth + 1))
+            if h["is_world_tile"]:
+                qt_world_shapes[(qt_nodes, qt_leaves, qt_max_depth)] += 1
+
+        eps = 1e-3
+        if all(abs((tree_min[i] + ext[i]) - tree_max[i]) <= eps for i in range(3)):
+            tree_ext_ok += 1
+        if h["is_world_tile"]:
+            world_tiles_checked += 1
+            wx, wy = grid_to_world_min(h["grid_x"], h["grid_y"])
+            if abs(tree_min[0] - wx) <= eps and abs(tree_min[1] - wy) <= eps:
+                world_origin_ok += 1
+
+        # CSplitArray invariants
+        vidx_total = 0
+        adj_total = 0
+        polys_raw = b""
+        for label, ptr, esz, expect_cnt in (
+            ("compressed_verts", h["p_compressed_verts"], 6, h["num_verts"]),
+            ("vertex_indices", h["p_vertex_indices"], 2, h["adj_poly_count"]),
+            ("adj_polys", h["p_adj_polys"], 12, h["adj_poly_count"]),
+            ("polys", h["p_polys"], 44, h["num_polys"]),
+        ):
+            info = read_split_array_info(virt, ptr)
+            if not info:
+                continue
+            ss = split_stats[label]
+            ss["checked"] += 1
+            ss["type_tags"][info["type_tag"]] += 1
+            cap = 16384 // esz
+            chunks = info["chunks"]
+            cnts = [c for _, c, _ in chunks]
+            starts = [s for _, _, s in chunks]
+            cum = []
+            acc = 0
+            for c in cnts:
+                cum.append(acc)
+                acc += c
+            if all(c == cap for c in cnts[:-1]):
+                ss["full_ok"] += 1
+            if starts == cum:
+                ss["starts_ok"] += 1
+            if acc == info["total_count"]:
+                ss["sum_ok"] += 1
+            if info["total_count"] == expect_cnt:
+                ss["count_ok"] += 1
+            if label == "vertex_indices":
+                vidx_total = info["total_count"]
+            elif label == "adj_polys":
+                adj_total = info["total_count"]
+            elif label == "polys":
+                out_p = bytearray()
+                for c_off, ccnt, _ in chunks:
+                    out_p.extend(virt[c_off : c_off + ccnt * 44])
+                polys_raw = bytes(out_p)
+
+        # Special links (unpack once; collect from_poly/to_poly for poly slice check)
+        n_sl = h["num_special_links"]
+        sl_fp = []
+        sl_tp = []
+        if is_virt_ptr(h["p_special_links"]) and n_sl > 0:
+            ao = h["p_special_links"] & 0x0FFFFFFF
+            end_ao = min(len(virt), ao + n_sl * 32)
+            ox, oy = tree_min[0], tree_min[1]
+            is_dyn = h["is_dynamic"]
+            need_polys = h["num_special_link_indices"] > 0
+            for x1, y1, z1, x2, y2, z2, fp, tp, fn, tn, flg, _extra in slink_unpack(memoryview(virt)[ao:end_ao]):
+                if need_polys:
+                    sl_fp.append(fp)
+                    sl_tp.append(tp)
+                lt = (flg >> 20) & 0xF
+                dz = (z2 - z1) * sz
+                if fn == own_nav or is_dyn:
+                    p1x = ox + x1 * sx
+                    p1y = oy + y1 * sy
+                else:
+                    nox = ((fn & 0x1FF) - GRID_ORIGIN) * TILE_SIZE_M
+                    noy = (((fn >> 9) & 0x1FF) - GRID_ORIGIN) * TILE_SIZE_M
+                    p1x = nox + x1 * sx
+                    p1y = noy + y1 * sy
+                if tn == own_nav or is_dyn:
+                    p2x = ox + x2 * sx
+                    p2y = oy + y2 * sy
+                else:
+                    nox = ((tn & 0x1FF) - GRID_ORIGIN) * TILE_SIZE_M
+                    noy = (((tn >> 9) & 0x1FF) - GRID_ORIGIN) * TILE_SIZE_M
+                    p2x = nox + x2 * sx
+                    p2y = noy + y2 * sy
+                dxy = math.hypot(p2x - p1x, p2y - p1y)
+
+                st = link_by_type.get(lt)
+                if st is None:
+                    st = _link_stat_new()
+                    link_by_type[lt] = st
+                _link_stat_add(st, dz, dxy)
+
+                if fn == own_nav and tn == own_nav:
+                    _link_stat_add(link_same_tile, dz, dxy)
+                else:
+                    _link_stat_add(link_cross_tile, dz, dxy)
+                    cst = link_cross_by_type.get(lt)
+                    if cst is None:
+                        cst = _link_stat_new()
+                        link_cross_by_type[lt] = cst
+                    _link_stat_add(cst, dz, dxy)
+                    if fn != own_nav and tn != own_nav:
+                        link_cross_kind["both"] += 1
+                    elif fn != own_nav:
+                        link_cross_kind["from_only"] += 1
+                    else:
+                        link_cross_kind["to_only"] += 1
+                    link_cross_dz_hist[_dz_bucket_idx(dz)] += 1
+                    if link_cross_min_ex is None or dz < link_cross_min_ex[0]:
+                        link_cross_min_ex = (dz, off, own_nav, fn, tn, lt, dxy)
+                    if link_cross_max_ex is None or dz > link_cross_max_ex[0]:
+                        link_cross_max_ex = (dz, off, own_nav, fn, tn, lt, dxy)
+
+        sl_idx = ()
+        if is_virt_ptr(h["p_special_link_indices"]) and h["num_special_link_indices"]:
+            so = h["p_special_link_indices"] & 0x0FFFFFFF
+            sl_idx = struct.unpack_from(f"<{h['num_special_link_indices']}H", virt, so)
+        n_sl_idx = len(sl_idx)
+        n_sl_actual = len(sl_fp)
+
+        # Polygon scan (water bit, +0x28, flags2, pad1e, vert_slice contiguity, slink slices)
+        fl = h["flags"]
+        wf = per_flags.get(fl)
+        if wf is None:
+            wf = {
+                "tiles": 0, "tiles_with_water": 0, "polys": 0,
+                "water_polys": 0, "land_polys": 0,
+                "u28_zero_on_water": 0, "u28_nonzero_on_water": 0,
+                "u28_zero_on_land": 0, "u28_nonzero_on_land": 0,
+                "f2_bits123_on_water": 0, "f2_bit9_on_water": 0, "f2_bit9_on_land": 0,
+            }
+            per_flags[fl] = wf
+        wf["tiles"] += 1
+
+        expect_vi = 0
+        sum_nv = 0
+        tile_water = 0
+        tile_land = 0
+        tile_u28_zw = 0
+        tile_u28_nzw = 0
+        tile_u28_zl = 0
+        tile_u28_nzl = 0
+        tile_f2_123w = 0
+        tile_f2_b9w = 0
+        tile_f2_b9l = 0
+        tile_pad_nz = 0
+        tile_gaps = 0
+        tile_nav_mism = 0
+        tile_sl_refs = 0
+        tile_sl_mism = 0
+
+        for pi, (p_nav, f1, f2, _flags1, flags2, pad1e, u20, u28) in enumerate(poly_unpack(polys_raw)):
+            if p_nav != own_nav:
+                tile_nav_mism += 1
+            nv = f1 & 0xF
+            fvi = (f1 >> 4) & 0x0FFFFFFF
+            if fvi != expect_vi:
+                tile_gaps += 1
+            expect_vi = fvi + nv
+            sum_nv += nv
+            if pad1e:
+                tile_pad_nz += 1
+            if f2 & 0x80:
+                tile_water += 1
+                if u28 == 0:
+                    tile_u28_zw += 1
+                else:
+                    tile_u28_nzw += 1
+                if flags2 & 0x0E:
+                    tile_f2_123w += 1
+                if flags2 & 0x200:
+                    tile_f2_b9w += 1
+            else:
+                tile_land += 1
+                if u28 == 0:
+                    tile_u28_zl += 1
+                else:
+                    tile_u28_nzl += 1
+                if flags2 & 0x200:
+                    tile_f2_b9l += 1
+            nsl = u20 & 0x3F
+            if nsl:
+                fsl = (u20 >> 6) & 0xFFFF
+                tile_sl_refs += nsl
+                for j in range(nsl):
+                    idx_pos = fsl + j
+                    if idx_pos >= n_sl_idx:
+                        tile_sl_mism += 1
+                    else:
+                        li = sl_idx[idx_pos]
+                        if li >= n_sl_actual or (pi != sl_fp[li] and pi != sl_tp[li]):
+                            tile_sl_mism += 1
+
+        if tile_water > 0:
+            wf["tiles_with_water"] += 1
+        wf["polys"] += tile_water + tile_land
+        wf["water_polys"] += tile_water
+        wf["land_polys"] += tile_land
+        wf["u28_zero_on_water"] += tile_u28_zw
+        wf["u28_nonzero_on_water"] += tile_u28_nzw
+        wf["u28_zero_on_land"] += tile_u28_zl
+        wf["u28_nonzero_on_land"] += tile_u28_nzl
+        wf["f2_bits123_on_water"] += tile_f2_123w
+        wf["f2_bit9_on_water"] += tile_f2_b9w
+        wf["f2_bit9_on_land"] += tile_f2_b9l
+
+        pad1e_nonzero += tile_pad_nz
+        slice_gaps_total += tile_gaps
+        poly_nav_idx_mismatch += tile_nav_mism
+        slink_slice_refs += tile_sl_refs
+        slink_slice_mismatch += tile_sl_mism
+        if sum_nv == h["adj_poly_count"] == vidx_total == adj_total:
+            sum_nverts_ok += 1
+
+        # Aux 0xB8 pairs
+        n_aux = h["num_aux_b8"]
+        if n_aux:
+            aux_records_total += n_aux
+            pairs = n_aux // 2
+            aux_pairs_total += pairs
+            if is_virt_ptr(h["p_aux_b8"]):
+                ao = h["p_aux_b8"] & 0x0FFFFFFF
+                for k in range(pairs):
+                    base_k = ao + (2 * k) * 96
+                    if virt[base_k + 8 : base_k + 20] == virt[base_k + 104 : base_k + 116]:
+                        aux_pairs_same_pos += 1
+
+    prim = cells.get(PRIMARY_BUILD_ID, set())
+    arch["builds"] = {
+        bid: (tiles_by_bid[bid], len(c), len(c & prim) if bid != PRIMARY_BUILD_ID else len(c))
+        for bid, c in sorted(cells.items(), key=lambda kv: -tiles_by_bid[kv[0]])
+    }
+    arch["unique_cells"] = len(set().union(*cells.values())) if cells else 0
+
+    return {
+        "elapsed_s": time.time() - t0,
+        "archive": arch,
+        "tiles_checked": tiles_checked,
+        "world_tiles_checked": world_tiles_checked,
+        "decompress_fail": decompress_fail,
+        "tree_ext_ok": tree_ext_ok,
+        "world_origin_ok": world_origin_ok,
+        "split_stats": split_stats,
+        "sum_nverts_ok": sum_nverts_ok,
+        "slice_gaps_total": slice_gaps_total,
+        "poly_nav_idx_mismatch": poly_nav_idx_mismatch,
+        "pad1e_nonzero": pad1e_nonzero,
+        "per_flags": per_flags,
+        "slink_slice_refs": slink_slice_refs,
+        "slink_slice_mismatch": slink_slice_mismatch,
+        "link_by_type": link_by_type,
+        "link_same_tile": link_same_tile,
+        "link_cross_tile": link_cross_tile,
+        "link_cross_by_type": link_cross_by_type,
+        "link_cross_kind": link_cross_kind,
+        "link_cross_dz_hist": link_cross_dz_hist,
+        "link_cross_min_ex": link_cross_min_ex,
+        "link_cross_max_ex": link_cross_max_ex,
+        "aux_records_total": aux_records_total,
+        "aux_pairs_total": aux_pairs_total,
+        "aux_pairs_same_pos": aux_pairs_same_pos,
+        "qt_leaf_reserved_nz": qt_leaf_reserved_nz,
+        "qt_world_shapes": qt_world_shapes,
+    }
+
+
+def verify_all_tiles(rpf_path: str) -> dict:
+    with stream_scan.FileView.open_path(rpf_path) as view:
+        return verify_view_all(view)
+
+
+def _print_archive_summary(rpf_path: str, a: dict):
+    fs = a["file_size"]
+    print(f"=== Archive {rpf_path} ===")
+    print(f"  file_size              : {fs:,} B ({fs / 1e9:.2f} GB, {fs / 2**30:.2f} GiB)")
+    print(f"  0DRP                   : {a['n_0drp']:,}  first=0x{a['drp_first'] or 0:09X}  last=0x{a['drp_last'] or 0:09X}"
+          f"  ({100.0 * (a['drp_last'] or 0) / fs if fs else 0.0:.1f}% of file)")
+    print(f"  CNavMesh               : {a['n_nav']:,}   other RSC (heightmesh etc.): {a['other']:,}")
+    print(f"  transform == identity  : {a['transform_identity']:,} / {a['n_nav']:,}")
+    print(f"  uncompressed_verts == 0: {a['uverts_zero']:,} / {a['n_nav']:,}")
+    print(f"  num_aux_records odd    : {a['aux_odd']:,}")
+    for (fl, ni, bid), n in sorted(a["dynamic"].items()):
+        print(f"  dynamic flags=0x{fl:02X} navmesh_index=0x{ni:X} build_id=0x{bid:08X}: {n:,}")
+    for off, fl, nv, np_, ext in a["global"]:
+        print(f"  global @ 0x{off:09X} flags=0x{fl:02X} verts={nv:,} polys={np_:,} extents=({ext[0]:.3f}, {ext[1]:.3f}, {ext[2]:.4f})")
+    print(f"  world unique cells     : {a['unique_cells']:,}")
+    for bid, (nt, nc, ov) in a["builds"].items():
+        print(f"  build_id 0x{bid:08X}    : tiles={nt:,} unique_cells={nc:,} cells_also_in_primary={ov:,}")
+
+
+def _print_verify_all_summary(res: dict):
+    n = res["tiles_checked"]
+    nw = res["world_tiles_checked"]
+    print(f"\n=== Full-Archive Per-Tile Checks ({n:,} tiles in {res['elapsed_s']:.1f}s) ===")
+    print(f"  decompress failures    : {res['decompress_fail']:,}")
+    print(f"  tree_min+ext==tree_max : {res['tree_ext_ok']:,} / {n:,}")
+    print(f"  world origin == grid   : {res['world_origin_ok']:,} / {nw:,}")
+    print(f"  vert_slice sum==adj==vi: {res['sum_nverts_ok']:,} / {n:,}   slice_gaps={res['slice_gaps_total']:,}")
+    print(f"  poly nav_idx mismatch  : {res['poly_nav_idx_mismatch']:,}")
+    print(f"  pad +0x1E non-zero     : {res['pad1e_nonzero']:,}")
+    print(f"  special-link slice refs: {res['slink_slice_refs']:,}  mismatches: {res['slink_slice_mismatch']:,}")
+    print(f"  aux 0xB8 pairs same pos: {res['aux_pairs_same_pos']:,} / {res['aux_pairs_total']:,}  (records={res['aux_records_total']:,})")
+    print(f"  quadtree leaf rsv nz   : {res['qt_leaf_reserved_nz']:,}")
+    top_qt = ", ".join(f"(n={k[0]},l={k[1]},d={k[2]}):{v:,}" for k, v in res["qt_world_shapes"].most_common(5))
+    print(f"  world quadtree shapes  : {top_qt}")
+
+    print("\n--- CSplitArray Invariants (all tiles) ---")
+    for label, ss in res["split_stats"].items():
+        tags = {hex(k): v for k, v in sorted(ss["type_tags"].items())}
+        print(f"  {label:<17s}: checked={ss['checked']:,} full_at_cap={ss['full_ok']:,} "
+              f"starts_cum={ss['starts_ok']:,} sum_ok={ss['sum_ok']:,} count_ok={ss['count_ok']:,} tags={tags}")
+
+    print("\n--- Water Bit (flags0&0x80) & +0x28 by Tile Flags ---")
+    tot_w = tot_u28zw = tot_u28nzw = tot_f2_123w = tot_f2_b9w = 0
+    for fl in sorted(res["per_flags"]):
+        wf = res["per_flags"][fl]
+        tot_w += wf["water_polys"]
+        tot_u28zw += wf["u28_zero_on_water"]
+        tot_u28nzw += wf["u28_nonzero_on_water"]
+        tot_f2_123w += wf["f2_bits123_on_water"]
+        tot_f2_b9w += wf["f2_bit9_on_water"]
+        print(
+            f"  flags=0x{fl:02X}: tiles={wf['tiles']:,} (with_water={wf['tiles_with_water']:,})  "
+            f"water={wf['water_polys']:,}/{wf['polys']:,}  "
+            f"u28==0_on_water={wf['u28_zero_on_water']:,}/{wf['water_polys']:,}  "
+            f"u28!=0_on_land={wf['u28_nonzero_on_land']:,}/{wf['land_polys']:,}  "
+            f"f2_b123_w={wf['f2_bits123_on_water']:,} f2_b9_w={wf['f2_bit9_on_water']:,} f2_b9_l={wf['f2_bit9_on_land']:,}"
+        )
+    print(f"  ALL water polys        : {tot_w:,}  u28==0: {tot_u28zw:,}  u28!=0: {tot_u28nzw:,}  "
+          f"f2_bits1..3: {tot_f2_123w:,}  f2_bit9: {tot_f2_b9w:,}")
+
+    print("\n--- Special Links by Type (all tiles) ---")
+    for lt in sorted(res["link_by_type"]):
+        print(f"  type {lt:2d} ({SPECIAL_LINK_TYPES.get(lt, 'UNKNOWN'):<18s}): {_link_stat_fmt(res['link_by_type'][lt])}")
+
+    print("\n--- Special Links: Same-Tile vs Neighbour-Tile (Cross-Tile) ---")
+    print(f"  same-tile              : {_link_stat_fmt(res['link_same_tile'])}")
+    print(f"  neighbour-tile         : {_link_stat_fmt(res['link_cross_tile'])}  kinds={dict(sorted(res['link_cross_kind'].items()))}")
+    for lt in sorted(res["link_cross_by_type"]):
+        print(f"    cross type {lt:2d} ({SPECIAL_LINK_TYPES.get(lt, 'UNKNOWN'):<18s}): {_link_stat_fmt(res['link_cross_by_type'][lt])}")
+    hist_s = "  ".join(f"{lbl}:{cnt:,}" for lbl, cnt in zip(DZ_BUCKET_LABELS, res["link_cross_dz_hist"]))
+    print(f"  neighbour-tile dz dist : {hist_s}")
+    if res["link_cross_min_ex"] is not None:
+        dz, off, own, fn, tn, lt, dxy = res["link_cross_min_ex"]
+        print(f"  neighbour-tile dz min  : {dz:+.2f}m @ 0x{off:09X} own=0x{own:05X} from=0x{fn:05X} to=0x{tn:05X} type={lt} dxy={dxy:.2f}m")
+    if res["link_cross_max_ex"] is not None:
+        dz, off, own, fn, tn, lt, dxy = res["link_cross_max_ex"]
+        print(f"  neighbour-tile dz max  : {dz:+.2f}m @ 0x{off:09X} own=0x{own:05X} from=0x{fn:05X} to=0x{tn:05X} type={lt} dxy={dxy:.2f}m")
+
+
 def cmd_verify(args):
+    if args.all:
+        res = verify_all_tiles(args.rpf)
+        if not args.skip_archive:
+            _print_archive_summary(args.rpf, res["archive"])
+        _print_verify_all_summary(res)
+        return
+
     if not args.skip_archive:
         a = archive_checks(args.rpf)
-        fs = a["file_size"]
-        print(f"=== Archive {args.rpf} ===")
-        print(f"  file_size              : {fs:,} B ({fs / 1e9:.2f} GB, {fs / 2**30:.2f} GiB)")
-        print(f"  0DRP                   : {a['n_0drp']:,}  first=0x{a['drp_first'] or 0:09X}  last=0x{a['drp_last'] or 0:09X}"
-              f"  ({100.0 * (a['drp_last'] or 0) / fs:.1f}% of file)")
-        print(f"  CNavMesh               : {a['n_nav']:,}   other RSC (heightmesh etc.): {a['other']:,}")
-        print(f"  transform == identity  : {a['transform_identity']:,} / {a['n_nav']:,}")
-        print(f"  uncompressed_verts == 0: {a['uverts_zero']:,} / {a['n_nav']:,}")
-        print(f"  num_aux_records odd    : {a['aux_odd']:,}")
-        for (fl, ni, bid), n in sorted(a["dynamic"].items()):
-            print(f"  dynamic flags=0x{fl:02X} navmesh_index=0x{ni:X} build_id=0x{bid:08X}: {n:,}")
-        for off, fl, nv, np_, ext in a["global"]:
-            print(f"  global @ 0x{off:09X} flags=0x{fl:02X} verts={nv:,} polys={np_:,} extents=({ext[0]:.3f}, {ext[1]:.3f}, {ext[2]:.4f})")
-        print(f"  world unique cells     : {a['unique_cells']:,}")
-        for bid, (nt, nc, ov) in a["builds"].items():
-            print(f"  build_id 0x{bid:08X}    : tiles={nt:,} unique_cells={nc:,} cells_also_in_primary={ov:,}")
+        _print_archive_summary(args.rpf, a)
 
     offsets = args.offset or list(DOC_SAMPLE_OFFSETS)
     link_acc = {}
-    with open(args.rpf, "rb") as f:
+    with stream_scan.FileView.open_path(args.rpf) as view:
         for o in offsets:
             off = int(o, 0)
-            virt = read_rsc_virtual(f, off)
+            virt = read_rsc_virtual(view, off)
             mesh = parse_navmesh_full(virt) if virt else None
             if not mesh:
                 print(f"\n=== 0x{off:09X}: not a CNavMesh ===")
@@ -1155,10 +1660,11 @@ def main():
     gta6_paths.add_game_dir_arg(p_gs, suppress=True)
     p_gs.set_defaults(func=cmd_grid_stats)
 
-    p_ver = sub.add_parser("verify", help="Re-run the checks behind docs/navmesh_rage9.md (archive pass + sample tiles)")
+    p_ver = sub.add_parser("verify", help="Re-run the checks behind docs/navmesh_rage9.md (archive pass + sample tiles or --all)")
     p_ver.add_argument("rpf", nargs="?", help=rpf_help)
     p_ver.add_argument("--offset", nargs="+", help="Tile offsets to deep-check (default: the doc's 4 sample tiles)")
     p_ver.add_argument("--skip-archive", action="store_true", help="Skip the full-archive header pass")
+    p_ver.add_argument("--all", action="store_true", help="Run streaming per-tile checks across every CNavMesh in the archive")
     gta6_paths.add_game_dir_arg(p_ver, suppress=True)
     p_ver.set_defaults(func=cmd_verify)
 

@@ -2,7 +2,7 @@
 
 Where a running game keeps vehicle handling, and how a single-player tuner plugin (fireball-mods on fireball-core) could reach the local player's vehicle and its handling components. This is **static** research on the executable on disk: RVAs, struct offsets, counts. Nothing here has been checked against a running game yet, so every layout and meaning below is a **Hypothesis:** until the live session in §4 confirms it.
 
-> **Tool:** [`tools/vehicle_runtime_scan.py`](../tools/vehicle_runtime_scan.py) (`static`, `ids`, `find`), on top of [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`xref`, `callers`, `ptrrun`, `strings`, `rtti`, `stores`).
+> **Tool:** [`tools/vehicle_runtime_scan.py`](../tools/vehicle_runtime_scan.py) (`static`, `descriptors`, `ids`, `find`), on top of [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`xref`, `callers`, `ptrrun`, `strings`, `rtti`, `stores`) and [`tools/handling_inspect.py`](../tools/handling_inspect.py) (`pso_decode`, `hash_resolver`).
 > **Build:** PE timestamp `0x6AF783D4`, as in [exe_address_map.md](exe_address_map.md). All addresses are RVAs (VA = image base + RVA). A rebuild moves them.
 > **Scope:** RVAs, offsets, counts and hash values only. No instruction listings or code bytes are in this doc. Where an offset was read from the operands of one function, the doc says so and labels it **Hypothesis:**.
 > **Handling data:** The PSO side (record struct `0x90779A14`, components, `1,097` records) is in [vehicle_shatter_and_tuning.md §4](vehicle_shatter_and_tuning.md).
@@ -43,34 +43,104 @@ This depends on one assumption: that the id at `+0x9C` is per entity rather than
 
 ## 2. Layout
 
-### 2.1 Handling struct descriptors (`static` §1)
-Each hash is the PSO struct name hash from the handling PSO.
+### 2.1 Handling struct descriptors and member tables (`static` §1, `descriptors`)
+Each struct hash is the PSO struct name hash (`atLiteralStringHash`) from the handling PSO (`data.rpf @ 0x1C35B000`). Across all `199` structs in that PSO, `31` (`0x00000100..0x0000011E`) are PSO-synthetic Swiss-table helper structs and **`168` are real C++ structs** (`1` root `0xC182020B` + `1` `HandlingRecord` + `60` top-level components + `92` nested structs + `14` schema-only sub-structs). All **`168/168`** have a unique `parStructureStaticData` descriptor in `.data` (`descriptors --verify`).
 
-**Descriptor layout (Hypothesis:)** All offsets are relative to `head`:
+#### Struct descriptor header (`head`, in `.data`)
+All offsets are relative to `head` (`hash_rva - 0x10`):
 
-| Offset | Content |
-| :--- | :--- |
-| `+0x00` | qword that the static initialisers fill at run time (the descriptor pointer the accessor returns) |
-| `+0x08` | DIR64 pointer to a member table in `.data` |
-| `+0x10` | struct hash |
-| `+0x14` | struct size (u32) |
-| `+0x18` | u16 flags and member offsets |
+| Offset | Size | Type | Content |
+| :--- | ---: | :--- | :--- |
+| `+0x00` | 8 | `u64` | Runtime `parStructure*` (zero in PE; populated by static initialisers and returned by the accessor leaf) |
+| `+0x08` | 8 | `DIR64` | Pointer to the packed `mem_table` blob in `.data` |
+| `+0x10` | 4 | `u32` | `struct_hash` (`atLiteralStringHash`, matches PSO `LSCH`) |
+| `+0x14` | 4 | `u32` | `struct_size` in bytes (`168/168` == PSO `sd.size`) |
+| `+0x18` | 2 | `u16` | `flags`: bits `7..9` (`(u18 & 0x0380) >> 7`) = `log2(align)` (`(u18 & 0x0380) << 1 == pso_flags` on `168/168`); bit `10` (`0x0400`) = `HAS_VIRTUALS` (`bool(u18 & 0x0400) == (first_offset >= 8)` on `168/168`) |
+| `+0x1A` | `4 × cnt` | `u32[cnt]` | Byte offset of each member inside the C++ struct (`1,531/1,531` == PSO member offsets) |
 
-| Struct | Hash | Hits | Hash RVA | Head | Size | PSO size | Member table | RIP refs to head | Functions |
-| :--- | :--- | ---: | :--- | :--- | ---: | ---: | :--- | ---: | ---: |
-| HandlingRecord | `0x90779A14` | 1 | `0x06C51078` | `0x06C51068` | 72 | 72 | `0x06C50F72` | 3 | 2 |
-| BasePhysics | `0xB4E0F8B0` | 1 | `0x06DC9DD8` | `0x06DC9DC8` | 208 | 208 | `0x06C39998` | 56 | 46 |
-| DrivetrainTraction | `0xEDF48412` | 1 | `0x06DC9BD0` | `0x06DC9BC0` | 528 | 528 | `0x06C3A822` | 65 | 53 |
-| EngineFluids | `0x88D3A1A3` | 1 | `0x06D7A278` | `0x06D7A268` | 352 | 352 | `0x06C3D0D2` | 22 | 21 |
-| TopSpeed | `0x0DA11ED9` | 1 | `0x06C3A2B0` | `0x06C3A2A0` | 40 | 40 | `0x06C3A128` | 5 | 4 |
-| Suspension | `0xBDAF2DC0` | 1 | `0x06C3C508` | `0x06C3C4F8` | 240 | — | `0x06C3BBB0` | 4 | 3 |
-| Damage | `0x7475B8EA` | 1 | `0x06C40EE8` | `0x06C40ED8` | 40 | — | `0x06C40D88` | 5 | 4 |
-| FlyingHandling | `0x6D59C63D` | 1 | `0x06C49280` | `0x06C49270` | 160 | — | `0x06C48CEA` | 3 | 2 |
-| BikeHandling | `0x53C1E998` | 1 | `0x06CD95D0` | `0x06CD95C0` | 168 | — | `0x06C434AB` | 31 | 26 |
+| Struct | Hash | Head | Size | `u18` (virt / align) | Members (`nz` def) | Member table (`bytes`) | Head RIP refs | Functions |
+| :--- | :--- | :--- | ---: | :--- | ---: | :--- | ---: | ---: |
+| HandlingRecord | `0x90779A14` | `0x06C51068` | 72 | `0x0580` (Y / 8) | 3 (0) | `0x06C50F72` (245) | 3 | 2 |
+| BasePhysics | `0xB4E0F8B0` | `0x06DC9DC8` | 208 | `0x0600` (Y / 16) | 24 (15) | `0x06C39998` (1,178) | 56 | 46 |
+| DrivetrainTraction | `0xEDF48412` | `0x06DC9BC0` | 528 | `0x0580` (Y / 8) | 97 (64) | `0x06C3A822` (4,936) | 65 | 53 |
+| EngineFluids | `0x88D3A1A3` | `0x06D7A268` | 352 | `0x0580` (Y / 8) | 47 (15) | `0x06C3D0D2` (2,421) | 22 | 21 |
+| TopSpeed | `0x0DA11ED9` | `0x06C3A2A0` | 40 | `0x0580` (Y / 8) | 8 (8) | `0x06C3A128` (371) | 5 | 4 |
+| Suspension | `0xBDAF2DC0` | `0x06C3C4F8` | 240 | `0x0180` (N / 8) | 45 (14) | `0x06C3BBB0` (2,371) | 4 | 3 |
+| Damage | `0x7475B8EA` | `0x06C40ED8` | 40 | `0x0580` (Y / 8) | 7 (6) | `0x06C40D88` (336) | 5 | 4 |
+| FlyingHandling | `0x6D59C63D` | `0x06C49270` | 160 | `0x0200` (N / 16) | 29 (6) | `0x06C48CEA` (1,413) | 3 | 2 |
+| BikeHandling | `0x53C1E998` | `0x06CD95C0` | 168 | `0x0580` (Y / 8) | 40 (18) | `0x06C434AB` (1,843) | 31 | 26 |
 
-- **Size check:** The size field matches the PSO struct size for all 5 structs whose PSO size a doc states.
-- **Sizes for the other structs:** The sizes of `Suspension` (240), `Damage` (40), `FlyingHandling` (160) and `BikeHandling` (168) come from the exe only. They are hints for T054/T055.
-- **Hypothesis:** The member table holds per-member records: member hash, type, and what look like double default values. Decoding it could give schema defaults or ranges for T052–T055 (§6).
+*(Additional key containers decoded identically: `0x6FDD2F18` Transmission `head 0x06C3E460`, `mt 0x06C3DA88`, 248 B, `0x0580`, 50 members; `0xC746F5ED` Chassis `head 0x06C3C930`, `mt 0x06C3C676`, 72 B, `0x0580`, 9 members; `0xF162038F` Flying wrapper `head 0x06DC9D98`, `mt 0x06C4DFE2`, 352 B, `0x0600`, 5 members.)*
+
+#### Member table blob (`mem_table`, at `head+0x08`)
+- `+0x00` (`u8`): header byte (`0x00` in `168/168`).
+- `+0x01` (`u16`): `member_count` (`cnt`).
+- `+0x03` (`u16[cnt]`): `record_offsets[cnt]`, each a byte offset relative to `mem_table` pointing to the start of member `i`'s record.
+- **Inline child records:** For `ARRAY` (`0x0D`) and `MAP` (`0x10`) members, their anonymous child member records (`Item` = `0x063FA3F2`, `Key` = `0x6098A50E`, `Value` = `0xF4E53011`) sit inside the same blob immediately before their parent record and are referenced by `DIR64` pointers inside the parent record. Every byte of all **`168/168`** `mem_table` blobs is covered with zero gaps and zero overlaps (`descriptors --verify`).
+
+#### Per-member record layout
+Every member record (top-level or child) starts with a **36-byte (`0x24`) common header**:
+
+| Offset | Size | Type | Content |
+| :--- | ---: | :--- | :--- |
+| `+0x00` | 24 | `u8[24]` | Zero in PE (`0` non-zero across all `1,661` records). **Hypothesis:** runtime `parMember` / vtable scratch slots populated at startup |
+| `+0x18` | 4 | `u32` | `name_hash` (`atLiteralStringHash`, matches PSO `LSCH`) |
+| `+0x1C` | 1 | `u8` | `type` (`parMemberType::Enum`) |
+| `+0x1D` | 1 | `u8` | `subtype` (`parMember*::SubType`) |
+| `+0x1E` | 2 | `u16` | `flags1`: `0x0001` on scalars, vectors, strings, enums, bitsets, GUID refs; `0x0009` on `STRUCT`/`ARRAY`/`MAP` |
+| `+0x20` | 2 | `u16` | `flags2`: `0xFFFF` on all 17 handling types (`0xFFFE` on `0x22 GUID_REF` in base class `0xCA59C20B`) |
+| `+0x22` | 2 | `u16` | `extra`: hash namespace ID for `ATHASHSTRING32` (`14`/`30`) and `ATHASHSTRING64` (`5`), matching PSO `sub_type` on `50/50` top-level members; `0` otherwise |
+
+The payload at `+0x24` is fixed-size per `type` (18 distinct `(type, subtype)` pairs across the 168 structs + inherited base `0xCA59C20B`, **100% bijective** with PSO `psoType`):
+
+| Exe `(type, sub)` | Rec size | PSO type | Payload from `+0x24` |
+| :--- | ---: | :--- | :--- |
+| `(0x00, 0x00)` | 44 B | `0x01 BOOL` | `+0x24` `f64` default (`0.0` or `1.0`) |
+| `(0x05, 0x00)` | 44 B | `0x14 S32` | `+0x24` `f64` default (exact integer stored as IEEE-754 double) |
+| `(0x07, 0x00)` | 44 B | `0x21 FLOAT` | `+0x24` `f64` default (`0` non-finite across all floats) |
+| `(0x0B, 0x07 / 0x0B / 0x0E)` | 40 B | `0x4A ATFINALHASHSTRING` / `0x4D ATHASHSTRING32` / `0x4F ATHASHSTRING64` | `+0x24` `u32 = 0` (hash namespace in `+0x22` for `0x0B`/`0x0E`) |
+| `(0x0C, 0x00 / 0x03)` | 92 B | `0x05 STRUCT` / `0x07 POINTER64` | `+0x24..+0x5B` (56 B zeroed in PE). `140/140` records have a `.text` RIP reference at `+0x24` (**Hypothesis:** static init writes the target `parStructure*` there) |
+| `(0x0D, 0x00 / 0x01 / 0x0A)` | 64 B | `0x52 ARRAY_ATARRAY` / `0x53 ARRAY_ATFIXEDARRAY` / `0x5C ARRAY_ATVECTOR` | `+0x24` `u32 elem_size`; `+0x28` `u32 = 0`; `+0x2C` `u32 fixed_count` (for `sub=0x01`, else `0`); `+0x30` `DIR64` → element record; `+0x38` `DIR64` → `.bss` callback/resize slot (`0` on `sub=0x01`) |
+| `(0x0E, 0x01)` | 55 B | `0x62 ENUM32` | `+0x24` `i64` default; `+0x2C` `DIR64` → 32-B `parEnumData`; `+0x34` `u8[3] = 0` |
+| `(0x0F, 0x00)` | 55 B | `0x65 BITSET32` | `+0x24` `i64` default; `+0x2C` `DIR64` → 32-B `parEnumData`; `+0x34` `u16 num_bits` (`18/18` == PSO `flags`); `+0x36` `u8 = 0` |
+| `(0x10, 0x03)` | 68 B | `0x75 MAP_ATFLATHASHMAP` | `+0x24`/`+0x2C` `DIR64` → `.bss` slots; `+0x34` `DIR64` → key record; `+0x3C` `DIR64` → value record |
+| `(0x13, 0x00)` / `(0x14, 0x00)` | 52 B | `0x31 VEC3V` / `0x33 VEC3V_ALT` | `+0x24` `f32[4]` default (`x, y, z, 0`) |
+| `(0x22, 0x00)` | 36 B | `0x08 GUID_REF` | Common header only (observed in inherited base `0xCA59C20B`) |
+| `(0x24, 0x00)` | 52 B | `0x34 VEC4V` | `+0x24` `f32[4]` default (`x, y, z, w`) |
+
+#### Enum / bitset descriptor (`parEnumData`, 32 B in `.data`)
+Pointed to by `+0x2C` of every `ENUM`/`BITSET` member record (`34` distinct descriptors = all `34/34` enums in the handling PSO `LENM`):
+- `+0x00` (`DIR64`): pointer to packed 12-byte value entries `{u32 name_hash, i64 value}` in `.rdata`, terminated by `{0, -1}` (`34/34`).
+- `+0x08` (`u64`): `0` (`m_Names` string table stripped in `master`).
+- `+0x10` (`u64`): `0`.
+- `+0x18` (`u32`): `enum_hash`; `+0x1C` (`u16`): `count`; `+0x1E` (`u16`): `flags`.
+- **Flags rule (`34/34`):** Bit 3 (`0x0008`) is set (`0x0009`, `32/34`) iff the enum values are contiguous `0..count-1`; the `2` enums starting at `-1` (`0xF9202DF0`, `0x7A8433C3`) have `flags = 0x0001`.
+- **PSO cross-check:** `34/34` match `LENM` `(value, name_hash)` lists identically.
+
+#### PSO cross-check, inheritance, and min/max bounds
+- **Members (`1,531/1,531` exe, `1,533/1,533` PSO):** Every exe member across all `168` structs matches PSO `(name_hash, offset, type)` (`1,531/1,531`), plus `130/130` array/map child types. Only one struct (`0xCDAFF092`) has `2` extra PSO-flattened members (`+0x08 0xACEC22BE`, `+0x10 0xD8CBE729`); both come from its base class `0xCA59C20B` (`head 0x06BC9C30`, `mt 0x06BC9BD6`, size 24), accounting for `1,533/1,533` (`100%`).
+- **Min/max/step bounds (verified absent):** Retail `game_scarlett_master.exe` strips widget `min`/`max`/`step` attributes (just like `parEnumData` name strings): `168/168` `mem_table` blobs have `0` spare bytes, and `44`-byte scalar records hold only the `f64` default. Safe tuner bounds for T058 therefore combine these exe defaults with the shipped PSO `[min .. max]` ranges (`descriptors --struct ... --with-pso-ranges`).
+
+#### Decoded defaults vs. shipped PSO ranges (BasePhysics, TopSpeed, Damage)
+From `descriptors --struct BasePhysics --struct TopSpeed --struct Damage --with-pso-ranges`:
+
+| Struct / Offset | Hash | Name (confirmed `C`) | Type | Exe default | Shipped PSO `[min .. max]` (`n`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **BasePhysics** `+0x08` | `0x23762435` | `fMass` (`C`) | `FLOAT` | `1` | `[0.3 .. 400000]` (388) |
+| `+0x0C` | `0x864AAADD` | `fInitialDragCoeff` (`C`) | `FLOAT` | `1e-05` | `[0 .. 0.035]` (388) |
+| `+0x10` / `+0x14` / `+0x18` / `+0x1C` | `0xCAAB66D0` / `0x54FE5761` / `0xDDDD9A88` / `0xC8338427` | — | `FLOAT` | `0` / `1` / `1` / `0.2` | `[0..1e-6]` / `[0.5..9]` / `[0.6..1]` / `[0.2..0.2]` (388) |
+| `+0x20` / `+0x30` / `+0x40` | `0x9044A6A6` / `0x95D1533A` / `0xFC208AA4` | `CentreOfMassOffset` (`C`) / `InertiaMultiplier` (`C`) / — | `VEC3V_ALT` | `(0,0,0)` / `(1,1,1)` / `(0,0,0)` | *(vector)* |
+| `+0x50` / `+0x60` / `+0x70` / `+0x80` / `+0x90` | `0x5A80B404`..`0xDE6FE440` | `LinearC`/`V`, `AngularC`/`V`/`V2` (`C`) | `VEC3V_ALT` | `(0.01,0.01,0.01)` (`AngularC`: `0.02`) | *(matches T053's 349/388 default cluster)* |
+| `+0xA0` | `0x4B621302` | `Flags` (`C`) | `BITSET32` | `0` (8 bits, `0xC102E9B4`) | `[0 .. 128]` (388) |
+| `+0xA8..+0xB4` | `0x77A1ED1E`..`0xDB168067` | — (4 floats) | `FLOAT` | `0` | `[0..0]` ×3, `[0..0.5]` (388) |
+| `+0xB8` / `+0xBC` | `0x6107AA32` / `0xEDEA4B9E` | `fSlowSpeedGroundClearance` / `fHighSpeedGroundClearance` (`C`) | `FLOAT` | `0.25` / `0.5` | `[0 .. 0.65]` / `[0.17 .. 0.8]` (388) |
+| `+0xC0` / `+0xC4` | `0xBD12DA18` / `0xD1D7A83B` | `fMinGroundClearanceSpeedThreshold` / `fMax...` (`C`) | `FLOAT` | `7` / `7` | `[0.1 .. 7]` / `[3 .. 14.5]` (388) |
+| **TopSpeed** `+0x08..+0x18` | `0x8BAEDE6C`..`0xDD3CD3C9` | — (5 floats) | `FLOAT` | `0.5`, `0.9`, `0.2`, `0.3`, `1` | `[0.345..0.56]`, `0.665`, `0.035`, `0`, `[0.4..1]` (125) |
+| `+0x1C` | `0x2F5D6699` | `fMaxSpeed` (`C`) | `FLOAT` | `49.6` | `[55 .. 85]` (125) |
+| `+0x20` / `+0x24` | `0xDE00A25F` / `0xAF022437` | — (2 floats) | `FLOAT` | `1` / `1` | `[1 .. 1]` (125) |
+| **Damage** `+0x08..+0x18` | `0x453939B1`..`0x2AC59259` | `fCollision`/`Weapon`/`Deformation`/`EngineDamageMult` (`C`), +1 | `FLOAT` | `1` (all 5) | `[0.7..1]`, `[1..1.5]`, `[0.7..1]`, `[1..1.5]`, `[0.2..1]` (10) |
+| `+0x1C` | `0x3F4BACD4` | `fWeaponDamageScaledToVehHealthMult` (`C`) | `FLOAT` | `0.5` | `[0.5 .. 0.5]` (10) |
+| `+0x20` | `0x4B621302` | `Flags` (`C`) | `BITSET32` | `0` (4 bits, `0xFF271538`) | `[0 .. 2]` (10) |
 
 ### 2.2 Component classes: accessor, vtable, Clone (`static` §2)
 
@@ -81,9 +151,9 @@ Each hash is the PSO struct name hash from the handling PSO.
 | DrivetrainTraction | `0x008DFED0` | `0x065594C0` | 3 | `0x054DEE80` | `0x210` | yes |
 | EngineFluids | `0x0147E180` | `0x06559500` | 4 | `0x01F7FB90` | `0x160` | yes |
 | TopSpeed | `0x03E32620` | `0x065594A0` | 2 | `0x0209F550` | `0x28` | yes |
-| Suspension | `0x03E32410` | not found (0 DIR64 slots hold the accessor) | — | — | — | — |
+| Suspension | `0x03E32410` | none (non-virtual value struct: `u18 = 0x0180`, first member `+0x00`) | — | — | — | — |
 | Damage | `0x03E2F910` | `0x06559640` | 2 | `0x03E2F920` | `0x28` | yes |
-| FlyingHandling | `0x03E2BE00` | not found (0 DIR64 slots) | — | — | — | — |
+| FlyingHandling | `0x03E2BE00` | none (non-virtual value struct: `u18 = 0x0200`, first member `+0x00`) | — | — | — | — |
 | BikeHandling | `0x03E2E0B0` | `0x06559740` | 2 | `0x03E2E0C0` | `0xA8` | yes |
 
 **The vtable run.**
@@ -299,7 +369,24 @@ python tools/exe_addrmap.py stores                            # 43 stores; none 
 python tools/exe_addrmap.py xref PedVehName --exact           # 6 hits in 0x0262EEC0, 0x0262FE50, 0x02633C70
 python -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_addrmap\vtables_split.csv')) if x['family_rva']=='0x06208640'];print(len(r),[(x['vtable_rva'],x['slots']) for x in r])"
 #   (CSV from `exe_addrmap.py vtables`) 7 vtables; 0x06535930 has 196 slots, so slot 0x06535F20 = index 190
-python -m unittest tests.test_vehicle_runtime_scan           # 11 tests OK (synthetic bytes, dump, snapshots)
+python -m unittest tests.test_vehicle_runtime_scan tests.test_vehicle_runtime_descriptors
+#   13 tests OK (synthetic byte helpers, dump, snapshots, and parStructure/parMember/parEnum decoders)
+
+# T060 parser descriptor & member-table verification (2026-11-25):
+python -B tools/vehicle_runtime_scan.py descriptors --verify
+#   Handling PSO structs: 199 total (168 real + 31 synthetic 0x100..0x11E)
+#   .data descriptors found: 168/168 (top 60/60, nested 92/92)
+#   size 168/168; align ((u18&0x380)<<1) 168/168; virtual (u18&0x400) 168/168; mem_table byte-exact 168/168 (mt[0]==0: 168/168)
+#   members: 1531/1531 exe (offset 1531/1531, type 1531/1531); PSO non-anon 1533 (+2/2 inherited from 0xCA59C20B)
+#   hash namespaces (+0x22) 50/50; bitset num_bits (+0x34) 18/18; array/map child types 130/130
+#   enum/bitset tables: 34/34 exact vs LENM (34 in PSO); sentinel 34/34; flag 0x08==0..N-1 34/34
+#   STRUCT (0x0C) +0x24 RIP: 140/140; 24-B prefix non-zero: 0; bad floats: 0; bad vecs: 0; (type,sub) pairs: 17
+python -B tools/vehicle_runtime_scan.py descriptors --struct BasePhysics --struct TopSpeed --struct Damage --with-pso-ranges
+#   reproduces the §2.1 defaults vs shipped PSO [min .. max] table (24/24, 8/8, 7/7 exact)
+python -B tools/vehicle_runtime_scan.py descriptors --all-handling
+#   168 rows, all exact; confirms Suspension (u18=0x0180, virt=N) and FlyingHandling (u18=0x0200, virt=N)
+python -B tools/vehicle_runtime_scan.py descriptors --struct HandlingRecord --struct BasePhysics --struct DrivetrainTraction --struct 0x6FDD2F18 --struct EngineFluids --struct TopSpeed --struct 0xC746F5ED --struct Suspension --struct Damage --struct 0xF162038F --struct FlyingHandling --struct BikeHandling --out D:\GTA6-work\T060
+#   writes D:\GTA6-work\T060\handling_descriptors.json (12 key structs, all mt_bytes exact)
 ```
 
 The fireball-core stub: `findstr /n /c:"fb_svc_get_store_singleton" C:\dev\fireball-core\src\core\fb_core.c` shows line 590. Lines 591–592 are `(void)store_name; return NULL;`.
@@ -319,7 +406,7 @@ The fireball-core stub: `findstr /n /c:"fb_svc_get_store_singleton" C:\dev\fireb
 - **Local player and current vehicle:** No static anchor found. The `ids` scan on S0–S5 (§4) is the next step.
 - **Is `+0x9C` per entity or per archetype?** This decides per-vehicle copy vs shared (A vs A2, §4).
 - **Where per-id sets are filled:** Probably at spawn, via the components' Clone slot. Static analysis cannot follow virtual calls.
-- **Missing vtables:** The `Suspension` and `FlyingHandling` accessors are held by no DIR64 slot. Their vtables may use a different slot layout.
 - **Unresolved key:** `0x314B0C48` (default record key) does not resolve in the hash cache.
-- **Member tables:** The descriptor member tables (`+0x08` of each head) may give member hashes, types and default values for every handling field. Decoding them is a follow-up for T052–T055.
+- **Runtime binding of `STRUCT` (`0x0C`) and base classes:** Every `STRUCT` member record's `+0x24` is RIP-referenced by `.text` (`140/140`), and `0xCDAFF092` inherits 2 members from `0xCA59C20B` without an inline base-class pointer in `head`. How static initialisers pass the target `parStructure*` / base pointer is not mapped statically here.
+- **Minor descriptor flags:** `flags2` (`+0x20`) is `0xFFFF` on all 17 handling member types and `0xFFFE` on `0x22 GUID_REF` in `0xCA59C20B`; its exact bit semantics remain untested outside the handling catalog.
 - **Write path:** Whether `title_mem_write_u32` accepts heap VAs (the guarded API) is untested.

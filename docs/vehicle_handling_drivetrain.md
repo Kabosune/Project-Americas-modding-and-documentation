@@ -1,24 +1,29 @@
-# Vehicle handling: DrivetrainTraction and Transmission (`0xEDF48412`, `0x6FDD2F18`)
+# Vehicle handling: `WheelsHandlingData` ("DrivetrainTraction") and `DrivetrainHandlingData` ("Transmission") (`0xEDF48412`, `0x6FDD2F18`)
 
 ## 1. Overview
 
-The modular handling PSO in `data.rpf @ 0x1C35B000` (1,097 records, see
-[vehicle_shatter_and_tuning.md](vehicle_shatter_and_tuning.md) §4 and `tools/handling_inspect.py`)
+The modular handling PSO in `data.rpf @ 0x1C35B000` (1,097 records, see the hub
+[vehicle_handling_rage9.md](vehicle_handling_rage9.md) and `tools/handling_inspect.py`)
 gives each record a list of component structs. This doc maps two of them in full:
 
-* **DrivetrainTraction** `0xEDF48412` (528 B, 100 schema members, carried directly by 336 records):
+* **DrivetrainTraction** = `WheelsHandlingData` `0xEDF48412` (528 B, 100 schema members, carried directly by 336 records):
   steering, drive split, three inline differentials, brakes / ABS, traction and tyre
   parameters, a per-wheel bone map, a tyre list, and `Flags` (GTA V `HF_*` handling flags).
-* **Transmission** `0x6FDD2F18` (248 B, 53 schema members, 278 records): clutch / coupling,
-  shift timing, gearbox speed, limiters, `fGearRatios`. The label "Transmission" is a
-  **Hypothesis** (struct name hashes in this PSO do not resolve; `vehicle_frag_analyzer.py`
-  calls it CarDynamics).
+* **Transmission** = `DrivetrainHandlingData` `0x6FDD2F18` (248 B, 53 schema members, 278 records):
+  clutch / coupling, shift timing, gearbox speed, limiters, `fGearRatios`.
+
+**Struct names (T054, T062).** Struct name hashes in this PSO are `joaat_lit` of the class name:
+`joaat_lit('WheelsHandlingData')` = `0xEDF48412`, `joaat_lit('DrivetrainHandlingData')` = `0x6FDD2F18` and
+`joaat_lit('VehicleDifferentialInfo')` = `0x041D94B8` (hub [vehicle_handling_rage9.md](vehicle_handling_rage9.md) V13).
+`handling_inspect.py` prints these names; the old labels `DrivetrainTraction`, `Transmission` and `Differential`
+stay valid as aliases, and this doc keeps them in its prose and commands. `TyreData`, `WheelBoneSet` and
+`WheelVisualBones` are descriptive labels, not struct names.
 
 Nested structs reached from DrivetrainTraction (all mapped here):
 
-| Struct | Size | Members | Where | Label (Hypothesis) |
+| Struct | Size | Members | Where | Label (Hypothesis unless noted) |
 |---|---|---|---|---|
-| `0x041D94B8` | 24 | 8 | inline x3: `FrontDifferential` +0x6C, `RearDifferential` +0x84, `CentreDifferential` +0x9C | Differential |
+| `0x041D94B8` | 24 | 8 | inline x3: `FrontDifferential` +0x6C, `RearDifferential` +0x84, `CentreDifferential` +0x9C | Differential (struct name `VehicleDifferentialInfo`, confirmed) |
 | `0xCCF2259C` | 52 | 13 | elements of `WheelTyreData` (+0x1F8, atArray) | TyreData |
 | `0x0000010C` | 36 | 2 | entry of the map at +0x1B8 (`Key`, `Item`) | map entry |
 | `0xEC2715CD` | 32 | 8 | `Item` of each map entry | WheelBoneSet |
@@ -28,7 +33,7 @@ Headline results:
 
 | Struct | Schema members | confirmed | hypothesis | unknown | anonymous helpers |
 |---|---|---|---|---|---|
-| DrivetrainTraction | 100 | 32 | 1 | 64 | 3 |
+| DrivetrainTraction | 100 | 32 | 0 | 65 | 3 |
 | Transmission | 53 | 22 | 3 | 25 | 3 |
 | Differential | 8 | 7 | 0 | 1 | 0 |
 | TyreData | 13 | 9 | 0 | 4 | 0 |
@@ -36,7 +41,8 @@ Headline results:
 | map entry `0x0000010C` | 2 | 2 (`Key`, `Item`, hash_resolver) | 0 | 0 | 0 |
 | WheelVisualBones | 10 | 2 | 0 | 7 | 1 |
 
-(Before T052: 6 and 3 confirmed.) The 3 anonymous helpers per struct are the
+(Before T052: 6 and 3 confirmed. T062 dropped the refuted hypothesis name `WheelBones` for the
+map at +0x1B8, so DrivetrainTraction now has 0 hypothesis and 65 unknown members.) The 3 anonymous helpers per struct are the
 element / key / value descriptors of arrays and maps (member hash `0x00000100`), not data.
 
 Key findings:
@@ -48,7 +54,9 @@ Key findings:
   `nInitialDriveGears`, `fClutchChangeRateScale*` do **not** hash-match any member of the
   two structs. Grip moved to per-tyre data (`TyreData.fRoadTractionPeak/Sliding`,
   `fOffRoadTractionPeak/Sliding`); top speed tracks `Transmission.fGearboxMaxSpeed`
-  (Spearman +0.93 vs `topSpeed`, N 221); gear count = `len(fGearRatios) - 1` (reverse first).
+  (Spearman +0.93 vs `topSpeed`, N 221); gear count = `len(fGearRatios) - 1` when the array
+  starts with a negative reverse ratio (245 of 278 arrays; 30 two-wheeler / bicycle arrays have
+  no reverse entry, 3 are empty; hub V15d).
 * The flag enums use GTA V names: DrivetrainTraction `Flags` (enum `0x599AA56E`) carries
   `HF_STEER_REARWHEELS`, `HF_STEER_ALL_WHEELS`, `HF_NO_HANDBRAKE`, ...; Transmission `Flags`
   (enum `0xEAC85FA2`) has `HF_CVT`, `HF_NO_REVERSE`. `nEngineCouplingType` (enum
@@ -162,7 +170,7 @@ name may be right, but the data cannot back it up.
 | +0x1AC | FLOAT | 0x12CAEFFA | - | unknown | 336 | 1 | 1 | 1 | 1 | unknown | constant 1 |
 | +0x1B0 | BOOL | 0xBBA0D1A5 | - | unknown | 336 | 0 | 0 | 0 | 1 | unknown | always false |
 | +0x1B4 | FLOAT | 0x2FDFE818 | - | unknown | 336 | -11.3526 | 0 | 0 | 3 | unknown | 0; -11.35 duster, -9.86 mallard (planes) |
-| +0x1B8 | MAP_ATFLATHASHMAP | 0x3355ED14 | WheelBones | hypothesis | 2 | - | - | - | 1 | hypothesis | atFlatHashMap wheel bone -> WheelBoneSet (2-10 entries; empty on 2 records) |
+| +0x1B8 | MAP_ATFLATHASHMAP | 0x3355ED14 | - | unknown | 2 | - | - | - | 1 | unknown (T052's `WheelBones` refuted: `joaat_lit('WheelBones')` = `0xBF39765B`) | atFlatHashMap wheel bone -> WheelBoneSet (2-10 entries; empty on 2 records); the same member hash is the wheel -> suspension-bone map at `SuspensionHandlingData +0x18` |
 | +0x1F8 | ARRAY_ATARRAY | 0xBC174DC7 | WheelTyreData | confirmed | 44 | - | - | - | 1 | confirmed (d3, values) | atArray of TyreData (empty on 44 records) |
 | +0x208 | BITSET32 | 0x4B621302 | Flags | confirmed | 336 | - | - | - | 25 | confirmed (resolver) | BITSET32, enum 0x599AA56E (HF_* names, §3.6) |
 | +0x6C | STRUCT -> 0x041D94B8 | 0xE43AEF0E | FrontDifferential | confirmed | - | - | - | - | - | see sub-struct | inline struct |
@@ -203,7 +211,7 @@ Per instance: N / min / max / distinct over the 336 DrivetrainTraction records.
 | +0x2C | FLOAT | 0xEFDCB96A | fOffRoadTractionPeak | confirmed | 486 | 0 | 2.1 | 0 | 31 | confirmed (d3 family) | 0 except off-road tyres (up to 2.1) |
 | +0x30 | FLOAT | 0x1608DD0E | fOffRoadTractionSliding | confirmed | 486 | 0 | 2.1 | 0 | 29 | confirmed (d3 family) | 0 except off-road tyres |
 
-#### WheelBoneSet `0xEC2715CD` (32 B) - values of the WheelBones map (+0x1B8), 2,883 entries
+#### WheelBoneSet `0xEC2715CD` (32 B) - values of the map at +0x1B8 (`0x3355ED14`), 2,883 entries
 
 | Offset | Type | Hash | Name | Status | N | Min | Max | Median | Distinct | Confidence | Behaviour / evidence |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -279,7 +287,7 @@ Per instance: N / min / max / distinct over the 336 DrivetrainTraction records.
 | +0xB0 | FLOAT | 0xB6E58AD2 | fDriveBiasRear | confirmed | 278 | 0 | 0 | 0 | 1 | confirmed (d3 pair) | 0 everywhere |
 | +0xB4 | BOOL | 0x72AC9598 | - | unknown | 278 | 0 | 0 | 0 | 1 | unknown | always false |
 | +0xB5 | BOOL | 0xF9CE2EE8 | bElectric | confirmed | 278 | 0 | 1 | 0 | 2 | confirmed (d2, values) | true on 8 electric vehicles (Caddy, caddy2, mobilityscooter, neon, Raiden, vivanite, eboost, 0x42BD8F69) |
-| +0xB8 | ARRAY_ATARRAY | 0x15ADD5EF | fGearRatios | confirmed | 278 | - | - | - | 214 | confirmed (T051) | [reverse, 1st..top]; 2-9 entries |
+| +0xB8 | ARRAY_ATARRAY | 0x15ADD5EF | fGearRatios | confirmed | 278 | - | - | - | 214 | confirmed (T051) | [reverse, 1st..top] on 245 records; forward-only (no negative entry) on 30 two-wheeler / bicycle / wheelchair records; empty on 3; 0-17 entries (hub V15d) |
 | +0xC8 | ARRAY_ATARRAY | 0x3FE74A32 | - | unknown | 278 | - | - | - | 3 | unknown (medium) | atArray<float> of 12 (1,1,1,1,1.05..1.25) on 248, empty on 30: **Hypothesis:** per-gear scale table |
 | +0xD8 | FLOAT | 0xD752DF18 | fFinalDriveRatio | confirmed | 278 | -1 | -1 | -1 | 1 | confirmed (d3) | -1 everywhere (**Hypothesis:** derived from fGearRatios) |
 | +0xE0 | ARRAY_ATARRAY | 0xF00A4AA7 | - | unknown | 278 | - | - | - | 3 | unknown | atArray<S32> [0,1,3,5,7,9,10]-like on 3 records (0x755FCFFE, mb210, rubble) |
@@ -288,7 +296,7 @@ Per instance: N / min / max / distinct over the 336 DrivetrainTraction records.
 Map at DrivetrainTraction +0x1B8 (`0x3355ED14`, `MAP_ATFLATHASHMAP`): key = wheel bone
 name (`Key` = `wheel_lf`, `wheel_rf`, `wheel_lr`, `wheel_rr`, `wheel_lm1`, `wheel_rm1`,
 `wheel_lm2`, `wheel_rm2`, ... as `joaat` of the bone name), value = `Item` (WheelBoneSet).
-`handling_inspect.py` now flattens such maps like arrays (leaf label `WheelBones[i].Item.<member>`).
+`handling_inspect.py` now flattens such maps like arrays (leaf label `0x3355ED14[i].Item.<member>`).
 
 ## 3. Field semantics
 
@@ -501,7 +509,7 @@ Run from the repo root (game at `D:\Games\GTA6` or `--game-dir` / `GTA6_DIR`).
 python tools/handling_inspect.py layouts
 python tools/handling_inspect.py components            # 336 / 278 carrier counts; nested struct types 120
 # per-member tables (section 2) and member status counts (section 1)
-python tools/handling_inspect.py fields --component DrivetrainTraction   # "schema members 100: confirmed 32, helper 3, hypothesis 1, unknown 64"
+python tools/handling_inspect.py fields --component DrivetrainTraction   # "schema members 100: confirmed 32, helper 3, unknown 65" (T062 dropped WheelBones)
 python tools/handling_inspect.py fields --component Transmission         # "schema members 53: confirmed 22, helper 3, hypothesis 3, unknown 25"
 python tools/handling_inspect.py fields --component Differential
 python tools/handling_inspect.py fields --component TyreData
@@ -559,7 +567,7 @@ Output summary (2026-11-25): `layouts` problems 0; carriers 336 / 278; member st
 
 ## 5. Open questions
 
-* 64 DrivetrainTraction and 25 Transmission members are still unnamed. Most are constant or
+* 65 DrivetrainTraction and 25 Transmission members are still unnamed (including the map at +0x1B8). Most are constant or
   only move between vehicle groups (aircraft / bicycles / boats / two-wheelers), so values
   alone cannot name them. The exe's handling parser descriptors (T060) may give defaults /
   ranges that narrow them down.

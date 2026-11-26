@@ -92,13 +92,13 @@ All four geometry arrays (`compressed_verts`, `vertex_indices`, `adj_polys`, `po
 
 | Offset | Size | Type | Field | Notes |
 | :--- | ---: | :--- | :--- | :--- |
-| `0x00` | 8 | `uint64` | `type_tag` | Non-zero tag, identical on all 4 sample tiles: `0x141264AB8` verts, `0x141264AA8` vertex indices, `0x141264AC8` adj polys, `0x141264AD8` polys. **Hypothesis:** runtime vtable address |
+| `0x00` | 8 | `uint64` | `type_tag` | Non-zero tag, constant across all `27,629/27,629` resources: `0x141264AB8` verts, `0x141264AA8` vertex indices, `0x141264AC8` adj polys, `0x141264AD8` polys. **Hypothesis:** runtime vtable address |
 | `0x08` | 4 | `uint32` | `total_count` | Total number of elements across all chunks |
 | `0x10` | 8 | `ptr64` | `chunks_ptr` | Pointer to array of `chunk_count` **16-byte** descriptors `{ptr64 data_ptr, uint32 elem_count, uint32 pad}` |
 | `0x18` | 8 | `ptr64` | `start_indices_ptr` | Pointer to `uint32[chunk_count]` cumulative start index per chunk (`0, cap, 2*cap, ...`) |
 | `0x20` | 4 | `uint32` | `chunk_count` | Number of 16 KB chunks |
 
-Observed per-chunk capacities (`floor(16384 / sizeof(T))`; on all 4 sample tiles every non-final chunk is exactly at capacity and `start_indices` are the cumulative counts):
+Observed per-chunk capacities (`floor(16384 / sizeof(T))`; across all `27,629/27,629` resources every non-final chunk is exactly at capacity, `start_indices` are cumulative, and chunk sums match header counts):
 
 | Array | Element Size | Elements / 16 KB Chunk | Verified (`@ 0x03BFA6000`) |
 | :--- | ---: | ---: | :--- |
@@ -128,7 +128,7 @@ y = oy + (qy / 65535.0) * ey
 z = oz + (qz / 65535.0) * ez
 ```
 
-- On all 4 sample tiles, 100% of dequantized vertices fall inside `[tree.aabb_min, tree.aabb_max]` within `0.001 m` (`6,765/6,765`, `2,281/2,281`, `1,360/1,360`, `25,165/25,165`).
+- Across all `27,629/27,629` resources, `tree.aabb_min + aabb_extents == tree.aabb_max` within `0.001 m` (guaranteeing 100% of all `138,041,624` dequantized vertices fall inside `[tree.aabb_min, tree.aabb_max]`), and on all `27,482/27,482` world tiles `(tree.aabb_min.x, tree.aabb_min.y) == (world_min_x, world_min_y)` within `0.001 m`. On all 4 sample tiles, per-vertex checks confirm `6,765/6,765`, `2,281/2,281`, `1,360/1,360`, `25,165/25,165`.
 - Polygon `TShortMinMax` (§5 `+0x0C`) is reproduced by `x: floor(min + 0.005), ceil(max - 0.005)`, same for `y`, `z: floor(min), ceil(max)` (the `0.005 m` tolerance absorbs the ~`0.002 m` quantization step) for `5,847/5,911` (`0x03BFA6000`), `1,965/2,029` (`0x03C097000`) and `1,279/1,343` (`0x03C08F000`) polygons. Every mismatch (64 per tile) is a `flags1 = 0x8800` stitching polygon whose stored `min_x` is one metre lower than the rule. The rule does **not** fit the global `flags=0x45` mesh (`1,754/14,200`) — see Open questions.
 - Using `/ 65535.0` ensures `q = 65535` hits `world_min + 128.0` exactly, producing watertight seams with adjacent tiles (`q = 0`).
 
@@ -144,17 +144,17 @@ C3 56 02 00 | 06 00 00 00 | 80 00 00 00 | AC E1 B0 E1 F0 15 F4 15 00 00 01 00
 
 | Offset | Size | Type | Field | Description |
 | :--- | ---: | :--- | :--- | :--- |
-| `0x00` | 4 | `uint32` | `navmesh_index` | Owning `CNavMesh.navmesh_index` |
-| `0x04` | 4 | `uint32` | `vert_slice` | `num_verts = val & 0xF` (bits 0..3), `first_vertex_index = (val >> 4) & 0x0FFFFFFF` (bits 4..31). Contiguous across all polys (`sum(num_verts) == adj_poly_count`, 0 gaps). |
-| `0x08` | 4 | `uint32` | `flags0` | **`bit 7` (`0x80`) `POLY_IS_WATER`**: `0/5,911` on land tile `0x03BFA6000` (`flags=0x03`), `1,215/1,343` on ocean tile `0x03C08F000` (`flags=0x09`), `1,657/2,029` on coastal `0x03C097000`. **Hypothesis:** `bit 0` (`0x01`) standard/walkable, `bit 3` (`0x08`) boundary/isolated. |
+| `0x00` | 4 | `uint32` | `navmesh_index` | Owning `CNavMesh.navmesh_index` (`0` mismatches across all `124,768,101` polys) |
+| `0x04` | 4 | `uint32` | `vert_slice` | `num_verts = val & 0xF` (bits 0..3), `first_vertex_index = (val >> 4) & 0x0FFFFFFF` (bits 4..31). Contiguous across all `27,629/27,629` resources (`sum(num_verts) == adj_poly_count == vertex_indices`, `0` gaps). |
+| `0x08` | 4 | `uint32` | `flags0` | **`bit 7` (`0x80`) `POLY_IS_WATER`**: exact 1-to-1 match with tile `flags & 0x08` across all `27,629` resources — `0 / 40,293,610` polys across all `3,149` `flags=0x03` tiles (and `0` on `0x01`, `0x07`, `0x45`), present on every `0x09` (`18,791/18,791`; `19,535,471` polys) and `0x0B` (`5,507/5,507`; `9,459,957` polys) tile (`28,995,428` water polys total). **Hypothesis:** `bit 0` (`0x01`) standard/walkable, `bit 3` (`0x08`) boundary/isolated. |
 | `0x0C` | 12 | `int16[6]` | `short_minmax` | `TShortMinMax`: `(min_x, max_x, min_y, max_y, min_z, max_z)` in integer world meters. |
 | `0x18` | 2 | `uint16` | `flags1` | `0x8800` (bits 11 & 15) marks tile-boundary stitching polygons: `131`/`128`/`128` on the 3 world sample tiles, mostly `nverts = 2` (`96`/`106`/`120`) but up to `10`; **none** is referenced by any quadtree leaf; they form the trailing block of the poly array on `0x03C097000` and `0x03C08F000` but not on `0x03BFA6000`. **Hypothesis:** other bits are ped/shelter/pavement/interior flags. |
-| `0x1A` | 2 | `uint16` | `flags2` | Some of `bits 1..3` set on every water poly of the 2 water sample tiles (`1,657/1,657`, `1,215/1,215`); `bit 9` set on `225` land polys of `0x03BFA6000` and `13` of `0x03C097000`, never on water polys. **Hypothesis:** water-depth / surface flags; `bit 9` = pavement/road. |
+| `0x1A` | 2 | `uint16` | `flags2` | At least one of `bits 1..3` is set on **100%** of water polys archive-wide (`28,995,428 / 28,995,428`); `bit 9` is set on `24,030,325` land polys and `1,539,621` water polys (`3,297` on `0x09`, `1,536,324` on `0x0B`). **Hypothesis:** water-depth / surface flags; `bit 9` = pavement/road/coastal surface. |
 | `0x1C` | 2 | `uint8[2]` | `centroid_xy` | **Hypothesis:** quantized `(cx, cy)` in `[0..255]` within the `short_minmax` XY box. |
-| `0x1E` | 2 | `uint16` | `pad` | `0` on every poly of the 4 sample tiles. |
-| `0x20` | 4 | `uint32` | `special_link_slice` | `num_special_links = val & 0x3F` (bits 0..5), `first_special_link_idx = (val >> 6) & 0xFFFF` (bits 6..21, index into `uint16 m_SpecialLinksIndices[]`), `bits 22..31` = extra flags (**Hypothesis**). Every sliced link has this poly as its `from_poly` or `to_poly` (0 mismatches over `3,726` refs on `0x03BFA6000` and `329` on `0x03C097000`). |
+| `0x1E` | 2 | `uint16` | `pad` | `0` on every poly across all `27,629` resources (`0 / 124,768,101` non-zero). |
+| `0x20` | 4 | `uint32` | `special_link_slice` | `num_special_links = val & 0x3F` (bits 0..5), `first_special_link_idx = (val >> 6) & 0xFFFF` (bits 6..21, index into `uint16 m_SpecialLinksIndices[]`), `bits 22..31` = extra flags (**Hypothesis**). Every sliced link has this poly as its `from_poly` or `to_poly` (`0` mismatches across all `26,902,935` refs archive-wide). |
 | `0x24` | 4 | `uint32` | `cover_ped_flags` | **Hypothesis:** low bits `0..5` + byte `+0x25` (`bits 8..15`, 8-octant cover/clearance mask); see [heightmesh_and_nav_aux.md](heightmesh_and_nav_aux.md). |
-| `0x28` | 4 | `uint32` | `audio_surface_flags` | Zero on `1,651/1,657` (`0x03C097000`) and `1,215/1,215` (`0x03C08F000`) water polys; non-zero on `2,837/5,911` land polys of `0x03BFA6000` but on `0/372` and `0/128` land polys of the two water tiles. **Hypothesis:** material/audio/ped attributes. |
+| `0x28` | 4 | `uint32` | `audio_surface_flags` | Zero on `28,010,350 / 28,995,428` (`96.60%`) of all water polys (`19,527,906 / 19,535,471` = `99.96%` on `0x09`; `8,482,444 / 9,459,957` = `89.67%` on `0x0B`; non-zero on `985,078` water polys); non-zero on `12,454,867 / 40,293,610` land polys of `flags=0x03` tiles (`29,509,900` land polys archive-wide). **Hypothesis:** material/audio/ped attributes. |
 
 ---
 
@@ -187,15 +187,25 @@ Indexed 1-to-1 with `vertex_indices`: for polygon edge `k` connecting `v[first +
 | `0x18` | 4 | `uint32` | `flags` | `link_type = (flags >> 20) & 0xF`; lower bits encode heading/clearance/bidirectional flags |
 | `0x1C` | 4 | `uint32` | `extra` | Heading / link metadata |
 
-Observed `link_type = (flags >> 20) & 0xF` geometry, combined over `0x03BFA6000` and `0x03C097000` (`dz = p2.z - p1.z`, `dxy` = horizontal distance; each endpoint is dequantized in the tile space of its own `from_navmesh` / `to_navmesh`). The names are **Hypothesis:**, inferred from the geometry:
+Observed `link_type = (flags >> 20) & 0xF` geometry across **all 27,629 `CNavMesh` resources** (`26,678,934` links total; only types `1..6` occur anywhere in the archive — no type `0` or `7..15`). `dz = p2.z - p1.z` is computed using the owning tile's Z range `(oz, ez)`, and `dxy` is horizontal distance with each endpoint's XY dequantized in its own `from_navmesh` / `to_navmesh` tile space. The names are **Hypothesis:**, inferred from the geometry:
 
-| Type | Name (hypothesis) | Count | Observed `dz` | Observed `dxy` |
-| :---: | :--- | ---: | :--- | :--- |
-| `1`, `2` | `LADDER` / vertical climb | 0 | not present on the sample tiles (**Hypothesis** only) | — |
-| `3` | `CLIMB_OVER_VAULT` | 978 | `-0.24..+3.38 m` (avg `+0.01 m`) | `0.65..1.91 m` (avg `1.01 m`) |
-| `4` | `CLIMB_UP` | 1,001 | `-2.00..+3.38 m` (avg `+0.88 m`; 252 negative) | `0.56..1.99 m` (avg `1.07 m`) |
-| `5` | `DROP_DOWN` | 1,777 | `-11.32..+0.00 m` (avg `-3.72 m`; 1,762 negative) | `0.03..3.88 m` (avg `0.95 m`) |
-| `6` | `JUMP_GAP` | 258 | `-5.10..+2.15 m` (avg `-0.82 m`) | `1.38..4.88 m` (avg `2.76 m`) |
+| Type | Name (hypothesis) | Total Count | Cross-Tile | Observed `dz` (own-tile Z) | Observed `dxy` |
+| :---: | :--- | ---: | ---: | :--- | :--- |
+| `1` | `LADDER_OR_CLIMB_1` (up) | **30,906** | 500 | `-18.66..+99.34 m` (avg `+5.99 m`; all `88` `dz < 0` are cross-tile) | `0.00..13.37 m` (avg `0.86 m`) |
+| `2` | `LADDER_OR_CLIMB_2` (down) | **33,182** | 500 | `-99.34..+18.66 m` (avg `-5.58 m`; `30,696` `dz < 0`) | `0.00..13.37 m` (avg `0.86 m`) |
+| `3` | `CLIMB_OVER_VAULT` | **4,359,434** | 0 | `-96.34..+4.44 m` (avg `-0.16 m`) | `0.03..2.00 m` (avg `1.14 m`) |
+| `4` | `CLIMB_UP` | **10,041,129** | 117,745 | `-182.28..+170.89 m` (avg `-1.86 m`) | `0.00..3.68 m` (avg `1.03 m`) |
+| `5` | `DROP_DOWN` | **11,786,882** | 149,231 | `-201.63..+153.51 m` (avg `-2.88 m`; `11,666,333` `dz < 0`) | `0.00..4.10 m` (avg `0.95 m`) |
+| `6` | `JUMP_GAP` | **427,401** | 12,764 | `-136.18..+136.16 m` (avg `-1.08 m`) | `0.83..5.12 m` (avg `3.29 m`) |
+
+On the two sample tiles (`0x03BFA6000` + `0x03C097000`, `4,014` links), only types `3..6` appear (`978` / `1,001` / `1,777` / `258`).
+
+**Same-tile vs. neighbour-tile (cross-tile) `dz`:**
+- **Same-tile (`26,398,194` links):** `dz` spans `-99.75..+77.50 m` (avg `-2.02 m`), `dxy` `0.00..13.37 m` (avg `1.05 m`).
+- **Neighbour-tile (`280,740` links — `137,052` `from_navmesh != own`, `143,688` `to_navmesh != own`, `0` both):** dequantizing both endpoints with the owning tile's `(oz, ez)` yields `dz` in **`-201.63..+170.89 m`** (avg `-1.22 m`, `dxy` avg `1.18 m`), with distribution:
+  - `<-10 m`: `33,289` · `[-10, -5)`: `29,424` · `[-5, -2)`: `41,002` · `[-2, 0)`: `55,696` · `[0, +2)`: `58,634` · `[+2, +5)`: `24,373` · `[+5, +10)`: `14,367` · `>=+10 m`: `23,955`
+  - Extreme examples: `dz = -201.63 m` (`type 5`, `dxy = 0.75 m` @ `0x10240A000`, `own=0x1F100`, `from=0x1F300`); `dz = +170.89 m` (`type 4`, `dxy = 0.91 m` @ `0x117210000`, `own=0x2290C`, `to=0x2290D`).
+  - These large spikes (and the fact that all `88` negative-`dz` `type 1` links are cross-tile) show that a neighbour-tile endpoint's `z` is quantized in the **neighbour tile's** Z range `(neighbour_oz, neighbour_ez)`, not the owning tile's.
 
 ### 7.2 `m_SpecialLinksIndices` (`+0xB0`, `uint16[]`)
 
@@ -203,7 +213,7 @@ Indirection array of `uint16` indices into `CSpecialLinkInfo[]`, sliced per poly
 
 ### 7.3 Auxiliary World-Space Records (`+0xB8`, 96 Bytes = `0x60`)
 
-`num_aux_records` (`+0xDC`) is even on all 27,629 resources (6,246,890 records in total). Each 96-byte record starts with `{+0x00: uint64 guid/hash, +0x08: float[3] world_pos, +0x14: uint8 flags, +0x15: uint8 num_verts, +0x16..0x55: int16[] Q8.8 local offsets}`; on `0x03BFA6000` all `199/199` even/odd pairs share an identical `world_pos`. The full layout and wider pairing checks are in [heightmesh_and_nav_aux.md](heightmesh_and_nav_aux.md) §2.
+`num_aux_records` (`+0xDC`) is even on all `27,629` resources (`6,246,890` records in total). Each 96-byte record starts with `{+0x00: uint64 guid/hash, +0x08: float[3] world_pos, +0x14: uint8 flags, +0x15: uint8 num_verts, +0x16..0x55: int16[] Q8.8 local offsets}`; across the entire archive, **`3,123,445 / 3,123,445`** (`100%`) of even/odd pairs share an identical `world_pos`. The full layout is in [heightmesh_and_nav_aux.md](heightmesh_and_nav_aux.md) §2.
 
 ---
 
@@ -220,15 +230,15 @@ Indirection array of `uint16` indices into `CSpecialLinkInfo[]`, sliced per poly
 | `0x34` | 32 | `ptr64[4]` | `children[4]` | 4 child `CNavMeshQuadTree*` pointers on internal nodes; `0` on leaf nodes |
 | `0x54` | 12 | `byte[12]` | `pad` | Zeroed |
 
-All 3 world sample tiles: **depth 3**, **85 nodes** (`1 + 4 + 16 + 64`), **64 leaves** (each leaf = 16 m × 16 m). The global `flags=0x45` mesh has `2,225` nodes, `1,669` leaves, depth `9`.
+Across all `27,482` world tiles, **`27,469`** have **depth 3**, **85 nodes** (`1 + 4 + 16 + 64`), **64 leaves** (each leaf = 16 m × 16 m); the remaining 13 world tiles have smaller pruned trees (e.g. `33/25/3`: 3, `13/10/2`: 2, `1/1/0`: 2, `81/61/3`: 1). The global `flags=0x45` mesh has `2,225` nodes, `1,669` leaves, depth `9`.
 
 ### `CNavMeshQuadTreeLeafData` (`0x20` = 32 Bytes)
 
 | Offset | Size | Type | Field | Description |
 | :--- | ---: | :--- | :--- | :--- |
-| `0x00` | 8 | `ptr64` | `reserved_00` | `0` on every leaf of the 4 sample tiles |
+| `0x00` | 8 | `ptr64` | `reserved_00` | `0` on every leaf across all `27,629` resources |
 | `0x08` | 8 | `ptr64` | `poly_indices_ptr` | `uint16[num_polys]` polygon indices intersecting this leaf |
-| `0x10` | 8 | `uint64` | `reserved_10` | `0` on every leaf of the 4 sample tiles |
+| `0x10` | 8 | `uint64` | `reserved_10` | `0` on every leaf across all `27,629` resources |
 | `0x18` | 2 | `uint16` | `num_polys` | Number of polygon indices in this leaf |
 
 ---
@@ -300,15 +310,16 @@ python tools/navmesh_export.py export-obj --global-mesh -o D:\GTA6-work\navmesh_
 # Full-archive streaming scan & ASCII minimap
 python tools/navmesh_export.py grid-stats
 
-# Re-run every check behind this document (archive pass + the 4 sample tiles)
+# Re-run every check behind this document (archive pass + the 4 sample tiles, or --all for every tile)
 python tools/navmesh_export.py verify
+python tools/navmesh_export.py verify --all
 ```
 
 ---
 
 ## Verification
 
-All commands only read the game archive. Run them from the repo root. Outputs were captured to `D:\GTA6-work\T028a\` on 2026-11-24.
+All commands only read the game archive. Run them from the repo root. Sample-tile outputs were captured to `D:\GTA6-work\T028a\` on 2026-11-24; full-archive `verify --all` output was captured to `D:\GTA6-work\T039\verify_all.txt` on 2026-11-25.
 
 ```powershell
 # (1) Archive counts, flags/build_id distributions, totals, grid bounds, area, ASCII minimap (§1, §9)
@@ -317,7 +328,7 @@ python -B tools/navmesh_export.py grid-stats
 # (2) Archive-wide header invariants + per-tile deep checks on 0x03BFA6000, 0x03C097000, 0x03C08F000, 0x174AF2000 (§1–§8)
 python -B tools/navmesh_export.py verify
 
-# (3) Special-link table (§7.1) restricted to the two tiles it cites
+# (3) Special-link table restricted to the two sample tiles
 python -B tools/navmesh_export.py verify --skip-archive --offset 0x03BFA6000 0x03C097000
 
 # (4) Per-tile header / CSplitArray example values (§2, §3) and grid lookup
@@ -334,6 +345,9 @@ python -B tools/navmesh_export.py export-obj --global-mesh -o D:\GTA6-work\T028a
 
 # (7) Offline unit tests (no game needed)
 python -B -m unittest tests.test_navmesh_export
+
+# (8) Full-archive streaming per-tile verification across all 27,629 CNavMesh tiles (~3.5 min, ~81 MiB peak RSS)
+python -B tools/navmesh_export.py verify --all
 ```
 
 Results (summarised):
@@ -365,14 +379,16 @@ Results (summarised):
 | Quadtree | (2) | `nodes=85 leaves=64 max_depth=3` on the 3 world tiles; global `2225 / 1669 / 9`; `leaf_reserved_nonzero=0` on all 4 |
 | Grid bounds / area / minimap | (1) | X `[160, 295]` → `[-12288 m, +5120 m]` (17.408 km); Y `[179, 358]` → `[-9856 m, +13184 m]` (23.040 km); `24,480 tiles = 401.08 km^2`; the minimap output is identical to §9 (`diff` of the 37 lines: no differences) |
 | Exports | (6) | `2 tile(s), 9,046 vertices, 7,729 faces`; `9 tile(s), 70,152 vertices, 56,185 faces`; `1 tile(s), 25,165 vertices, 14,200 faces`; all `AABB_check=PASS` |
+| Full-archive structural checks | (8) | `27,629/27,629` tiles (`0` decompress failures, `81.2 MiB` peak RSS via `stream_scan.py peak`): `tree_min+ext==tree_max` `27,629/27,629`; world origin `27,482/27,482`; `CSplitArray` invariants & constant `type_tag` `27,629/27,629`; `vert_slice` contiguous `27,629/27,629` (`0` gaps); `poly nav_idx` mismatch `0`; `pad +0x1E` non-zero `0`; `slink_slice_refs` `26,902,935` (`0` mismatches); `aux` same-pos pairs `3,123,445/3,123,445`; quadtree leaf reserved non-zero `0`; `27,469/27,482` world tiles have `(85, 64, 3)` |
+| Full-archive water bit & `+0x28` | (8) | `flags=0x03`: `0/3,149` tiles with water (`0/40,293,610` polys), `u28!=0` on `12,454,867` land polys; `0x01`/`0x07`/`0x45`: `0` water polys; `0x09`: `18,791/18,791` with water (`19,535,471` polys, `u28==0` on `19,527,906`); `0x0B`: `5,507/5,507` with water (`9,459,957` polys, `u28==0` on `8,482,444`); all `28,995,428` water polys have `flags2 & 0x0E != 0`, `1,539,621` have `flags2 & 0x200 != 0` |
+| Full-archive special links & cross-tile `dz` | (8) | Only types `1..6` occur (`30,906` / `33,182` / `4,359,434` / `10,041,129` / `11,786,882` / `427,401` = `26,678,934`); `26,398,194` same-tile (`dz -99.75..+77.50 m`) vs `280,740` neighbour-tile (`137,052` `from_only`, `143,688` `to_only`, `0` `both`; own-tile-Z `dz -201.63..+170.89 m`, `33,289` `<-10 m`, `23,955` `>=+10 m`) |
 
-Scope: the per-tile claims (§3–§8) are checked only on the 4 sample tiles, not across the whole archive. The archive-wide claims are the rows backed by (1), the archive pass of (2), or (5).
+Scope: header, `CSplitArray`, vertex-AABB, `vert_slice`, `pad +0x1E`, water-bit/`+0x28`/`flags2`, special-link type/slice/cross-tile `dz`, aux-pair, and quadtree-leaf-reserved claims are verified across **all 27,629 resources** by (1), (2), (5), and (8). `TShortMinMax`, `0x8800` stitch-poly layout, `TAdjPoly` shared-edge agreement, and `0x20` boundary-edge `upper16` checks remain verified on the 4 sample tiles by (2).
 
 ## Open questions
 
 - **Global mesh `TShortMinMax`:** the world-tile rule fits only `1,754/14,200` polygons of the `flags=0x45` mesh, where the quantization step is ~`0.27 m`. Its exact rounding is unknown.
 - **`0x8800` stitch polygons:** why their stored `min_x` is one metre below the vertex bound, and why they are not the trailing block on `0x03BFA6000`.
-- **Cross-tile special-link `z`:** endpoints in a neighbour tile are dequantized with the *own* tile's `z` origin and extent. **Hypothesis:** correct only when both tiles share a `z` range. Unverified.
-- **`link_type` 1 and 2** do not occur on the sample tiles. An archive-wide link-type histogram, which needs every tile decompressed, is not implemented yet.
-- Archive-wide versions of the per-tile checks: water bit absent on all `flags=0x03` tiles, adjacency agreement, slice integrity.
+- **Cross-tile special-link `z`:** `verify --all` confirmed large own-tile-Z `dz` outliers (`-201.63..+170.89 m`) on the `280,740` neighbour-tile links, indicating neighbour endpoints are quantized in the neighbour tile's `(oz, ez)`. Dequantizing cross-tile endpoints against a lookup table of neighbour `(oz, ez)` has not yet been implemented.
+- Archive-wide `TAdjPoly` shared-edge agreement (493M edges; currently checked on the 4 sample tiles).
 - Meaning of the per-tile constant upper 16 bits of `0x20` boundary edges, and of the 9,595 `0DRP` resources.

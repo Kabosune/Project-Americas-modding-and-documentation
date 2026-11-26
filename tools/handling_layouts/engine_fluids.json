@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "component": "EngineFluids",
+  "struct_hash": "0x88D3A1A3",
+  "size": 352,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "note": "",
+  "fields": {
+    "0x04BC3189": {
+      "offset": "0x48",
+      "name": "fOilVolume",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "docs/vehicle_shatter_and_tuning.md s4 (offset +0x48 from schema)"
+    }
+  }
+}

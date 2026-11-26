@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "component": "Suspension",
+  "struct_hash": "0xBDAF2DC0",
+  "size": 240,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "note": "Not carried directly in HandlingData: an atArray of this struct is member 0xA7494918 of top-level component 0xC746F5ED (label in vehicle_frag_analyzer: ChassisFlags).",
+  "fields": {
+    "0xEFB55BA5": {
+      "offset": "0x08",
+      "name": "fSuspensionCompDamp",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xF92AD261": {
+      "offset": "0x0C",
+      "name": "fSuspensionReboundDamp",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xF1CA7F6C": {
+      "offset": "0x8C",
+      "name": "fSuspensionUpperLimit",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x4E8CB375": {
+      "offset": "0x90",
+      "name": "fSuspensionLowerLimit",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x72D22009": {
+      "offset": "0x9C",
+      "name": "fSuspensionRaise",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x71B90263": {
+      "offset": "0xAC",
+      "name": "fAntiRollBarForce",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    }
+  }
+}

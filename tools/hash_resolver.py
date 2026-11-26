@@ -230,6 +230,12 @@ STANDARD_RAGE_VOCAB: Tuple[str, ...] = (
     "fMinGroundClearanceSpeedThreshold", "fMaxGroundClearanceSpeedThreshold",
     "HF_DONT_FORCE_GRND_CLEARANCE", "HF_DONT_RAISE_BOUNDS_AT_SPEED",
     "HF_IMPROVED_RIGHTING_FORCE", "HF_RAISE_BOUNDS_AT_SPEED",
+    # BikeHandling/FlyingHandling names, joaat_lit == handling PSO hash (T055)
+    "fBurnoutTorque", "fBurnoutSpeed", "fMinBalanceLoss", "fMaxBalanceLoss",
+    "fBalanceRecoveryRate", "fTurbulenceMult", "fJetBlastRadius", "fJetBlastDistance",
+    "fJetBlastForceMulti", "JetBlastBones", "PlaneParts", "BendingParts", "Ailerons",
+    "Elevators", "Rudders", "SpeedBrakes", "Flaps", "Wings", "WingTips", "Tail", "partBoneId",
+    "wingBoneId", "fMaxOffset", "fAerodynamicDamping",
     # Drivetrain/Transmission names + enum values, joaat_lit == handling PSO hash (T052)
     "fSteeringLockInv", "fSteeringWheelTurnMult", "fSteeringWheelReturnMult",
     "fMaxSteeringWheelAngle", "fDriveBias", "fDriveBiasRear", "FrontDifferential",

@@ -516,6 +516,7 @@ BOUND_TYPE_NAMES = {
     8: "Disc",
     9: "Cylinder",
     13: "ConvexHull",
+    14: "TaperedCylinder",
 }
 
 
@@ -587,7 +588,57 @@ def parse_ph_bound_generic(virt: bytes, bo: int, decode_geom: bool = False):
     elif btype == 2 and bo + 0x80 <= len(virt):  # phBoundTaperedCapsule
         ra, rb, hh = struct.unpack_from("<3f", virt, bo + 0x70)
         info["tapered_params"] = (ra, rb, hh)
+    elif btype == 14 and bo + 0x90 <= len(virt):  # phBoundTaperedCylinder (0x0E)
+        r_top_in, r_bot_in, height, taper_top = struct.unpack_from("<4f", virt, bo + 0x70)
+        taper_bot = struct.unpack_from("<f", virt, bo + 0x80)[0]
+        margin = bmax[3]
+        info["tapered_cylinder"] = {
+            "r_top_inner": r_top_in,
+            "r_bot_inner": r_bot_in,
+            "r_top": r_top_in + margin * taper_top,
+            "r_bot": r_bot_in + margin * taper_bot,
+            "height": height,
+            "taper_top": taper_top,
+            "taper_bot": taper_bot,
+        }
     return info
+
+
+def verify_tapered_cylinder(virt: bytes, bo: int):
+    """Verify exact geometric invariants of a phBound Type 0x0E (TaperedCylinder, 0x90 B)."""
+    if bo < 0 or bo + 0x90 > len(virt) or virt[bo + 0x10] != 0x0E:
+        return None
+    rad = struct.unpack_from("<f", virt, bo + 0x14)[0]
+    bmax = struct.unpack_from("<4f", virt, bo + 0x20)
+    bmin = struct.unpack_from("<4f", virt, bo + 0x30)
+    cg = struct.unpack_from("<3f", virt, bo + 0x50)
+    vd = struct.unpack_from("<4f", virt, bo + 0x60)
+    r0, r1, h, f7c = struct.unpack_from("<4f", virt, bo + 0x70)
+    f80 = struct.unpack_from("<4f", virt, bo + 0x80)
+    m = bmax[3]
+    h_in = h - 2.0 * m
+    t = (r0 - r1) / h_in if h_in > 1e-7 else 0.0
+    s_plus = math.sqrt(1.0 + t * t) + t
+    s_minus = math.sqrt(1.0 + t * t) - t
+    r_top = r0 + m * f7c
+    r_bot = r1 + m * f80[0]
+    r_max = max(r_top, r_bot)
+    vol = (math.pi * h / 3.0) * (r_top * r_top + r_top * r_bot + r_bot * r_bot)
+    denom = r_top * r_top + r_top * r_bot + r_bot * r_bot
+    cg_y = (h / 4.0) * (r_top * r_top - r_bot * r_bot) / denom if denom > 0 else 0.0
+    return {
+        "h_err": abs(h - (bmax[1] - bmin[1])),
+        "rmax_err": max(abs(r_max - bmax[0]), abs(r_max - bmax[2])),
+        "f7c_err": abs(f7c - s_plus),
+        "f80_err": abs(f80[0] - s_minus),
+        "recip_err": abs(f7c * f80[0] - 1.0),
+        "vol_rel": abs(vd[3] - vol) / vol if vol > 0 else 0.0,
+        "cg_y_err": abs(cg[1] - cg_y),
+        "rad_err": abs(rad - math.hypot(r_max, h)),
+        "tail_zero": all(x == 0.0 for x in f80[1:]),
+        "margin": m,
+        "tapered": abs(r0 - r1) > 1e-6,
+    }
 
 
 def _make_box_mesh(bmin, bmax):
@@ -631,6 +682,28 @@ def _make_cylinder_mesh(rx, ry, half_h, axis="y", segs=16):
     return verts, tris
 
 
+def _make_frustum_mesh(r_top, r_bot, half_h, segs=16):
+    verts = []
+    for sign, r in ((-1.0, r_bot), (1.0, r_top)):
+        for s in range(segs):
+            a = 2.0 * math.pi * s / segs
+            verts.append((r * math.cos(a), sign * half_h, r * math.sin(a)))
+    c_bot = len(verts)
+    verts.append((0.0, -half_h, 0.0))
+    c_top = len(verts)
+    verts.append((0.0, half_h, 0.0))
+    tris = []
+    for s in range(segs):
+        sn = (s + 1) % segs
+        b0, b1 = s, sn
+        t0, t1 = segs + s, segs + sn
+        tris.append((b0, b1, t1))
+        tris.append((b0, t1, t0))
+        tris.append((c_bot, b1, b0))
+        tris.append((c_top, t0, t1))
+    return verts, tris
+
+
 def bound_to_local_mesh(binfo: dict):
     """Return (positions, triangles) in local bound space for any phBound type."""
     if binfo["positions"] and binfo["triangles"]:
@@ -641,6 +714,14 @@ def bound_to_local_mesh(binfo: dict):
         hx = max(abs(bmax[0] - bmin[0]) * 0.5, 0.005)
         r = max(abs(bmax[1] - bmin[1]) * 0.5, abs(bmax[2] - bmin[2]) * 0.5, 0.01)
         return _make_cylinder_mesh(r, r, hx, axis="x", segs=20)
+    if bt == 14 and binfo.get("tapered_cylinder"):  # phBoundTaperedCylinder (Y-axis frustum)
+        tc = binfo["tapered_cylinder"]
+        return _make_frustum_mesh(
+            max(tc["r_top"], 0.001),
+            max(tc["r_bot"], 0.001),
+            max(tc["height"] * 0.5, 0.001),
+            segs=16,
+        )
     if bt in (1, 2, 9):  # Capsule / TaperedCapsule / Cylinder (Y-axis)
         r = max(abs(bmax[0] - bmin[0]) * 0.5, abs(bmax[2] - bmin[2]) * 0.5, 0.01)
         hy = max(abs(bmax[1] - bmin[1]) * 0.5, 0.01)
@@ -749,7 +830,9 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
             for gi in range(num_groups):
                 o = go + gi * 0x70
                 fl0, fl1, bhash, u0c = struct.unpack_from("<4I", virt, o)
-                bidx, u12, first_cg, par_g, num_cg, first_ch, end_ch, _ = struct.unpack_from("<HHHhHHHH", virt, o + 0x10)
+                bidx, u12, first_cg, par_g, num_cg, first_ch, end_ch, end_dam_ch, end_all_ch = struct.unpack_from(
+                    "<HHHhHHHHH", virt, o + 0x10
+                )
                 f16 = struct.unpack_from("<6e", virt, o + 0x28)
                 bname = bone_by_idx[bidx]["name"] if bidx in bone_by_idx else f"bone_{bidx}"
                 if bidx in bone_by_idx and joaat(bname) == bhash:
@@ -766,6 +849,9 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
                     "num_child_groups": num_cg,
                     "first_child": first_ch,
                     "end_child": end_ch,
+                    "end_damaged_child": end_dam_ch,
+                    "end_all_child": end_all_ch,
+                    "num_damaged_children": max(0, end_dam_ch - end_ch),
                     "strength": float(f16[0]),
                     "force_trans_up": float(f16[1]),
                     "force_trans_down": float(f16[2]),
@@ -778,6 +864,8 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
     children = []
     bound_ptr_matches = 0
     bound_ptr_found = 0
+    comp_idx_matches = 0
+    damaged_swap_children = 0
     comp_slot_by_ptr = {}
     for si, cp in enumerate(comp_bound_ptrs):
         comp_slot_by_ptr.setdefault(cp, si)
@@ -793,11 +881,17 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
                 iner_mass = struct.unpack_from("<4f", virt, o + 0x20)
                 bptr, u38 = struct.unpack_from("<QQ", virt, o + 0x30)
                 type_flags, inc_flags = struct.unpack_from("<II", virt, o + 0x40)
-                owner_group, child_idx = struct.unpack_from("<HH", virt, o + 0x48)
+                owner_group, comp_idx = struct.unpack_from("<HH", virt, o + 0x48)
+                is_dam_swap = comp_idx == 0xFFFF
+                if is_dam_swap:
+                    damaged_swap_children += 1
+                elif comp_idx < len(comp_bound_ptrs) and comp_bound_ptrs[comp_idx] == bptr:
+                    comp_idx_matches += 1
                 if ci < len(comp_bound_ptrs) and comp_bound_ptrs[ci] == bptr:
                     bound_ptr_matches += 1
-                # Map child -> composite slot by bound pointer (not by index): on some vehicles
-                # (e.g. supervolito, 87 children vs 78 composite slots) the arrays are not 1:1.
+                # Map child -> composite slot by bound pointer (not by index): damaged-swap
+                # children have composite_bound_index == 0xFFFF and are absent from the
+                # undamaged phBoundComposite, shifting later children's slot indices.
                 slot = comp_slot_by_ptr.get(bptr) if is_vptr(bptr) else None
                 if slot is not None:
                     bound_ptr_found += 1
@@ -809,7 +903,9 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
                 children.append({
                     "index": ci,
                     "owner_group": owner_group,
-                    "child_id": child_idx,
+                    "child_id": comp_idx,
+                    "composite_bound_index": comp_idx,
+                    "is_damaged_swap": is_dam_swap,
                     "mass": iner_mass[3],
                     "ang_inertia": iner_mass[:3],
                     "local_pos": pos,
@@ -824,13 +920,64 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
                     "composite_trn": trn,
                 })
 
-    # 5. Secondary sub-bound array (+0x38)
+    # 5. Secondary convex proxy bound array (+0x38, 0x40 B stride)
     secondary_bounds = None
     if is_vptr(p38):
         o38 = voff(p38)
         if o38 + 0x18 <= len(virt):
             arr_p, u08, cnt = struct.unpack_from("<QQI", virt, o38)
-            secondary_bounds = {"off": o38, "items_off": voff(arr_p) if is_vptr(arr_p) else 0, "count": cnt}
+            bone_by_hash = {joaat(b["name"]): b["name"] for b in skel["bones"]} if skel else {}
+            sec_items = []
+            sec_valid_ptrs = 0
+            sec_bone_matches = 0
+            sec_btypes = Counter()
+            sec_tflags = Counter()
+            sec_lmeta = Counter()
+            ao = voff(arr_p) if is_vptr(arr_p) else 0
+            if is_vptr(arr_p):
+                for i in range(cnt):
+                    eo = ao + i * 0x40
+                    if eo + 0x40 > len(virt):
+                        break
+                    srot = struct.unpack_from("<4f", virt, eo)
+                    spos = struct.unpack_from("<3f", virt, eo + 0x10)
+                    sbptr, lmeta = struct.unpack_from("<QQ", virt, eo + 0x20)
+                    stf, sif, sbhash, _ = struct.unpack_from("<4I", virt, eo + 0x30)
+                    sbinfo = None
+                    if is_vptr(sbptr) and voff(sbptr) + 0x60 <= len(virt):
+                        sec_valid_ptrs += 1
+                        sbinfo = parse_ph_bound_generic(virt, voff(sbptr), decode_geom=False)
+                        if sbinfo:
+                            sec_btypes[sbinfo["type_name"]] += 1
+                    sbname = bone_by_hash.get(sbhash, "")
+                    if sbname:
+                        sec_bone_matches += 1
+                    sec_tflags[stf] += 1
+                    sec_lmeta[lmeta] += 1
+                    sec_items.append({
+                        "index": i,
+                        "rot": srot,
+                        "pos": spos,
+                        "bound_ptr": sbptr,
+                        "layer_meta": lmeta,
+                        "type_flags": stf,
+                        "include_flags": sif,
+                        "bone_hash": sbhash,
+                        "bone_name": sbname,
+                        "bound": sbinfo,
+                    })
+            secondary_bounds = {
+                "off": o38,
+                "items_off": ao,
+                "flags": u08,
+                "count": cnt,
+                "valid_ptrs": sec_valid_ptrs,
+                "bone_hash_matches": sec_bone_matches,
+                "bound_types": dict(sec_btypes),
+                "type_flags_hist": dict(sec_tflags),
+                "layer_meta_hist": dict(sec_lmeta),
+                "items": sec_items,
+            }
 
     # 6. Undamaged bone matrix set (+0x90)
     undamaged_matrices_count = 0
@@ -936,6 +1083,8 @@ def parse_gta_frag_type(virt: bytes, phys: bytes = b"", decode_mesh: bool = Fals
         "children": children,
         "bound_ptr_matches": bound_ptr_matches,
         "bound_ptr_found": bound_ptr_found,
+        "comp_idx_matches": comp_idx_matches,
+        "damaged_swap_children": damaged_swap_children,
         "bound_type_hist": dict(bound_type_hist),
         "secondary_bounds": secondary_bounds,
         "undamaged_matrices_count": undamaged_matrices_count,
@@ -1100,11 +1249,25 @@ def cmd_inspect(args):
             f"  Archetype    : type={a['type']}  mass={a['mass']:.2f}kg  "
             f"inertia=({a['ang_inertia'][0]:.2f},{a['ang_inertia'][1]:.2f},{a['ang_inertia'][2]:.2f})  {bc_s}"
         )
+        dam_s = (
+            f"  damaged_swaps={frag['damaged_swap_children']}  "
+            f"comp_idx_ok={frag['comp_idx_matches']}/{frag['num_children'] - frag['damaged_swap_children']}"
+            if frag["damaged_swap_children"]
+            else ""
+        )
         print(
             f"  Bound Links  : composite==child ptrs {frag['bound_ptr_matches']}/{frag['num_children']}  "
             f"types={frag['bound_type_hist']}"
             + (f"  (in composite by ptr {frag['bound_ptr_found']}/{frag['num_children']})"
                if frag["bound_ptr_found"] != frag["bound_ptr_matches"] else "")
+            + dam_s
+        )
+    if frag["secondary_bounds"]:
+        sb = frag["secondary_bounds"]
+        print(
+            f"  Sec Bounds   : count={sb['count']} (stride=0x40B)  "
+            f"valid_ptrs={sb['valid_ptrs']}/{sb['count']}  "
+            f"bone_hash_match={sb['bone_hash_matches']}/{sb['count']}  types={sb['bound_types']}"
         )
 
     if frag["drawable"]:
@@ -1173,6 +1336,12 @@ def cmd_inspect(args):
                 extra = f"{bi['poly_count']}p" if (bi and bi["poly_count"]) else f"r={bi['radius']:.2f}" if bi else ""
                 tx, ty, tz = ch["composite_trn"]
                 ch_parts.append(f"c{ci}:{bt}({extra},{ch['mass']:.1f}kg@{tx:+.2f},{ty:+.2f},{tz:+.2f})")
+            for ci in range(g["end_child"], min(g["end_damaged_child"], len(frag["children"]))):
+                ch = frag["children"][ci]
+                bi = ch["bound"]
+                bt = bi["type_name"] if bi else "None"
+                extra = f"{bi['poly_count']}p" if (bi and bi["poly_count"]) else f"r={bi['radius']:.2f}" if bi else ""
+                ch_parts.append(f"dam:c{ci}:{bt}({extra},{ch['mass']:.1f}kg)")
             ch_s = ", ".join(ch_parts[:3]) + (f", +{len(ch_parts)-3} more" if len(ch_parts) > 3 else "")
             print(
                 f"    G[{g['index']:2d}] par={g['parent']:2d} bone[{g['bone_index']:3d}]={g['bone_name']:<24s} "
@@ -1343,18 +1512,34 @@ def cmd_verify(args):
         ncg_ok = sum(1 for g in gs if g["num_child_groups"] == direct.get(g["index"], 0))
         fcg_ok = sum(1 for g in gs if (g["first_child_group"] == 0xFFFF) == (direct.get(g["index"], 0) == 0))
         span = sum(max(0, g["end_child"] - g["first_child"]) for g in gs)
+        dam_span = sum(g["num_damaged_children"] for g in gs)
+        end_all_ok = sum(1 for g in gs if g["end_all_child"] == g["end_damaged_child"])
         print(f"[grp] num_child_groups == #groups naming it parent: {ncg_ok}/{len(gs)}  "
               f"first_child_group==0xFFFF iff leaf: {fcg_ok}/{len(gs)}  "
               f"G[0].num_child_groups={gs[0]['num_child_groups']}  "
-              f"sum(end-first)={span} (children={frag['num_children']})")
+              f"sum(end-first)={span}  sum(end_dam-end_undam)={dam_span}  "
+              f"end_all==end_dam: {end_all_ok}/{len(gs)} (children={frag['num_children']})")
 
     # -- children -----------------------------------------------------------
     if chs:
         owner_ok = sum(1 for ch in chs if ch["owner_group"] < len(gs)
                        and gs[ch["owner_group"]]["first_child"] <= ch["index"] < gs[ch["owner_group"]]["end_child"])
+        owner_all_ok = sum(1 for ch in chs if ch["owner_group"] < len(gs)
+                           and gs[ch["owner_group"]]["first_child"] <= ch["index"] < gs[ch["owner_group"]]["end_damaged_child"])
+        n_dam = frag["damaged_swap_children"]
+        n_att = len(chs) - n_dam
+        dam_in_range = sum(
+            1 for ch in chs
+            if ch["is_damaged_swap"] and ch["owner_group"] < len(gs)
+            and gs[ch["owner_group"]]["end_child"] <= ch["index"] < gs[ch["owner_group"]]["end_damaged_child"]
+        )
+        dam_out_comp = sum(1 for ch in chs if ch["is_damaged_swap"] and ch["composite_slot"] is None)
         slots = a["bound_composite"]["num_children"] if a and a["bound_composite"] else 0
         print(f"[ch] n={len(chs)}  child_id==index: {sum(1 for ch in chs if ch['child_id'] == ch['index'])}/{len(chs)}  "
-              f"owner_group range contains child: {owner_ok}/{len(chs)}")
+              f"owner_group range contains child: {owner_ok}/{len(chs)} (incl. damaged: {owner_all_ok}/{len(chs)})")
+        print(f"[ch] comp_idx(+0x4A)==composite slot: {frag['comp_idx_matches']}/{n_att}  "
+              f"damaged_swaps(0xFFFF)={n_dam} (in [end_undam..end_dam): {dam_in_range}/{n_dam}, "
+              f"not_in_composite: {dam_out_comp}/{n_dam})")
         print(f"[ch] composite ptr by index: {frag['bound_ptr_matches']}/{len(chs)}  "
               f"by ptr: {frag['bound_ptr_found']}/{len(chs)}  composite slots={slots}")
         print(f"[ch] bound types={_hist(ch['bound']['type_name'] for ch in chs if ch['bound'])}")
@@ -1362,21 +1547,42 @@ def cmd_verify(args):
         print(f"[ch] +0x40 type_flags hist={_hist(_hx(ch['type_flags']) for ch in chs)}")
         print(f"[ch] +0x44 include_flags hist={_hist(_hx(ch['include_flags']) for ch in chs)}")
 
-    # -- secondary bounds (+0x38) ------------------------------------------
+    # -- secondary bounds (+0x38, 0x40 B stride) ----------------------------
     sb = frag["secondary_bounds"]
     if sb:
-        io = sb["items_off"]
-        types = []
-        for i in range(sb["count"]):
-            e = io + i * 0x30
-            if not io or e + 0x30 > len(virt):
-                break
-            bp = u64(e + 0x20)
-            if is_vptr(bp) and voff(bp) + 0x11 <= len(virt):
-                bt = virt[voff(bp) + 0x10]
-                types.append(BOUND_TYPE_NAMES.get(bt, f"Type{bt}"))
-        print(f"[sec] count={sb['count']}  entries (0x30 stride) with phBound* at +0x20: {len(types)}/{sb['count']}  "
-              f"types={_hist(types)}")
+        tf_s = _hist(_hx(it["type_flags"]) for it in sb["items"])
+        lm_s = _hist(_hx(it["layer_meta"], 16) for it in sb["items"])
+        bt_s = _hist(it["bound"]["type_name"] for it in sb["items"] if it["bound"])
+        print(f"[sec] count={sb['count']}  stride=0x40B  valid_ptrs={sb['valid_ptrs']}/{sb['count']}  "
+              f"bone_hash_matches={sb['bone_hash_matches']}/{sb['count']}  desc_flags={_hx(sb['flags'], 16)}")
+        print(f"[sec] type_flags={tf_s}  layer_meta={lm_s}  types={bt_s}")
+
+    # -- phBound Type 0x0E (TaperedCylinder, 0x90 B) ------------------------
+    t14_bos = set()
+    for ch in chs:
+        if ch["bound"] and ch["bound"]["type"] == 0x0E:
+            t14_bos.add(ch["bound"]["off"])
+    if sb:
+        for it in sb["items"]:
+            if it["bound"] and it["bound"]["type"] == 0x0E:
+                t14_bos.add(it["bound"]["off"])
+    if t14_bos:
+        t14_res = [verify_tapered_cylinder(virt, bo) for bo in sorted(t14_bos)]
+        t14_res = [r for r in t14_res if r is not None]
+        if t14_res:
+            nt = sum(1 for r in t14_res if r["tapered"])
+            nm = sum(1 for r in t14_res if r["margin"] > 0)
+            tz = sum(1 for r in t14_res if r["tail_zero"])
+            print(
+                f"[t14] unique={len(t14_res)} (tapered={nt}, margin>0={nm}, tail_zero={tz}/{len(t14_res)})  "
+                f"max_err: h={max(r['h_err'] for r in t14_res):.2e} "
+                f"rmax={max(r['rmax_err'] for r in t14_res):.2e} "
+                f"f7c={max(r['f7c_err'] for r in t14_res):.2e} "
+                f"f80={max(r['f80_err'] for r in t14_res):.2e} "
+                f"vol_rel={max(r['vol_rel'] for r in t14_res):.2e} "
+                f"cg_y={max(r['cg_y_err'] for r in t14_res):.2e} "
+                f"rad={max(r['rad_err'] for r in t14_res):.2e}"
+            )
 
     # -- vehicle glass ------------------------------------------------------
     vh = frag["vgw_hdr"]

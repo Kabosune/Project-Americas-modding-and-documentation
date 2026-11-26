@@ -231,6 +231,7 @@ STANDARD_RAGE_VOCAB: Tuple[str, ...] = (
     "HF_DONT_FORCE_GRND_CLEARANCE", "HF_DONT_RAISE_BOUNDS_AT_SPEED",
     "HF_IMPROVED_RIGHTING_FORCE", "HF_RAISE_BOUNDS_AT_SPEED",
     # Handling struct names (joaat_lit == PSO struct hash) + suspension/damage members (T054)
+    "BendingPart",  # 0x2D747AC0, FlyingHandlingData BendingParts element struct (T062)
     "SuspensionHandlingData", "SuspensionInfo", "VehicleDamageHandlingData",
     "ChassisHandlingData", "WheelsHandlingData", "DrivetrainHandlingData", "EngineHandlingData",
     "CarHandlingData", "BikeHandlingData", "PedalBikeHandlingData", "TracksHandlingData",

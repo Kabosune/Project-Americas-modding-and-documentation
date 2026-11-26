@@ -8,6 +8,7 @@ unencrypted RPF9-embedded RSC resources in the game dir (--game-dir; default env
   - ybn  : Inspect / export phBoundComposite / phBoundBVH (.ybn) collision meshes from levels.rpf
   - bvh4 : Inspect / validate rage::rtBvh4Resource (0x81020006) BLAS topology & export AABB/OBB box
   - scan : Scan an RPF9 archive window for exportable YDR, YDD, YBN, or BVH4 resource offsets
+  - verify: Dump raw fields / check layout claims of docs/geometry_and_bounds.md (one offset or a sweep)
 """
 
 import argparse
@@ -100,21 +101,24 @@ def read_rsc(f, base: int, max_virt_chunks: int = 16, max_phys_chunks: int = 32,
 
     cur = base + 16
     virt = bytearray()
+    n_streams = 0
     for _ in range(max_virt_chunks):
         part, comp_len = _decompress_one_stream(f, cur, init_read=512 * 1024, max_read=16 * 1024 * 1024)
         if part is None:
             break
         virt.extend(part)
+        n_streams += 1
         cur = align16(cur + comp_len)
         if len(virt) >= 16:
             pmap = struct.unpack_from("<Q", virt, 8)[0]
-            if is_virt_ptr(pmap) and (pmap & 0x0FFFFFFF) < len(virt):
-                # Multi-chunk virtual segments use full 128KB (0x20000) chunks before the final tail chunk
-                if len(part) < 0x20000:
+            pm = pmap & 0x0FFFFFFF
+            if is_virt_ptr(pmap) and pm < len(virt):
+                # Page map +0x08: u8 virtual-page count (one zlib stream per page), +0x09: u8 physical-page
+                # count. A virtual segment can span several streams (e.g. 0x10000 + tail) with the page map
+                # inside the first one, so keep reading until all virtual pages are in.
+                n_virt = virt[pm + 8] if pm + 9 < len(virt) else 0
+                if n_streams >= n_virt:
                     break
-                # If part == 0x20000, peek whether next stream starts with a valid physical header or continues virt
-                # For safety, break when pmap is already inside virt unless caller requests more
-                break
 
     if not virt:
         return None, None, base
@@ -140,6 +144,13 @@ def parse_int(s: str) -> int:
 # 1. rmcDrawable (.ydr) & pgDictionary<rmcDrawable> (.ydd)
 # ---------------------------------------------------------------------------
 
+def vb_buffer_offset(virt: bytes, geom_off: int):
+    """Virtual offset of a grmGeometry's vertex grcBuffer (+0x08 pointer; fallback inline +0x50)."""
+    p = struct.unpack_from("<Q", virt, geom_off + 0x08)[0]
+    vbo = (p & 0x0FFFFFFF) if is_virt_ptr(p) else geom_off + 0x50
+    return vbo if vbo + 0x20 <= len(virt) else None
+
+
 def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
     """Decode one RAGE 9 grmGeometry (0xA0 B) from virtual + physical segments.
     Returns a dict with positions, uvs, normals, triangles, meshlet stats, and stream formats.
@@ -148,9 +159,14 @@ def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
         return None
 
     ml_info_ptr = struct.unpack_from("<Q", virt, geom_off + 0x40)[0]
-    vb_elem_cnt, vb_bpe, vb_align = struct.unpack_from("<IHH", virt, geom_off + 0x58)
-    vb_flags = struct.unpack_from("<I", virt, geom_off + 0x60)[0]
-    vb_phys_ptr = struct.unpack_from("<Q", virt, geom_off + 0x68)[0]
+    # +0x08 points to the vertex grcBuffer: normally inline at this+0x50, but moved to the start of
+    # the next virtual page when it would straddle a page boundary (e.g. geom @0x5FF80 -> 0x60000).
+    vbo = vb_buffer_offset(virt, geom_off)
+    if vbo is None:
+        return None
+    vb_elem_cnt, vb_bpe, vb_align = struct.unpack_from("<IHH", virt, vbo + 0x08)
+    vb_flags = struct.unpack_from("<I", virt, vbo + 0x10)[0]
+    vb_phys_ptr = struct.unpack_from("<Q", virt, vbo + 0x18)[0]
 
     if not is_virt_ptr(ml_info_ptr) or not is_phys_ptr(vb_phys_ptr):
         return None
@@ -245,8 +261,9 @@ def decode_ydr_geometry(virt: bytes, phys: bytes, geom_off: int):
         axis_mode = axis
         for i in range(vert_count):
             q = struct.unpack_from("<Q", phys, vb_off + pos_rel_off + i * 8)[0]
-            u = ox + (q & 0xFFFFFF) * sx
-            v = oy + ((q >> 24) & 0xFFFFFF) * sy
+            # Byte layout: [v bits 0-7][u bits 0-23][v bits 8-23][w bits 0-15]
+            u = ox + ((q >> 8) & 0xFFFFFF) * sx
+            v = oy + ((q & 0xFF) | (((q >> 32) & 0xFFFF) << 8)) * sy
             w = oz + ((q >> 48) & 0xFFFF) * sz
             if axis == 2:
                 positions.append((u, v, w))
@@ -743,6 +760,20 @@ def cmd_ybn(args):
 # 3. Raytracing BVH4 BLAS (core_bvh4.rpf — 0x81020006)
 # ---------------------------------------------------------------------------
 
+def predict_qexp(bmin, bmax) -> list:
+    """Predicted BLAS quant_exponents[0..2] (docs/geometry_and_bounds.md section 3.3):
+    143 - e where r = m * 2^e, 0.5 <= m < 1 (math.frexp; i.e. 142 - floor(log2(r))), with
+    r = max(|min|, |max|) when the axis range contains 0, else the half-extent; 0x7F when r == 0."""
+    out = []
+    for k in range(3):
+        if bmin[k] <= 0.0 <= bmax[k]:
+            r = max(abs(bmin[k]), abs(bmax[k]))
+        else:
+            r = (bmax[k] - bmin[k]) * 0.5
+        out.append(0x7F if r <= 0.0 else 143 - math.frexp(r)[1])
+    return out
+
+
 def parse_bvh4_resource(virt: bytes, phys: bytes):
     if len(virt) < 0xD0:
         return None
@@ -804,11 +835,7 @@ def parse_bvh4_resource(virt: bytes, phys: bytes):
             rem -= cnt
             stripe_idx += 1
 
-        # Verify quant_exponents formula: 127 + 16 - ceil(log2(half_extent))
-        qexp_pred = []
-        for k in range(3):
-            m = (bmax[k] - bmin[k]) * 0.5
-            qexp_pred.append(0x7F if m <= 0.0 else (127 + 16 - math.ceil(math.log2(m))))
+        qexp_pred = predict_qexp(bmin, bmax)
 
         num_levels = struct.unpack_from("<I", phys, phys_cur + data_end - 4)[0] if (phys_cur + data_end <= len(phys)) else 0
 
@@ -911,7 +938,579 @@ def cmd_bvh4(args):
 
 
 # ---------------------------------------------------------------------------
-# 4. SCAN Helper
+# 4. VERIFY: raw field dumps + layout checks behind docs/geometry_and_bounds.md
+# ---------------------------------------------------------------------------
+
+def fmt_stride(fmt: int) -> int:
+    """Stream stride from a 7-bit SoA format code: (fmt >> 5) * 4 (0x2x=4, 0x42=8, 0x63=12 B)."""
+    return (fmt >> 5) * 4
+
+
+def _u24(buf, off: int) -> int:
+    return buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16)
+
+
+def _nonzero(buf, a: int, b: int) -> int:
+    if b <= a:
+        return 0
+    seg = buf[a:b]
+    return len(seg) - seg.count(0)
+
+
+def _ok(cond) -> str:
+    return "OK" if cond else "MISMATCH"
+
+
+def ydr_geometry_fields(virt: bytes, phys: bytes, geom_off: int, n_verts: int):
+    """Raw grmGeometry / vertex-buffer / meshlet-buffer fields plus derived layout checks."""
+    r = {"geom_off": geom_off}
+    r["vb_self_ptr"] = struct.unpack_from("<Q", virt, geom_off + 0x08)[0]
+    r["ml_info_ptr"] = struct.unpack_from("<Q", virt, geom_off + 0x40)[0]
+    vbo = vb_buffer_offset(virt, geom_off)
+    r["vb_off"] = vbo
+    r["vb_elem"], r["vb_bpe"], r["vb_align"] = struct.unpack_from("<IHH", virt, vbo + 0x08)
+    r["vb_flags"] = struct.unpack_from("<I", virt, vbo + 0x10)[0]
+    r["vb_phys_ptr"] = struct.unpack_from("<Q", virt, vbo + 0x18)[0]
+    vb = r["vb_phys_ptr"] & 0x0FFFFFFF
+    descs = struct.unpack_from("<22I", phys, vb)
+    streams = sorted((d >> 7, d & 0x7F, si) for si, d in enumerate(descs) if d)
+    r["streams"] = [(si, off, f) for off, f, si in streams]
+    # Contiguity: each stream starts where the previous one ends (verts * stride), no padding.
+    gaps = []
+    for (o0, f0, _), (o1, _, _) in zip(streams, streams[1:]):
+        gaps.append(o1 - (o0 + n_verts * fmt_stride(f0)))
+    r["stream_gaps"] = gaps
+    r["first_stream_off"] = streams[0][0] if streams else -1
+    last_off, last_fmt, _ = streams[-1]
+    r["vb_end_calc"] = last_off + n_verts * fmt_stride(last_fmt)
+    r["vb_bytes"] = r["vb_elem"] * r["vb_bpe"]
+    pos_fmt = descs[0] & 0x7F
+    r["pos_fmt"] = pos_fmt
+    if pos_fmt == 0x42:
+        r["q_origin"] = struct.unpack_from("<3f", phys, vb + 0x60)
+        r["q_axis"] = struct.unpack_from("<I", phys, vb + 0x6C)[0]
+        r["q_scale"] = struct.unpack_from("<3f", phys, vb + 0x70)
+        r["q_const"] = struct.unpack_from("<f", phys, vb + 0x7C)[0]
+    # Meshlet-info struct and index grcBuffer
+    mio = r["ml_info_ptr"] & 0x0FFFFFFF
+    ib_buf_ptr, r["mi_meshlets"], r["mi_prims"] = struct.unpack_from("<QHH", virt, mio)
+    ibo = ib_buf_ptr & 0x0FFFFFFF
+    r["ib_elem"], r["ib_bpe"] = struct.unpack_from("<IH", virt, ibo + 0x08)
+    r["ib_phys_ptr"] = struct.unpack_from("<Q", virt, ibo + 0x18)[0]
+    ib = r["ib_phys_ptr"] & 0x0FFFFFFF
+    r["ib_off"] = ib
+    r["ib_hdr0"], r["ib_prims"], r["ib_vidx"] = struct.unpack_from("<III", phys, ib)
+    m_cnt = r["ib_hdr0"] & 0xFFFFFF
+    stride = 2 if (r["ib_hdr0"] >> 24) == 0x80 else 4
+    r["ib_bytes"] = r["ib_elem"] * r["ib_bpe"]
+    r["ib_bytes_calc"] = 0x0C + 16 * m_cnt + 4 * r["ib_prims"] + stride * r["ib_vidx"]
+    # Per-meshlet local vertex/prim counts and max local index (7-bit => <= 128 verts per meshlet)
+    descs_m = [struct.unpack_from("<HH", phys, ib + 0x0C + m * 16 + 4) for m in range(m_cnt)]
+    vo = [d[0] for d in descs_m] + [r["ib_vidx"]]
+    po = [d[1] for d in descs_m] + [r["ib_prims"]]
+    r["ml_max_verts"] = max((vo[m + 1] - vo[m] for m in range(m_cnt)), default=0)
+    r["ml_max_prims"] = max((po[m + 1] - po[m] for m in range(m_cnt)), default=0)
+    prim_off = ib + 0x0C + 16 * m_cnt
+    max_l = 0
+    bad_local = 0
+    top_bits = 0
+    for m in range(m_cnt):
+        nv = vo[m + 1] - vo[m]
+        for ti in range(po[m], po[m + 1]):
+            p = struct.unpack_from("<I", phys, prim_off + ti * 4)[0]
+            ls = (p & 0x7F, (p >> 7) & 0x7F, (p >> 14) & 0x7F)
+            max_l = max(max_l, *ls)
+            if max(ls) >= nv:
+                bad_local += 1
+            if p >> 21:
+                top_bits += 1
+    r["ml_max_local"] = max_l
+    r["ml_local_ge_count"] = bad_local
+    r["prims_high_bits_set"] = top_bits
+    return r
+
+
+def _geom_aabb(virt: bytes, model_off: int, g_cnt: int, gi: int):
+    aabbs_ptr = struct.unpack_from("<Q", virt, model_off + 0x18)[0]
+    if not is_virt_ptr(aabbs_ptr):
+        return None
+    ao = (aabbs_ptr & 0x0FFFFFFF) + (0 if g_cnt == 1 else (1 + gi)) * 32
+    if ao + 32 > len(virt):
+        return None
+    return struct.unpack_from("<3f", virt, ao), struct.unpack_from("<3f", virt, ao + 16)
+
+
+def verify_drawable(virt: bytes, phys: bytes, base_off: int, verbose: bool = True):
+    """Re-walk an rmcDrawable at `base_off` and return (summary dict, list of text lines)."""
+    lines = []
+    drw = parse_rmc_drawable_full(virt, phys, base_off, lod_index=0)
+    if not drw:
+        return None, lines
+    bucket = struct.unpack_from("<I", virt, base_off + 0x80)[0]
+    skel = struct.unpack_from("<Q", virt, base_off + 0x18)[0]
+    lines.append(
+        f"  rmcDrawable @virt+0x{base_off:X} '{drw['name']}'  sphere=({', '.join(f'{x:.3f}' for x in drw['sphere'])})  "
+        f"lod_dists={[round(x, 3) for x in drw['lod_dists']]}  lod_bucket_mask=0x{bucket:08X}  avail_lods={drw['avail_lods']}"
+    )
+    lo = struct.unpack_from("<Q", virt, base_off + 0x50 + 8 * drw["lod_index"])[0] & 0x0FFFFFFF
+    d_err = compute_aabb_error((p for g in drw["geoms"] for p in g["positions"]), drw["aabb_min"], drw["aabb_max"])[2]
+    m_ptr, m_cnt, _ = struct.unpack_from("<QHH", virt, lo)
+    s = {"geoms": 0, "self_ptr_ok": 0, "vb_bytes_ok": 0, "first_stream_ok": 0, "gaps_zero": 0,
+         "ib_bytes_ok": 0, "mi_ok": 0, "q_const_4": 0, "q42": 0, "ml_le_128": 0, "local_ok": 0,
+         "geom_aabb_err": 0.0, "geom_aabb_n": 0, "pos_fmts": {}, "stream_fmts": {}, "ml_flags": {},
+         "axes": {}, "geom_stride_a0": 0, "geom_pairs": 0, "own_frame_n": 0, "own_frame_ok": 0,
+         "own_frame_err": 0.0, "shared_frame_n": 0, "shared_frame_ok": 0, "shared_frame_err": 0.0,
+         "drawable_aabb_err": d_err, "vb_moved_page_start": 0, "geoms_undecodable": 0,
+         "own_frame_scale_ok": 0, "drawable_aabb_ok": int(d_err < 0.001), "skeleton_ptr_zero": int(skel == 0),
+         "lod_dists_all_9998": int(all(x == 9998.0 for x in drw["lod_dists"])), "lod_bucket_masks": {bucket: 1},
+         "vb_bpe_align_flags": {}, "ib_bpe": {}, "model_aabb0_ok": 0, "models": 0}
+    decoded = {(g["model_index"], g["geom_index"]): g for g in drw["geoms"]}
+    for mi in range(m_cnt):
+        mo = struct.unpack_from("<Q", virt, (m_ptr & 0x0FFFFFFF) + mi * 8)[0] & 0x0FFFFFFF
+        g_ptr, g_cnt, _ = struct.unpack_from("<QHH", virt, mo + 0x08)
+        gptrs = [struct.unpack_from("<Q", virt, (g_ptr & 0x0FFFFFFF) + gi * 8)[0] & 0x0FFFFFFF for gi in range(g_cnt)]
+        for a, b in zip(gptrs, gptrs[1:]):
+            s["geom_pairs"] += 1
+            s["geom_stride_a0"] += (b - a) == 0xA0
+        lines.append(f"   grmModel[{mi}] @virt+0x{mo:X}  geoms={g_cnt}  geom_ptr_deltas={[hex(b - a) for a, b in zip(gptrs, gptrs[1:])]}")
+        s["models"] += 1
+        mg = [p for (m_, _), g in decoded.items() if m_ == mi for p in g["positions"]]
+        a0 = _geom_aabb(virt, mo, 1, 0)
+        if a0 and mg:
+            s["model_aabb0_ok"] += compute_aabb_error(mg, a0[0], a0[1])[2] < 0.001
+        for gi, go in enumerate(gptrs):
+            g = decoded.get((mi, gi))
+            if g is None:
+                s["geoms_undecodable"] += 1
+                lines.append(f"    geom[{gi}] @virt+0x{go:X}: not decodable")
+                continue
+            nv = len(g["positions"])
+            r = ydr_geometry_fields(virt, phys, go, nv)
+            s["geoms"] += 1
+            s["pos_fmts"][r["pos_fmt"]] = s["pos_fmts"].get(r["pos_fmt"], 0) + 1
+            for si, _, f in r["streams"]:
+                s["stream_fmts"][(si, f)] = s["stream_fmts"].get((si, f), 0) + 1
+            k_vb = f"{r['vb_bpe']}/{r['vb_align']}/0x{r['vb_flags']:X}"
+            s["vb_bpe_align_flags"][k_vb] = s["vb_bpe_align_flags"].get(k_vb, 0) + 1
+            s["ib_bpe"][r["ib_bpe"]] = s["ib_bpe"].get(r["ib_bpe"], 0) + 1
+            flag = r["ib_hdr0"] >> 24
+            s["ml_flags"][flag] = s["ml_flags"].get(flag, 0) + 1
+            self_ok = (r["vb_self_ptr"] & 0x0FFFFFFF) == go + 0x50 and is_virt_ptr(r["vb_self_ptr"])
+            if not self_ok:  # out-of-line buffer: must start a virtual page (multiple of 0x10000)
+                s["vb_moved_page_start"] += r["vb_off"] % 0x10000 == 0
+            first_exp = 0x80 if r["pos_fmt"] == 0x42 else 0x60
+            vb_ok = r["vb_bytes"] == r["vb_end_calc"]
+            ib_ok = r["ib_bytes"] == align16(r["ib_bytes_calc"])
+            mi_ok = r["mi_meshlets"] == (r["ib_hdr0"] & 0xFFFFFF) and r["mi_prims"] == r["ib_prims"]
+            s["self_ptr_ok"] += self_ok
+            s["vb_bytes_ok"] += vb_ok
+            s["first_stream_ok"] += r["first_stream_off"] == first_exp
+            s["gaps_zero"] += all(x == 0 for x in r["stream_gaps"])
+            s["ib_bytes_ok"] += ib_ok
+            s["mi_ok"] += mi_ok
+            s["ml_le_128"] += r["ml_max_verts"] <= 128
+            s["local_ok"] += r["ml_local_ge_count"] == 0
+            qtxt = ""
+            if r["pos_fmt"] == 0x42:
+                s["q42"] += 1
+                s["q_const_4"] += r["q_const"] == 4.0
+                s["axes"][r["q_axis"]] = s["axes"].get(r["q_axis"], 0) + 1
+                qtxt = (f"  q_origin=({', '.join(f'{x:.4f}' for x in r['q_origin'])}) axis={r['q_axis']} "
+                        f"q_scale=({', '.join(f'{x:.3e}' for x in r['q_scale'])}) +0x7C={r['q_const']}")
+            gerr_txt = ""
+            ab = _geom_aabb(virt, mo, g_cnt, gi)
+            if ab:
+                _, _, gerr = compute_aabb_error(g["positions"], ab[0], ab[1])
+                s["geom_aabb_err"] = max(s["geom_aabb_err"], gerr)
+                s["geom_aabb_n"] += 1
+                gerr_txt = f"  geom_aabb_err={gerr:.5f}m"
+                if r["pos_fmt"] == 0x42:
+                    # Quantization frame: origin (u, v, w) mapped to (x, y, z) like the positions
+                    u, v, w = r["q_origin"]
+                    o = {0: (w, v, u), 1: (v, w, u)}.get(r["q_axis"], (u, v, w))
+                    own = all(abs(o[k] - ab[0][k]) < 1e-3 for k in range(3))
+                    if own:  # frame max = origin + scale * (2^24 - 1) (24-bit axes) / * 65535 (16-bit axis)
+                        su, sv, sw = r["q_scale"]
+                        top = (u + su * 0xFFFFFF, v + sv * 0xFFFFFF, w + sw * 0xFFFF)
+                        t = {0: (top[2], top[1], top[0]), 1: (top[1], top[2], top[0])}.get(r["q_axis"], top)
+                        s["own_frame_scale_ok"] += all(abs(t[k] - ab[1][k]) < 1e-3 for k in range(3))
+                    key = "own_frame" if own else "shared_frame"
+                    s[key + "_n"] += 1
+                    s[key + "_ok"] += gerr < 0.001
+                    s[key + "_err"] = max(s[key + "_err"], gerr)
+                    gerr_txt += f" frame={'own' if own else 'shared'}"
+            if verbose:
+                lines.append(
+                    f"    geom[{gi}] @virt+0x{go:X}: +0x08 vb_self_ptr=0x{r['vb_self_ptr']:08X} ({'inline this+0x50' if self_ok else 'out-of-line'})  "
+                    f"+0x40 meshlet_info_ptr=0x{r['ml_info_ptr']:08X} {{meshlets={r['mi_meshlets']}, prims={r['mi_prims']}}} ({_ok(mi_ok)})"
+                )
+                lines.append(
+                    f"      VB grcBuffer @virt+0x{r['vb_off']:X}: +0x08 elem=0x{r['vb_elem']:X} ({r['vb_elem']:,}) +0x0C bpe={r['vb_bpe']} "
+                    f"+0x0E align={r['vb_align']} +0x10 flags=0x{r['vb_flags']:08X} +0x18 phys=0x{r['vb_phys_ptr']:08X}  vb_bytes={r['vb_bytes']:,} "
+                    f"calc_end={r['vb_end_calc']:,} ({_ok(vb_ok)})  verts={nv}"
+                )
+                lines.append(
+                    "      streams(slot@rel_off:fmt)=" + " ".join(f"{si}@0x{o:X}:0x{f:02X}" for si, o, f in r["streams"])
+                    + f"  gaps={r['stream_gaps']}{qtxt}{gerr_txt}"
+                )
+                lines.append(
+                    f"      IB: phys+0x{r['ib_off']:X} elem={r['ib_elem']} bpe={r['ib_bpe']} ib_bytes=0x{r['ib_bytes']:X} "
+                    f"calc=0x{r['ib_bytes_calc']:X} ({_ok(ib_ok)} align16)  header0=0x{r['ib_hdr0']:08X} "
+                    f"total_prims={r['ib_prims']} total_vert_indices={r['ib_vidx']}  max_meshlet_verts={r['ml_max_verts']} "
+                    f"max_meshlet_prims={r['ml_max_prims']} max_local_idx={r['ml_max_local']} local_oob={r['ml_local_ge_count']} "
+                    f"prims_bits21_31_set={r['prims_high_bits_set']}"
+                )
+    return s, lines
+
+
+def verify_ybn(virt: bytes, verbose: bool = True):
+    """Raw phBoundComposite / phBoundBVH fields plus polygon / BVH consistency checks."""
+    lines = []
+    ybn = parse_ybn_composite(virt)
+    if not ybn:
+        return None, lines
+    bmax = struct.unpack_from("<4f", virt, 0x20)
+    bmin = struct.unpack_from("<4f", virt, 0x30)
+    n_child, max_child = struct.unpack_from("<HH", virt, 0x98)
+    lines.append(
+        f"  phBoundComposite: +0x10 type=0x{virt[0x10]:02X} +0x14 radius={ybn['radius']:.4f} "
+        f"+0x20 box_max=({', '.join(f'{x:.4f}' for x in bmax)}) +0x30 box_min=({', '.join(f'{x:.4f}' for x in bmin)}) "
+        f"+0x98 num_children={n_child} max_children={max_child}"
+    )
+    s = {"children": 0, "verts": 0, "polys": 0, "oob": 0, "vc_dup_ok": 0, "adj_oob": 0, "boundary_edges": 0,
+         "mat_idx_oob": 0, "leaf_sum_ok": 0, "zext_1": 0, "transformed": 0, "w0_high": {}, "node_cap_eq": 0,
+         "children_declared": n_child, "leaves_half_nodes": 0, "leaf_ranges_tile": 0}
+    for i in range(n_child):
+        cp = struct.unpack_from("<Q", virt, (struct.unpack_from("<Q", virt, 0x70)[0] & 0x0FFFFFFF) + i * 8)[0]
+        co = cp & 0x0FFFFFFF
+        if not is_virt_ptr(cp) or co + 0x140 > len(virt) or virt[co + 0x10] != 0x05:
+            lines.append(f"   child[{i}]: not a phBoundBVH")
+            continue
+        ch = parse_ph_bound_bvh(virt, co)
+        if not ch:
+            continue
+        s["children"] += 1
+        vc84 = struct.unpack_from("<I", virt, co + 0x84)[0]
+        vc, pc = struct.unpack_from("<II", virt, co + 0xD0)
+        polys_ptr = struct.unpack_from("<Q", virt, co + 0x88)[0]
+        cverts_ptr = struct.unpack_from("<Q", virt, co + 0xB0)[0]
+        mats_ptr = struct.unpack_from("<Q", virt, co + 0xF0)[0]
+        pmat_ptr = struct.unpack_from("<Q", virt, co + 0x118)[0]
+        num_mats = virt[co + 0x120]
+        bvh_ptr = struct.unpack_from("<Q", virt, co + 0x130)[0]
+        cmax = struct.unpack_from("<4f", virt, co + 0x20)
+        cmin = struct.unpack_from("<4f", virt, co + 0x30)
+        s["verts"] += vc
+        s["polys"] += pc
+        s["oob"] += ch["oob"]
+        s["vc_dup_ok"] += vc84 == vc
+        # Adjacency / material indices over all polygons
+        po = polys_ptr & 0x0FFFFFFF
+        adj_oob = boundary = 0
+        for k in range(pc):
+            w0, _, _, _, a0, a1, a2 = struct.unpack_from("<I6H", virt, po + k * 16)
+            hb = w0 >> 24
+            s["w0_high"][hb] = s["w0_high"].get(hb, 0) + 1
+            for a in (a0, a1, a2):
+                if a == 0xFFFF:
+                    boundary += 1
+                elif a >= pc:
+                    adj_oob += 1
+        s["adj_oob"] += adj_oob
+        s["boundary_edges"] += boundary
+        mat_oob = 0
+        if is_virt_ptr(pmat_ptr):
+            pmo = pmat_ptr & 0x0FFFFFFF
+            mat_oob = sum(1 for b in virt[pmo:pmo + pc] if b >= num_mats)
+        s["mat_idx_oob"] += mat_oob
+        # phOptimizedBvh nodes: sum of leaf poly counts vs poly_count
+        node_cnt = node_cap = leaves = leaf_polys = nodes_ptr = 0
+        if is_virt_ptr(bvh_ptr):
+            bo = bvh_ptr & 0x0FFFFFFF
+            nodes_ptr = struct.unpack_from("<Q", virt, bo + 0x50)[0]
+            node_cnt, node_cap = struct.unpack_from("<II", virt, bo + 0x58)
+            if is_virt_ptr(nodes_ptr):
+                no = nodes_ptr & 0x0FFFFFFF
+                ranges = []
+                for n in range(min(node_cnt, (len(virt) - no) // 16)):
+                    pcnt = virt[no + n * 16 + 0x0E]
+                    if pcnt:
+                        leaves += 1
+                        leaf_polys += pcnt
+                        ranges.append((struct.unpack_from("<H", virt, no + n * 16 + 0x0C)[0], pcnt))
+                ranges.sort()
+                pos = 0
+                for st, c in ranges:
+                    if st != pos:
+                        break
+                    pos += c
+                s["leaf_ranges_tile"] += pos == pc
+        s["leaf_sum_ok"] += leaf_polys == pc
+        s["leaves_half_nodes"] += leaves == (node_cnt + 1) // 2
+        s["node_cap_eq"] += node_cnt == node_cap
+        mn, mx, _ = compute_aabb_error(ch["positions"], ch["aabb_min"], ch["aabb_max"])
+        zdiff = (mn[2] - ch["aabb_min"][2]) if mn else 0.0
+        s["zext_1"] += abs(zdiff - 1.0) < 0.05
+        s["transformed"] += bool(ch.get("transformed"))
+        if verbose:
+            q = ch["quantum"]
+            qo = ch["quantum_offset"]
+            lines.append(
+                f"   child[{i}] @virt+0x{co:X}: +0x10 type=0x05 +0x14 radius={ch['radius']:.4f} "
+                f"+0x20 box_max=({', '.join(f'{x:.4f}' for x in cmax)}) +0x30 box_min=({', '.join(f'{x:.4f}' for x in cmin)})"
+            )
+            lines.append(
+                f"      +0x84 vertex_count={vc84} ({_ok(vc84 == vc)} +0xD0)  +0x88 polys_ptr=0x{polys_ptr:08X}  "
+                f"+0x90 quantum=({q[0]:.7f}, {q[1]:.7f}, {q[2]:.7f})  +0xA0 quantum_offset=({qo[0]:.4f}, {qo[1]:.4f}, {qo[2]:.4f})"
+            )
+            lines.append(
+                f"      +0xB0 cverts_ptr=0x{cverts_ptr:08X}  +0xD0 vertex_count={vc} poly_count={pc}  "
+                f"+0xF0 materials_ptr=0x{mats_ptr:08X}  +0x118 poly_mat_ptr=0x{pmat_ptr:08X}  +0x120 num_materials={num_mats}  "
+                f"+0x130 bvh_ptr=0x{bvh_ptr:08X}"
+            )
+            lines.append(
+                f"      bvh: node_count={node_cnt} node_cap={node_cap} leaves={leaves} leaf_poly_sum={leaf_polys} "
+                f"({_ok(leaf_polys == pc)} poly_count)  polys: oob_vert={ch['oob']} adj_boundary(0xFFFF)={boundary} "
+                f"adj_oob={adj_oob} mat_idx_oob={mat_oob}  decoded_zmin-box_min.z={zdiff:.4f}m  "
+                f"transformed={bool(ch.get('transformed'))}"
+            )
+    if not s["children"]:  # same rule as `scan --kind ybn`: needs >= 1 decodable phBoundBVH child
+        return None, lines
+    return s, lines
+
+
+def verify_bvh4(virt: bytes, phys: bytes, verbose: bool = True):
+    """Re-check every rtBvh4Resource layout claim on each BLAS of a resource."""
+    lines = []
+    res = parse_bvh4_resource(virt, phys)
+    if not res:
+        return None, lines
+    s = {"blases": 0, "magic_ok": 0, "payload_ok": 0, "prim_span_ok": 0, "stripe_region_ok": 0,
+         "box16_zero": 0, "tail_zero": 0, "tail16_zero": 0, "qexp_axes": 0, "qexp_axes_ok": 0,
+         "qexp_blas_ok": 0, "levels_ok": 0, "tri_nodes": 0, "prim0_unused": 0, "prim1_unused": 0,
+         "flag80_iff_pair": 0, "prim_span_m12": 0, "prim_span_lvl_rule": 0}
+    cur = 0
+    for b in res["blases"]:
+        s["blases"] += 1
+        data_end, payload = struct.unpack_from("<QQ", phys, cur + 0x20)
+        f12c = struct.unpack_from("<I", phys, cur + 0x12C)[0]
+        payload_ok = payload == data_end - 0x100
+        span_ok = b["prim_span"] == 8 * b["slot_count"] - 4
+        n_stripes = -(-b["tri_nodes"] // 2048)
+        last_cnt = b["tri_nodes"] - (n_stripes - 1) * 2048
+        # Full 0x20000-B stripes, then the last stripe trimmed to its node count rounded up to even x 64 B
+        region_calc = (n_stripes - 1) * 0x20000 + ((last_cnt + 1) & ~1) * 64
+        region_ok = (b["leaf_off"] - b["node_off"]) == region_calc
+        box16_nz = _nonzero(phys, cur + 0x140, cur + 0x100 + b["node_off"])
+        tail_nz = tail16_nz = 0
+        flags = {}
+        p0_unused = single = flag_pair_match = 0
+        rem = b["tri_nodes"]
+        for si in range(n_stripes):
+            cnt = min(rem, 2048)
+            st = cur + 0x100 + b["node_off"] + si * 0x20000
+            meta_end = st + cnt * 11
+            end = min(cur + 0x100 + b["leaf_off"], st + 0x20000)
+            tail16_nz += _nonzero(phys, meta_end, min(end, meta_end + 16))
+            tail_nz += _nonzero(phys, meta_end + 16, end)
+            for i in range(cnt):
+                fl = phys[st + cnt * 3 + i]
+                p0 = _u24(phys, st + cnt * 4 + i * 3)
+                p1 = _u24(phys, st + cnt * 7 + i * 3)
+                flags[fl] = flags.get(fl, 0) + 1
+                p0_unused += p0 == 0xFFFFFF
+                single += p1 == 0xFFFFFF
+                flag_pair_match += bool(fl & 0x80) == (p1 != 0xFFFFFF)
+            rem -= cnt
+        # Level table at +0x100+leaf_off .. data_end: last u32 = num_levels
+        lt = cur + 0x100 + b["leaf_off"]
+        lt_end = cur + data_end
+        n_lv = struct.unpack_from("<I", phys, lt_end - 4)[0] if lt_end <= len(phys) else -1
+        levels_ok = n_lv == b["num_levels"]
+        axes_ok = sum(b["qexp"][k] == b["qexp_pred"][k] for k in range(3))
+        s["magic_ok"] += b["magic"] == 0x81020006
+        s["payload_ok"] += payload_ok
+        s["prim_span_ok"] += span_ok
+        s["stripe_region_ok"] += region_ok
+        s["box16_zero"] += box16_nz == 0
+        s["tail_zero"] += tail_nz == 0
+        s["tail16_zero"] += tail16_nz == 0
+        s["qexp_axes"] += 3
+        s["qexp_axes_ok"] += axes_ok
+        s["qexp_blas_ok"] += axes_ok == 3
+        s["levels_ok"] += levels_ok
+        s["tri_nodes"] += b["tri_nodes"]
+        s["prim0_unused"] += p0_unused
+        s["prim1_unused"] += single
+        s["flag80_iff_pair"] += flag_pair_match
+        s["prim_span_m12"] += b["prim_span"] == 8 * b["slot_count"] - 12
+        s["prim_span_lvl_rule"] += b["prim_span"] == 8 * b["slot_count"] - 4 - 8 * (b["num_levels"] // 8)
+        _merge(s, {"node_flags": flags})
+        if verbose:
+            lines.append(
+                f"  BLAS[{b['index']}] @phys+0x{cur:X}: +0x20 data_end=0x{data_end:X} +0x28 payload_size=0x{payload:X} "
+                f"({_ok(payload_ok)} data_end-0x100)  +0x100 magic=0x{b['magic']:08X} +0x104 slot_count={b['slot_count']} "
+                f"+0x108 geom_hash=0x{b['geom_hash']:08X} +0x10C tri_node_count={b['tri_nodes']}"
+            )
+            lines.append(
+                f"      +0x128 leaf_off=0x{b['leaf_off']:X} +0x12C=0x{f12c:X} +0x130 prim_span=0x{b['prim_span']:X} "
+                f"({_ok(span_ok)} 8*slot_count-4) +0x134 node_off=0x{b['node_off']:X} +0x138 rel_off={b['rel_off']}  "
+                f"stripes={n_stripes} leaf_off-node_off=0x{b['leaf_off'] - b['node_off']:X} "
+                f"({_ok(region_ok)} (stripes-1)*0x20000+even(last_cnt)*64)"
+            )
+            lines.append(
+                f"      box16_region_nonzero={box16_nz}B  stripe_meta+0..16_nonzero={tail16_nz}B  "
+                f"stripe_tail_nonzero={tail_nz}B  level_table={lt_end - lt}B num_levels={n_lv} ({_ok(levels_ok)})  "
+                f"qexp={b['qexp']} pred={b['qexp_pred']} axes_ok={axes_ok}/3"
+            )
+            lines.append(
+                f"      node flags={{{', '.join(f'0x{k:02X}:{v}' for k, v in sorted(flags.items()))}}}  "
+                f"prim0=0xFFFFFF:{p0_unused}  prim1=0xFFFFFF:{single}  (flag&0x80)<=>(prim1 used): "
+                f"{flag_pair_match}/{b['tri_nodes']}  active_tris={b['active_tris']} geoms={b['geom_count']}"
+            )
+        cur += b["phys_size"]
+    return s, lines
+
+
+def _rsc_comp_len(f, start: int) -> int:
+    """Total compressed bytes of the consecutive zlib streams beginning at `start`."""
+    cur = start
+    while True:
+        part, comp_len = _decompress_one_stream(f, cur, init_read=2 * 1024 * 1024, max_read=32 * 1024 * 1024)
+        if part is None:
+            return cur - start
+        cur = align16(cur + comp_len)
+
+
+def _pagemap_check(f, off: int, virt: bytes) -> dict:
+    """pagemap_ok = 1 if page-map counts (+0x08 virt pages, +0x09 phys pages) match the zlib streams at `off`
+    (virt pages decompress to exactly len(virt) bytes, phys pages are the remaining streams), else 0."""
+    pm = struct.unpack_from("<Q", virt, 8)[0] & 0x0FFFFFFF
+    if pm + 10 > len(virt):
+        return {"pagemap_ok": 0}
+    n_virt, n_phys = virt[pm + 8], virt[pm + 9]
+    sizes, cur = [], off + 16
+    while len(sizes) < 64:
+        part, comp_len = _decompress_one_stream(f, cur, init_read=2 * 1024 * 1024, max_read=32 * 1024 * 1024)
+        if part is None:
+            break
+        sizes.append(len(part))
+        cur = align16(cur + comp_len)
+    return {"pagemap_ok": int(len(sizes) == n_virt + n_phys and sum(sizes[:n_virt]) == len(virt)),
+            "virt_pages": n_virt, "phys_pages": n_phys}
+
+
+def _iter_rsc_offsets(f, start: int, length: int):
+    """Yield 0x1000-aligned offsets in [start, start+length) where an RSC (16 zero bytes + 78 DA) begins.
+    Same candidate rule as `scan`, but streamed through stream_scan.FileView (bounded memory)."""
+    import stream_scan
+    end = min(start + length, os.fstat(f.fileno()).st_size)
+    view = stream_scan.FileView(f, end)
+    for off in range(start, end - 0x20, 0x1000):
+        if view[off:off + 18] == b"\x00" * 16 + b"\x78\xda":
+            yield off
+
+
+def _merge(total: dict, s: dict) -> None:
+    for k, v in s.items():
+        if isinstance(v, dict):
+            d = total.setdefault(k, {})
+            for kk, vv in v.items():
+                d[kk] = d.get(kk, 0) + vv
+        elif k.endswith("_err"):
+            total[k] = max(total.get(k, 0.0), v)
+        else:
+            total[k] = total.get(k, 0) + v
+
+
+def _print_summary(kind: str, n_res: int, t: dict) -> None:
+    print(f"SUMMARY kind={kind} resources={n_res}")
+    for k in sorted(t):
+        v = t[k]
+        if isinstance(v, dict):
+            items = ", ".join(
+                f"{('slot%d:0x%02X' % kk) if isinstance(kk, tuple) else (hex(kk) if isinstance(kk, int) else kk)}={vv}"
+                for kk, vv in sorted(v.items()))
+            print(f"  {k}: {{{items}}}")
+        elif isinstance(v, float):
+            print(f"  {k}: {v:.5f}")
+        else:
+            print(f"  {k}: {v}")
+
+
+def _verify_one(f, kind: str, off: int, verbose: bool):
+    """Return (summary_dict or None, lines) for the resource at `off`."""
+    if kind == "ydr":
+        virt, phys, _ = read_rsc(f, off, read_phys=True)
+        if not virt:
+            return None, []
+        entries = parse_ydd_entries(virt)
+        bases = [d for _, d in entries] if entries else [0]
+        total, lines = {}, []
+        lines.append(f"{'YDD' if entries else 'YDR'} @ 0x{off:X}  virt={len(virt):,}B  phys={len(phys):,}B  drawables={len(bases)}")
+        n_ok = 0
+        for b in bases:
+            s, ls = verify_drawable(virt, phys, b, verbose)
+            lines += ls
+            if s:
+                n_ok += 1
+                _merge(total, s)
+        if not n_ok:
+            return None, []
+        total["drawables"] = n_ok
+        total.update(_pagemap_check(f, off, virt))
+        return total, lines
+    if kind == "ybn":
+        virt, _, _ = read_rsc(f, off, max_virt_chunks=16, read_phys=False)
+        if not virt:
+            return None, []
+        s, ls = verify_ybn(virt, verbose)
+        if not s:
+            return None, []
+        s.update(_pagemap_check(f, off, virt))
+        return s, [f"YBN @ 0x{off:X}  virt={len(virt):,}B"] + ls
+    virt, phys, pfo = read_rsc(f, off, max_virt_chunks=4, max_phys_chunks=32, read_phys=True)
+    if not virt or not phys:
+        return None, []
+    s, ls = verify_bvh4(virt, phys, verbose)
+    if not s:
+        return None, []
+    comp = _rsc_comp_len(f, pfo)
+    s.update(_pagemap_check(f, off, virt))
+    s["phys_bytes"] = len(phys)
+    s["phys_comp_bytes"] = comp
+    return s, [f"BVH4 @ 0x{off:X}  virt={len(virt)}B  phys={len(phys):,}B  phys_compressed={comp:,}B "
+               f"(ratio {len(phys) / max(comp, 1):.1f}:1)"] + ls
+
+
+def cmd_verify(args):
+    with open(args.rpf, "rb") as f:
+        if args.offset is not None:
+            s, lines = _verify_one(f, args.kind, parse_int(args.offset), True)
+            if s is None:
+                sys.exit(f"Error: no {args.kind} resource at offset {args.offset}")
+            print("\n".join(lines))
+            _print_summary(args.kind, 1, s)
+            return
+        start = max(0x1000, (args.offset_mb * 1024 * 1024) & ~0xFFF)
+        total, n = {}, 0
+        for off in _iter_rsc_offsets(f, start, args.max_mb * 1024 * 1024):
+            try:
+                s, lines = _verify_one(f, args.kind, off, args.verbose)
+            except (struct.error, IndexError, ValueError, ZeroDivisionError):
+                continue
+            if s is None:
+                continue
+            n += 1
+            _merge(total, s)
+            print(lines[0] if not args.verbose else "\n".join(lines))
+            if n >= args.limit:
+                break
+        _print_summary(args.kind, n, total)
+
+
+# ---------------------------------------------------------------------------
+# 5. SCAN Helper
 # ---------------------------------------------------------------------------
 
 def cmd_scan(args):
@@ -991,7 +1590,8 @@ def resolve_paths(args) -> None:
     Without --out, ydr/ybn/bvh4 only inspect (unchanged); a bare --out writes to default_export_path().
     """
     gd = args.game_dir
-    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, BVH4_DEFAULT_REL if args.cmd == "bvh4" else DEFAULT_REL)
+    is_bvh4 = args.cmd == "bvh4" or (args.cmd == "verify" and args.kind == "bvh4")
+    args.rpf = gta6_paths.resolve_archive(args.rpf, gd, BVH4_DEFAULT_REL if is_bvh4 else DEFAULT_REL)
     out = getattr(args, "out", None)
     if out is None:
         return
@@ -1048,6 +1648,23 @@ def main():
     p_scan.add_argument("--limit", type=int, default=15, help="Max results to print")
     gta6_paths.add_game_dir_arg(p_scan, suppress=True)
     p_scan.set_defaults(func=cmd_scan)
+
+    p_ver = sub.add_parser(
+        "verify",
+        help="Dump raw fields and check the layout claims of docs/geometry_and_bounds.md "
+             "(one resource with --offset, or a sweep of an archive window)")
+    p_ver.add_argument("rpf", nargs="?",
+                       help="RPF9 archive (default: <game-dir>\\" + DEFAULT_REL + "; --kind bvh4: <game-dir>\\"
+                            + BVH4_DEFAULT_REL + ")")
+    p_ver.add_argument("--kind", choices=["ydr", "ybn", "bvh4"], required=True,
+                       help="ydr = .ydr/.ydd drawables, ybn = phBoundComposite, bvh4 = rtBvh4Resource")
+    p_ver.add_argument("--offset", help="Verify one resource at this byte offset (hex 0x... or decimal)")
+    p_ver.add_argument("--offset-mb", type=int, default=0, help="Sweep: start offset in MB (ignored with --offset)")
+    p_ver.add_argument("--max-mb", type=int, default=16, help="Sweep: window length in MB (streamed)")
+    p_ver.add_argument("--limit", type=int, default=50, help="Sweep: stop after this many resources of --kind")
+    p_ver.add_argument("--verbose", action="store_true", help="Sweep: print the full per-resource field dump")
+    gta6_paths.add_game_dir_arg(p_ver, suppress=True)
+    p_ver.set_defaults(func=cmd_verify)
 
     args = ap.parse_args()
     resolve_paths(args)

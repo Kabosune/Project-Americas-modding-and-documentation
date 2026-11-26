@@ -33,7 +33,7 @@ Subcommands
                names the handling record struct 0x90779A14 or root 0xC182020B
 
 Reuses handling_inspect.py (Catalog, Namer, field specs), pso_decode.py and
-stream_scan.py. Stdlib only.
+stream_scan.py (imported, not copied). Stdlib only.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ if _THIS_DIR not in sys.path:
 
 import gta6_paths  # noqa: E402
 import handling_inspect as hi  # noqa: E402
-import hash_resolver as hr  # noqa: E402
 import pso_decode as pd  # noqa: E402
 import stream_scan  # noqa: E402
 
@@ -227,7 +226,6 @@ class Locator:
     def locate(self, rec: hi.Record, spec: str, inherit: bool) -> List[Located]:
         fs = hi.parse_field_spec(self.namer, spec)
         out: List[Located] = []
-        count, _sid, arr_off = self.comp_array(rec)
         for comp, owner in self.cat.components_of(rec, inherit):
             # position of this component's pointer in its owner's array
             ocount, _osid, oarr = self.comp_array(owner)

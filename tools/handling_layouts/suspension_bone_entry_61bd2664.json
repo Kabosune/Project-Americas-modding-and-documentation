@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "component": "SuspensionBoneEntry",
+  "struct_hash": "0x61BD2664",
+  "size": 8,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name does not resolve)",
+  "note": "Item of the SuspensionHandlingData +0x18 map (key = wheel bone name). docs/vehicle_handling_suspension_damage.md",
+  "fields": {
+    "0x892AD809": {
+      "offset": "0x00",
+      "name": "SuspensionBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147); value hashes (ns 14) do not resolve; 0 on some entries"
+    }
+  }
+}

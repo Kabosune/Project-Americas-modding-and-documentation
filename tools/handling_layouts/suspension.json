@@ -4,8 +4,8 @@
   "struct_hash": "0xBDAF2DC0",
   "size": 240,
   "hash_variant": "joaat_lit",
-  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
-  "note": "Not carried directly in HandlingData: an atArray of this struct is member 0xA7494918 of top-level component 0xC746F5ED (label in vehicle_frag_analyzer: ChassisFlags).",
+  "label_status": "struct name confirmed (T054): joaat_lit('SuspensionInfo') == 0xBDAF2DC0; label kept as 'Suspension' so existing --field/--component specs keep working",
+  "note": "Not carried directly in HandlingData: element of the atArray suspensionInfo (0xA7494918) of top-level SuspensionHandlingData 0xC746F5ED (see chassis_c746f5ed.json). One element per suspension setup, applied to the axles in Axles (or, with Layout=Single, to the wheels in Wheels). docs/vehicle_handling_suspension_damage.md",
   "fields": {
     "0xEFB55BA5": {
       "offset": "0x08",
@@ -35,6 +35,13 @@
       "status": "confirmed",
       "note": "hash_resolver cache (atLiteralStringHash match)"
     },
+    "0xB11E95DA": {
+      "offset": "0x94",
+      "name": "fVisualLowerLimit",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_suspension_damage.txt (T054, expected chance 4.9); accepted on neighbour evidence (directly after fSuspensionLowerLimit); -10 on every element"
+    },
     "0x72D22009": {
       "offset": "0x9C",
       "name": "fSuspensionRaise",
@@ -42,12 +49,88 @@
       "status": "confirmed",
       "note": "hash_resolver cache (atLiteralStringHash match)"
     },
+    "0xF9694457": {
+      "offset": "0xA4",
+      "name": "fExtensionRateMin",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_suspension_damage.txt (T054, expected chance 4.9); accepted as an adjacent Min/Max pair with +0xA8 (Min <= Max on every element)"
+    },
+    "0x7D7D7861": {
+      "offset": "0xA8",
+      "name": "fExtensionRateMax",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_suspension_damage.txt (T054, expected chance 4.9); pair with +0xA4"
+    },
     "0x71B90263": {
       "offset": "0xAC",
       "name": "fAntiRollBarForce",
       "type": "FLOAT",
       "status": "confirmed",
       "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xBD5CB4D2": {
+      "offset": "0xB0",
+      "name": "fRollCentreHeight",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147) (--rage-vocab); GTA V fRollCentreHeightFront/Rear without the axle suffix"
+    },
+    "0xEA1556D6": {
+      "offset": "0xBC",
+      "name": "fBumpStopStiffness",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147); adjacent pair with +0xC0 fBumpStopSize"
+    },
+    "0x1B159D14": {
+      "offset": "0xC0",
+      "name": "fBumpStopSize",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147); pair with +0xBC"
+    },
+    "0xB328C73F": {
+      "offset": "0xC4",
+      "name": "fVelocityResistance",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147)"
+    },
+    "0xE8790661": {
+      "offset": "0xC8",
+      "name": "fGroundBumpScale",
+      "type": "FLOAT",
+      "status": "hypothesis",
+      "note": "hash matches (probe d3, expected chance 4.9) but no pair/neighbour evidence: chance not excluded"
+    },
+    "0x7EFEA5A0": {
+      "offset": "0xD4",
+      "name": "Layout",
+      "type": "ENUM32",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147) (--any-prefix); enum 0xECDAC1E9 Multi/Single/?"
+    },
+    "0x9534DE4A": {
+      "offset": "0xD8",
+      "name": "Axles",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "hash_resolver cache; enum 0xFF757183 FrontAxle/MiddleAxle/RearAxle/AllAxles (names in drivetrain_tyre_data.json)"
+    },
+    "0xD244FA73": {
+      "offset": "0xE0",
+      "name": "Wheels",
+      "type": "ARRAY_ATVECTOR",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147); atArray<ATHASHSTRING32> of wheel bone names (non-empty only with Layout=Single)"
+    }
+  },
+  "enums": {
+    "0xECDAC1E9": {
+      "0": "Multi",
+      "1": "Single"
     }
   }
 }

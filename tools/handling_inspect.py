@@ -26,6 +26,21 @@ Subcommands
   export-csv   per-record table of one component (or nested struct) under --out
   layouts      validate tools/handling_layouts/*.json (offline; checks schema too when
                the PSO can be read)
+  fields       per-member table of one component (offset, type, hash, name, status,
+               count/min/max/median/distinct over all records) + schema member status counts
+  bits         per-bit set counts of a BITSET field, with enum value hashes / names
+  probe        brute-force member names: joaat_lit(prefix + CamelCase words) against the
+               schema member hashes (and, with --enum-values, enum value hashes). Meet-in-
+               the-middle (joaat is invertible), reports the expected number of chance
+               32-bit hits; --decoys N runs the same search against random hashes
+  correlate    Spearman (stdlib) of a field vs common.rpf ratings / performance estimates
+               (records joined by joaat_lower(vehicle name) == record key)
+
+Maps: MAP_ATFLATHASHMAP members whose entries are structs are flattened like arrays
+(out-of-line leaves, label MAP[i].member).
+
+Layout JSONs may carry an optional "enums" section: {"0xENUMHASH": {"<value index>": "Name"}};
+`layouts` checks joaat_lit(Name) == the schema enum value hash.
 
 Field specs (stats / export-csv)
 --------------------------------
@@ -1218,6 +1233,8 @@ def cmd_stats(args: argparse.Namespace) -> int:
             srt = sorted(vals, key=lambda t: t[0])
             s["lowest"] = [(namer.model_name(r.key), v) for v, r in srt[: args.top]]
             s["highest"] = [(namer.model_name(r.key), v) for v, r in srt[::-1][: args.top]]
+        if args.hist:
+            s["most_common"] = Counter(v for v, _ in vals).most_common(args.hist)
         result["lanes"][lane or "value"] = s
     if nonnum:
         result["non_numeric"] = {"count": sum(nonnum.values()), "distinct": len(nonnum),
@@ -1238,6 +1255,8 @@ def cmd_stats(args: argparse.Namespace) -> int:
         for k in ("lowest", "highest"):
             if k in s:
                 print(f"     {k}: " + ", ".join(f"{n}={v:g}" for n, v in s[k]))
+        if "most_common" in s:
+            print("     most common: " + ", ".join(f"{v:g} x{c}" for v, c in s["most_common"]))
     if nonnum:
         nn = result["non_numeric"]
         print(f"  non-numeric count {nn['count']}  distinct {nn['distinct']}")
@@ -1789,6 +1808,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("stats", parents=[common, inh], help="Statistics of one field over all records")
     p.add_argument("--field", required=True, help="COMPONENT.FIELD (name, 0xHASH or +0xNN; optional .x/.y/.z/.w)")
     p.add_argument("--top", type=int, default=0, help="Show N lowest/highest vehicles")
+    p.add_argument("--hist", type=int, default=0, help="Show the N most common values with counts")
     p.set_defaults(func=cmd_stats)
     p = sub.add_parser("diff", parents=[common, inh], help="Leaves that differ between two vehicles")
     p.add_argument("--models", nargs=2, required=True, metavar=("A", "B"), help="Two model names or 0x key hashes")

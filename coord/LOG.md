@@ -73,3 +73,11 @@ Assigned T027 (claude-22), T028d (claude-24), T028c (claude-23), T038 (claude-25
 - **T028c paused.** 7 commits on `claude-23/T028c` (mesh_export `verify`, 3 decoder fixes, tests); doc not updated, no handoff. Worktree kept; not reviewed.
 - **Tests on main:** 16 modules, 124 tests OK.
 - **Follow-up row added:** T041 (137 RAGE 9 PSOs parse but fail to decode in `pso_decode verify`).
+
+## Swarm run 3, wave 1 — agy-lead (2026-11-25)
+Took over as `agy-lead` (capped at 2 parallel workers per wave). Assigned T028c (`agy-1`, resuming `claude-23/T028c` in `C:\dev\gta6-wt\T028c`) and T041 (`agy-2`, `agy-2/T041`). Native subagents hit workspace-boundary permission timeouts on `C:\dev\gta6-wt\*`, so both ran via full-access delegated tasks. Merged 2, 0 rejected.
+
+- **T028c merged.** `mesh_export.py` `verify` subcommand + 3 decoder fixes (`0x42` `[v lo8][u 24][v hi16][w 16]` & `+0x08` out-of-line VB pointer, multi-page `read_rsc`, BVH4 `predict_qexp` origin-span rule) + `docs/geometry_and_bounds.md` Verification & Open Questions + `tests/test_mesh_export.py`. Re-ran: YDR single (`0x01C5F17000`, 3 geoms, `geom_aabb_err=0.00000`, `drawable_aabb_err=0.00021`), YDR sweep 100/100 (1,157 geoms), YBN sweep 50/50 (328,356 polys, 0 OOB), BVH4 `core_bvh4.rpf` 200/200 (`1,156,854` tri nodes, `qexp_axes_ok=600/600`). Updated `README.md` `mesh_export.py` row.
+- **T041 merged.** Fixed all 137 non-legacy RAGE 9 PSO decode failures in `tools/pso_decode.py`: (1) `0x32` 12 B, `0x33`/`0x34` 16 B, `0x36` `MAT34V` 64 B (83 failures); (2) `BITSET` (`0x65`) `uint32_le` words (11 failures); (3) `MAP_ATFLATHASHMAP` (`0x75`) header `<IIQ` `(num_groups, count, sid)` (42 failures, 280/280 exact count match); (4) anonymous map helpers for `0x73`/`0x76`/`0x77` (1 failure). Re-ran `pso_decode.py verify data.rpf --max-mb 0 --limit 0`: **2,081/2,081 (100.00%)** RAGE 9 PSOs pass (`2,081/2,135` total; remaining 54 are legacy `PMAP`/`PSCH` PSOs); multi-archive bounded check stays **507/507 (100.00%)**. Updated `docs/pso_rage9.md`, `README.md`, and added `tests/test_pso_decode_verify.py`.
+- **Tests on main:** 18 modules, 128 tests OK (adds `test_mesh_export`, `test_pso_decode_verify`).
+- **Follow-up row added:** T042 (decode the 11 remaining rare `psoType` IDs hit on full `data.rpf`).

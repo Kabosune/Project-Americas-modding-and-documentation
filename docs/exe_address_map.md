@@ -2,7 +2,7 @@
 
 Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` function ranges, `.rdata` string RVAs, MSVC RTTI vtables, RIP-relative cross-references, and the most-referenced `.data`/`.bss` globals.
 
-> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots [--split-vtables]`, `vtables`, `globals`, `registrars`, `bounded`, `codechains`, `blockreaders`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
+> **Tool:** [`tools/exe_addrmap.py`](../tools/exe_addrmap.py) (`functions`, `strings`, `rtti`, `xref [--abs [--split N]]`, `strtables [--split N]`, `stores`, `leaves`, `callers`/`callees`/`refs [--with-leaves] [--leaf-sources]`, `vslots [--split-vtables]`, `vtables`, `globals`, `registrars`, `bounded`, `codechains`, `blockreaders`, `shared-globals`, `verify`, `index`). It reuses `Pe64Image` from [`tools/exe_inspect.py`](../tools/exe_inspect.py).
 > **Scope:** Addresses, names and counts only. No disassembly listings, no decompiled code, no runtime memory reading, and no byte dumps longer than 16 bytes. Full tables are written to `D:\GTA6-work\exe_addrmap\` and are never committed.
 > **Companion:** [`docs/executable_scarlett.md`](executable_scarlett.md) has the PE header, section table and toolchain details.
 
@@ -41,6 +41,7 @@ Static address map of the Xbox Series X|S (Scarlett) executable: `.pdata` functi
 | C++ dynamic initializer list (`.CRT$XCU`, iterated by `0x056A1D54`) | **1,114** slots at `0x0678F688`; 720 call `atexit`-like `0x055DCC0C` | `ptrrun --calls-to` |
 | Handlers stored into `.bss` tables by bulk loaders (≥ 100 each) | **19,863** exclusive of 20,641 (96%; control 51%) | `registrars` |
 | Dense loader blocks (≥ 64 targets) with a non-startup RIP reader | **131** of 224 (random same-size windows: 39–65); 221 of 224 writers link the shared head `0x0ABCE390`; the largest block has 0 readers | `blockreaders` |
+| Camera seed `.data`/`.bss` shared globals (8 seeds, 1-hop `E8`) | **0** direct / **6** one-hop shared (control mean 1.60, p95 5, max 15); **3** on 5 independent seeds (control p95 3) — all **Hypothesis:** | `shared-globals` |
 | Extension registries | `0x0618D9A0`: 156 slots (47 × `z`/`i`/`#` + 15 neutral); `0x062FCD30`: 57 slots (18 × 3 + 3) | `stores`, `strtables --min-len 3` |
 
 ---
@@ -788,6 +789,60 @@ This section asks which code reads each dense block that the §4.11 loaders fill
 - **The three unlinked blocks** are `0x0ABC72E0` (writer `0x05E9D2A0`) and `0x0AB6C9E0` / `0x0AB7ED28` (writer `0x05B6FDC0`). They are read directly, by 3, 44 and 518 functions. Their handlers call different routines (`0x05E9D2A0`'s: `0x00EA9F40`, `0x05282AF0`, `0x01A1BBD0`).
 - **Status:** The hypothesis "the native lookup reads the largest block" is **not supported**. Which registry holds the natives stays open (§6 Q4).
 
+### 4.13 Camera `.data`/`.bss` global shortlist (`shared-globals`)
+This section builds a static, addresses-only shortlist of `.data`/`.bss` RVAs referenced by the eight string-anchored camera functions from §4.1 and §4.6, as a **hint list for `state_scan_diff`** (`tools/state_scan_diff.py`). **Every candidate below is a Hypothesis:** until live memory snapshots (T036) confirm it.
+
+**Method (`shared-globals <rva...>`).**
+- **Seeds (8 functions):** `0x04A248B0` (world-limits), leaf `0x04A24A10` (at-origin), `0x0261AC20` (`focusPed`), `0x02650D40` (`Camera_Move`), `0x0262D810` (`CamFlg`/`PrevCamMode`), and `0x0324A230` / `0x0324A400` / `0x0324A580` (`CameraSetting`). Because `0x04A24A10` is a leaf, `--with-leaves` is enabled automatically (default `--leaf-sources e8`; `--leaf-sources e8,ptr` gives the same shared RVAs).
+- **Direct vs one-hop:** Reported separately. For each seed, direct `.data`/`.bss` targets come from RIP-relative operands inside the seed itself; one-hop targets come from the seed plus its direct `E8` callers and direct `E8` callees. Any `.data`/`.bss` RVA reached by `≥ 2` seeds is listed with its section, the sharing seeds, the bridging one-hop functions (`via`), and the total number of functions (`img_fns`, `.pdata` + leaves) that reference it across the whole image.
+- **Control:** 1,000 seeded random equal-size function sets (seed `17`) matching the seed mix (`7` `.pdata` + `1` leaf), expanded with the exact same one-hop `E8` rule.
+
+**Per-seed `.data`/`.bss` coverage:**
+
+| Seed RVA | End RVA | Kind | String anchor (§4.1) | Direct `.data`/`.bss` | `E8` callers | `E8` callees | 1-hop `.data`/`.bss` | Direct `.data`/`.bss` RVAs |
+| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
+| `0x04A248B0` | `0x04A24A02` | `pdata` | world-limits | 3 | 1 | 3 | 5 | `0x08012968`, `0x098C1380`, `0x098C1390` |
+| `0x04A24A10` | `0x04A24A60` | `leaf` | at-origin (`e8,ptr`: `0x04A24A30`) | 0 | 1 | 0 | 3 | — |
+| `0x0261AC20` | `0x0261ACCB` | `pdata` | `focusPed` | 0 | 1 | 7 | 16 | — |
+| `0x02650D40` | `0x02651340` | `pdata` | `Camera_Move` | 4 | 2 | 39 | 42 | `0x09DF735C`, `0x0A943768`, `0x0A951450`, `0x0AB7F658` |
+| `0x0262D810` | `0x0262DA6F` | `pdata` | `CamFlg` / `PrevCamMode` | 0 | 0 | 3 | 1 | — |
+| `0x0324A230` | `0x0324A3FF` | `pdata` | `CameraSetting` | 0 | 1 | 1 | 1 | — |
+| `0x0324A400` | `0x0324A57F` | `pdata` | `CameraSetting` | 0 | 1 | 1 | 1 | — |
+| `0x0324A580` | `0x0324A849` | `pdata` | `CameraSetting` | 0 | 1 | 1 | 1 | — |
+
+- **Direct sharing:** **0** of the **7** distinct direct `.data(bss)` RVAs are shared by `≥ 2` seeds (`6` of `8` seeds have `0` direct `.data`/`.bss` references).
+- **One-hop shortlist (`≥ 2` of 8 seeds, out of 61 distinct 1-hop `.data`/`.bss` RVAs — all candidates Hypothesis):**
+
+| RVA | Section | Seeds | Image-wide funcs | Via function(s) | Sharing seeds | Hint assessment (**Hypothesis:**) |
+| :--- | :--- | ---: | ---: | :--- | :--- | :--- |
+| `0x099FED18` | `.data(bss)` | 5 | 10 | `0x04FC2180` | `0x0261AC20`, `0x0262D810`, `0x0324A230`, `0x0324A400`, `0x0324A580` | **Hypothesis:** likely non-camera shared helper state. All 5 seeds reach it solely via leaf `0x04FC2180`, which has 647 direct `E8` callers image-wide across unrelated telemetry/serialization code. |
+| `0x08012968` | `.data(bss)` | 2 | 2 | `0x04A248B0` | `0x04A248B0`, `0x04A24A10` | **Hypothesis:** narrow hint (2 image-wide functions), direct ref of `0x04A248B0`; shared only because `0x04A248B0` directly calls leaf `0x04A24A10`. |
+| `0x098C1380` | `.data(bss)` | 2 | 9 | `0x04A248B0`, `0x052DBAB0` | `0x04A248B0`, `0x04A24A10` | **Hypothesis:** narrow hint (9 image-wide functions), paired `0x10` B below `0x098C1390`; shared via `0x04A248B0 → 0x04A24A10`. |
+| `0x098C1390` | `.data(bss)` | 2 | 9 | `0x04A248B0`, `0x052DBAB0` | `0x04A248B0`, `0x04A24A10` | **Hypothesis:** paired with `0x098C1380` (same 9 functions); callee `0x052DBAB0` also refs `0x098C13A0`, and `Camera_Move` callee `0x00809010` refs `0x098C13B0` (`+0x20` B). Plausible `0x40`-byte world-limits / bounds block. |
+| `0x0ABBEF40` | `.data(bss)` | 2 | 5,366 | `0x01B9DFB0`, `0x053FFBD0` | `0x0261AC20`, `0x02650D40` | **Hypothesis:** generic engine global (#5 most-referenced in §4.7; 5,408 with `e8,ptr`), not camera-specific. |
+| `0x06E08B2C` | `.data(bss)` | 2 | 11,828 | `0x0261A710`, `0x052DBAB0` | `0x04A248B0`, `0x0261AC20` | **Hypothesis:** process-wide singleton (#1 most-referenced in §4.7), not camera-specific. |
+
+**Random equal-size function-set control (1,000 trials, seed `17`):**
+
+| Seed set | Expansion | Metric | Observed | Random mean | Median | p95 | Max | Random `≥ obs` | Percentile |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 camera seeds (`e8`) | direct | shared `≥ 2` | 0 | 0.08 | 0 | 1 | 3 | 1,000 / 1,000 (100.0%) | 0.0% |
+| 8 camera seeds (`e8`) | 1-hop `E8` | shared `≥ 2` | 6 | 1.60 | 1 | 5 | 15 | 44 / 1,000 (4.4%) | 95.6% |
+| 8 camera seeds (`e8`) | 1-hop `E8` | max seeds / RVA | 5 | 1.93 | 2 | 3 | 5 | 1 / 1,000 (0.1%) | 99.9% |
+| 8 camera seeds (`e8,ptr`) | 1-hop `E8` | shared `≥ 2` | 6 | 1.46 | 1 | 5 | 15 | 40 / 1,000 (4.0%) | 96.0% |
+| 8 camera seeds (`e8,ptr`) | 1-hop `E8` | max seeds / RVA | 5 | 1.83 | 2 | 3 | 5 | 2 / 1,000 (0.2%) | 99.8% |
+| 5 independent seeds (`e8`) | direct | shared `≥ 2` | 0 | 0.04 | 0 | 0 | 3 | 1,000 / 1,000 (100.0%) | 0.0% |
+| 5 independent seeds (`e8`) | 1-hop `E8` | shared `≥ 2` | 3 | 0.71 | 0 | 3 | 9 | 97 / 1,000 (9.7%) | 90.3% |
+| 5 independent seeds (`e8`) | 1-hop `E8` | max seeds / RVA | 3 | 1.45 | 1 | 3 | 4 | 61 / 1,000 (6.1%) | 93.9% |
+
+**Reading the control & implications for `state_scan_diff`:**
+- **Seed coupling explains the 8-seed tail:** On the full 8 seeds, `6` one-hop shared RVAs sit at the `95.6th` percentile (`4.4%` by chance) and `max_seeds = 5` at the `99.9th` (`0.1%`). However, the 8 seeds are not independent: `0x04A248B0` directly calls `0x04A24A10` (creating the 3 shared world-limits RVAs), and `0x0324A230`/`0x0324A400`/`0x0324A580` are three sibling `CameraSetting` functions sharing the same caller (`0x03248BB0`) and callee (`0x04FC2180`).
+- **5 independent seeds (`0x04A248B0`, `0x0261AC20`, `0x02650D40`, `0x0262D810`, `0x0324A230`):** Once coupled seeds are collapsed to one representative per group, one-hop sharing drops to **3** RVAs (`0x099FED18`, `0x0ABBEF40`, `0x06E08B2C`), which falls inside chance (`97/1,000 = 9.7%`, right on random `p95 = 3`). None of those three looks camera-specific.
+- **Practical hint list for `state_scan_diff` (Hypothesis):**
+  1. The narrowest static `.data(bss)` hints are the `0x098C1380` / `0x098C1390` pair (adjacent to `0x098C13A0` in `0x052DBAB0` and `0x098C13B0` in `Camera_Move` callee `0x00809010`), `0x08012968` (world-limits), plus the unshared direct `Camera_Move` globals (`0x09DF735C`, `0x0A951450`, `0x0A943768`, `0x0AB7F658`).
+  2. Skip `0x06E08B2C` and `0x0ABBEF40` as camera candidates (ubiquitous engine globals), and treat `0x099FED18` as low-priority (reached only through the 647-caller leaf `0x04FC2180`).
+  3. **Hypothesis:** The absence of any directly shared `.data`/`.bss` global across the camera seeds (`0/7` direct; `6/8` seeds have `0` direct `.data`/`.bss` refs) is consistent with live camera/director objects living on the heap (reached via pointers or `this` registers) rather than in a single static `.data`/`.bss` struct; `state_scan_diff` should therefore not rely on `.data`/`.bss` alone if T036 snapshots expose heap ranges.
+
 ---
 
 ## 5. Verification
@@ -953,7 +1008,19 @@ python -B tools/exe_addrmap.py refs 0x00C884B0   # 0x0ABCD240
 python -B tools/exe_addrmap.py callers 0x04065600 --leaf-sources e8,ptr   # 2 sites, both in 0x012D8800
 python -B tools/exe_addrmap.py callers 0x012D8800 --leaf-sources e8,ptr   # 6 sites from 6 functions
 python -B tools/exe_addrmap.py callers 0x05F36B00 --leaf-sources e8,ptr   # leaf; 1 site in 0x0412E150
-python -B -m unittest tests.test_help   # --help for every tool without the game
+python -B tools/exe_addrmap.py shared-globals 0x04A248B0 0x04A24A10 0x0261AC20 0x02650D40 0x0262D810 0x0324A230 0x0324A400 0x0324A580 --trials 1000 --seed 17
+# -> 8 seeds (7 .pdata + 1 leaf); direct 7 distinct, 0 shared (control mean 0.08, p95 1, max 3);
+#    1-hop 61 distinct, 6 shared (.data(bss)): 0x099FED18 (5, via 0x04FC2180), 0x08012968 (2), 0x098C1380 (2), 0x098C1390 (2), 0x0ABBEF40 (2, 5,366 fns), 0x06E08B2C (2, 11,828 fns)
+#    control (1,000 sets, seed 17): 1-hop >=2 mean 1.60, median 1, p95 5, max 15 (>=6: 44/1000 = 4.4%, pctile 95.6%); max seeds/RVA >=5: 1/1000 (0.1%)
+python -B tools/exe_addrmap.py shared-globals 0x04A248B0 0x04A24A10 0x0261AC20 0x02650D40 0x0262D810 0x0324A230 0x0324A400 0x0324A580 --leaf-sources e8,ptr --trials 1000 --seed 17
+# -> same 6 shared RVAs (0x04A24A10 range 0x04A24A10-0x04A24A30; 0x0ABBEF40 img_fns 5,408); control mean 1.46, p95 5, max 15 (>=6: 40/1000 = 4.0%)
+python -B tools/exe_addrmap.py shared-globals 0x04A248B0 0x0261AC20 0x02650D40 0x0262D810 0x0324A230 --with-leaves --trials 1000 --seed 17
+# -> 5 independent seeds: direct 0 shared; 1-hop 3 shared (0x099FED18, 0x0ABBEF40, 0x06E08B2C); control mean 0.71, p95 3, max 9 (>=3: 97/1000 = 9.7%)
+python -B tools/exe_addrmap.py refs 0x052DBAB0   # .data(bss) 0x06E08B2C, 0x098C1380, 0x098C1390, 0x098C13A0
+python -B tools/exe_addrmap.py refs 0x00809010   # .data(bss) 0x098C13B0 (Camera_Move callee, +0x20 past 0x098C1390)
+python -B tools/exe_addrmap.py callers 0x04FC2180 --with-leaves --limit 5   # leaf 0x04FC2180-0x04FC21D0; 1,330 E8 sites from 647 functions
+python -B tools/exe_addrmap.py callers 0x0324A230   # 1 site in 0x03248BB0 (same caller for 0x0324A400 and 0x0324A580)
+python -B -m unittest discover -s tests   # all offline tests incl. tests/test_exe_addrmap_shared_globals.py and test_help
 ```
 
 The slot statistics for RTTI-stripped vtables (median 11, 9,081 with ≥ 10, max 2,231) come from `rtti`'s output file:
@@ -1000,3 +1067,4 @@ python -B -c "import csv;r=[x for x in csv.DictReader(open(r'D:\GTA6-work\exe_ad
    - **Partly answered by `--hierarchy`:** Prefix edges root only 51 of 869 families, but the consensus medoid identifies a base candidate in every family, and it agrees with the `Base` / `_common` / `Event` names where those exist.
    - **Still open:** Abstract bases (pure-virtual slots) have no vtable of their own in the family, so their medoid is only the most typical sibling.
 11. **Family grouping depends on `--cap`.** No conflicts were found at any cap, but the check only covers named families. The jump to an 837-vtable family at cap 256 is a sign of over-merging. A stronger check would require two shared slots per link, or compare slot-count compatibility (a derived class is never shorter than its base).
+12. **Camera `.data`/`.bss` shortlist (§4.13) is unconfirmed statically.** Every RVA in the §4.13 hint list is a **Hypothesis:** until live T036 snapshots checked by `state_scan_diff` confirm whether `0x098C1380`–`0x098C13BF`, `0x08012968`, or any unshared `Camera_Move` global holds camera/world-limit state, or whether active camera state lives exclusively on the heap behind pointers.

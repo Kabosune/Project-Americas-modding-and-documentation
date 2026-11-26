@@ -134,6 +134,36 @@ def ecx_load_before(code: bytes, site: int) -> Optional[Tuple[str, int]]:
     return best
 
 
+def lookup_constants(code: bytes) -> Dict[str, List[int]]:
+    """Immediates/displacements of the shapes the typed-id lookup leaf is built from.
+
+      25 imm32            and eax, imm32        -> "and_eax"   (id type mask)
+      3D imm32            cmp eax, imm32        -> "cmp_eax"   (expected type << 17)
+      81 E1 imm32         and ecx, imm32        -> "and_ecx"   (id index mask)
+      83 C1 imm8          add ecx, imm8         -> "add_ecx"   (component column)
+      48 0F AF /r mod=10  imul r64, [r+disp32]  -> "imul_disp" (pool stride field)
+      48 03 /r mod=10     add r64, [r+disp32]   -> "add_disp"  (pool base field)
+    Byte shapes only; every match is listed in code order.
+    """
+    out: Dict[str, List[int]] = {k: [] for k in ("and_eax", "cmp_eax", "and_ecx", "add_ecx", "imul_disp", "add_disp")}
+    n = len(code)
+    for p in range(n):
+        b = code[p]
+        if b == 0x25 and p + 5 <= n:
+            out["and_eax"].append(struct.unpack_from("<I", code, p + 1)[0])
+        elif b == 0x3D and p + 5 <= n:
+            out["cmp_eax"].append(struct.unpack_from("<I", code, p + 1)[0])
+        elif b == 0x81 and p + 6 <= n and code[p + 1] == 0xE1:
+            out["and_ecx"].append(struct.unpack_from("<I", code, p + 2)[0])
+        elif b == 0x83 and p + 3 <= n and code[p + 1] == 0xC1:
+            out["add_ecx"].append(code[p + 2])
+        elif b == 0x48 and p + 8 <= n and code[p + 1 : p + 3] == b"\x0f\xaf" and code[p + 3] >> 6 == 2 and code[p + 3] & 7 != 4:
+            out["imul_disp"].append(struct.unpack_from("<i", code, p + 4)[0])
+        elif b == 0x48 and p + 7 <= n and code[p + 1] == 0x03 and code[p + 2] >> 6 == 2 and code[p + 2] & 7 != 4:
+            out["add_disp"].append(struct.unpack_from("<i", code, p + 3)[0])
+    return out
+
+
 def is_typed_id(v: int, id_type: int) -> bool:
     return v != 0 and v != 0xFFFFFFFF and (v & ID_TYPE_MASK) == (id_type << ID_TYPE_SHIFT) and (v >> 22) == 0
 
@@ -293,6 +323,9 @@ def cmd_static(args) -> int:
         for s in sites:
             hist[ecx_load_before(tcode, s - text.vaddr)] += 1
         print(f"{label} {hx(fn[0])}-{hx(fn[1])}: globals {', '.join(hx(g) + ' ' + img.section_of(g) for g in globs)}")
+        consts = {k: v for k, v in lookup_constants(_bytes_at(img, fn[0], fn[1] - fn[0])).items() if v}
+        if consts:
+            print("  constants: " + "; ".join(f"{k} " + ",".join(hex(x) for x in v) for k, v in consts.items()))
         print(f"  E8 call sites {len(sites)} from {len(lookup_callers[label])} functions; argument load right before the call:")
         for key, c in hist.most_common(args.limit):
             print(f"    {c:5d}  {'(no recognised load)' if key is None else f'{key[0]:8s} [reg{key[1]:+#x}]'}")

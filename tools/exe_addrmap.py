@@ -2855,6 +2855,296 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def build_global_call_maps(
+    img: AddrImage,
+    with_leaves: bool = True,
+) -> Tuple[Dict[int, set], Dict[int, set], Dict[int, set], Dict[int, set], List[int], List[int]]:
+    """
+    Index per-function .data/.bss RIP-relative targets and direct E8 call edges.
+
+    Returns (fn_data_refs, global_funcs, callers_of, callees_of, pdata_starts, leaf_starts),
+    all keyed by function/leaf begin RVA. Addresses only; no instruction decoding.
+    """
+    hits, rtg = img.riprel_index()
+    data_sec = img.section(".data")
+    d_lo, d_hi = data_sec.vaddr, data_sec.vaddr + data_sec.vsize
+
+    pb, _, _ = img.functions()
+    pdata_starts = list(pb)
+    leaf_starts = list(img.leaf_ranges()[0]) if with_leaves else []
+
+    fn_data_refs: Dict[int, set] = defaultdict(set)
+    global_funcs: Dict[int, set] = defaultdict(set)
+    for h, t in zip(hits, rtg):
+        if d_lo <= t < d_hi:
+            fn = img.owner(h, with_leaves)
+            if fn is not None:
+                fn_data_refs[fn[0]].add(t)
+                global_funcs[t].add(fn[0])
+
+    sites, callees = img.call_index(with_leaves)
+    callers_of: Dict[int, set] = defaultdict(set)
+    callees_of: Dict[int, set] = defaultdict(set)
+    for s, c in zip(sites, callees):
+        fn = img.owner(s, with_leaves)
+        if fn is not None:
+            callers_of[c].add(fn[0])
+            callees_of[fn[0]].add(c)
+
+    return fn_data_refs, global_funcs, callers_of, callees_of, pdata_starts, leaf_starts
+
+
+def _control_stats(samples: List[int], observed: int) -> Dict[str, object]:
+    s = sorted(samples)
+    n = len(s)
+    ge = sum(1 for v in s if v >= observed)
+    lt = sum(1 for v in s if v < observed)
+    return {
+        "mean": sum(s) / n if n else 0.0,
+        "median": s[n // 2] if n else 0,
+        "p95": s[int(0.95 * (n - 1))] if n else 0,
+        "max": s[-1] if n else 0,
+        "ge_obs": ge,
+        "pct_ge_obs": 100.0 * ge / n if n else 0.0,
+        "percentile": 100.0 * lt / n if n else 0.0,
+    }
+
+
+def collect_shared_globals(
+    img: AddrImage,
+    seed_fns: List[Tuple[int, int]],
+    *,
+    with_leaves: bool = True,
+    one_hop: bool = True,
+    min_seeds: int = 2,
+    trials: int = 1000,
+    rng_seed: int = 17,
+) -> Dict[str, object]:
+    """
+    Collect .data/.bss RVAs referenced by a list of seed functions (directly and,
+    optionally, across each seed's one-hop E8 caller/callee neighbourhood), list
+    RVAs shared by >= min_seeds seeds, and run a random equal-size function-set
+    control matching the seeds' (.pdata, leaf) composition.
+    """
+    fn_data_refs, global_funcs, callers_of, callees_of, pdata_starts, leaf_starts = build_global_call_maps(
+        img, with_leaves=with_leaves
+    )
+    pdata_set = set(pdata_starts)
+
+    seed_rows = []
+    direct_owners: Dict[int, List[int]] = defaultdict(list)
+    hop1_owners: Dict[int, List[int]] = defaultdict(list)
+    hop1_via: Dict[int, Dict[int, set]] = defaultdict(lambda: defaultdict(set))
+
+    for fb, fe in seed_fns:
+        is_leaf = fb not in pdata_set
+        drefs = set(fn_data_refs.get(fb, ()))
+        for g in drefs:
+            direct_owners[g].append(fb)
+
+        c_in = set(callers_of.get(fb, ()))
+        c_out = set(callees_of.get(fb, ()))
+        hrefs: set = set()
+        if one_hop:
+            nbrs = {fb} | c_in | c_out
+            for nf in nbrs:
+                for g in fn_data_refs.get(nf, ()):
+                    hrefs.add(g)
+                    hop1_via[g][fb].add(nf)
+            for g in hrefs:
+                hop1_owners[g].append(fb)
+
+        seed_rows.append({
+            "begin": fb,
+            "end": fe,
+            "kind": "leaf" if is_leaf else "pdata",
+            "direct_globals": sorted(drefs),
+            "callers": sorted(c_in),
+            "callees": sorted(c_out),
+            "hop1_globals": sorted(hrefs),
+        })
+
+    direct_shared = [
+        {
+            "rva": g,
+            "section": img.section_of(g),
+            "seeds": ss,
+            "img_funcs": len(global_funcs.get(g, ())),
+        }
+        for g, ss in direct_owners.items()
+        if len(ss) >= min_seeds
+    ]
+    direct_shared.sort(key=lambda r: (-len(r["seeds"]), r["img_funcs"], r["rva"]))
+
+    hop1_shared = [
+        {
+            "rva": g,
+            "section": img.section_of(g),
+            "seeds": ss,
+            "via_funcs": sorted({nf for s in ss for nf in hop1_via[g][s]}),
+            "via_by_seed": {s: sorted(hop1_via[g][s]) for s in ss},
+            "img_funcs": len(global_funcs.get(g, ())),
+        }
+        for g, ss in hop1_owners.items()
+        if len(ss) >= min_seeds
+    ]
+    hop1_shared.sort(key=lambda r: (-len(r["seeds"]), r["img_funcs"], r["rva"]))
+
+    control = None
+    if trials > 0 and seed_rows:
+        n_pdata = sum(1 for r in seed_rows if r["kind"] == "pdata")
+        n_leaf = sum(1 for r in seed_rows if r["kind"] == "leaf")
+        if n_pdata <= len(pdata_starts) and n_leaf <= len(leaf_starts):
+            rng = random.Random(rng_seed)
+            d_counts: List[int] = []
+            h_counts: List[int] = []
+            h_max_seeds: List[int] = []
+            for _ in range(trials):
+                sample = (rng.sample(pdata_starts, n_pdata) if n_pdata else []) + (
+                    rng.sample(leaf_starts, n_leaf) if n_leaf else []
+                )
+                dc: Counter = Counter()
+                for f in sample:
+                    for g in fn_data_refs.get(f, ()):
+                        dc[g] += 1
+                d_counts.append(sum(1 for v in dc.values() if v >= min_seeds))
+
+                if one_hop:
+                    hc: Counter = Counter()
+                    for f in sample:
+                        nbrs = {f} | callers_of.get(f, set()) | callees_of.get(f, set())
+                        gs: set = set()
+                        for nf in nbrs:
+                            gs.update(fn_data_refs.get(nf, ()))
+                        for g in gs:
+                            hc[g] += 1
+                    h_counts.append(sum(1 for v in hc.values() if v >= min_seeds))
+                    h_max_seeds.append(max(hc.values()) if hc else 0)
+
+            obs_d = len(direct_shared)
+            obs_h = len(hop1_shared)
+            obs_h_max = max((len(r["seeds"]) for r in hop1_shared), default=0)
+            control = {
+                "trials": trials,
+                "seed": rng_seed,
+                "n_pdata": n_pdata,
+                "n_leaf": n_leaf,
+                "direct": _control_stats(d_counts, obs_d),
+                "hop1": _control_stats(h_counts, obs_h) if one_hop else None,
+                "hop1_max_seeds": _control_stats(h_max_seeds, obs_h_max) if one_hop else None,
+            }
+
+    return {
+        "with_leaves": with_leaves,
+        "one_hop": one_hop,
+        "min_seeds": min_seeds,
+        "seeds": seed_rows,
+        "direct_shared": direct_shared,
+        "hop1_shared": hop1_shared,
+        "hop1_union_count": len(hop1_owners),
+        "direct_union_count": len(direct_owners),
+        "control": control,
+    }
+
+
+def cmd_shared_globals(args: argparse.Namespace) -> int:
+    """
+    Collect .data/.bss RVAs referenced by seed functions (directly and via one-hop
+    E8 callers/callees), list RVAs shared by >= --min-seeds seeds, and compare
+    against a random equal-size function-set control. Prints only; addresses only.
+    """
+    img = load(args)
+    seed_fns: List[Tuple[int, int]] = []
+    seen: set = set()
+    for s in args.functions:
+        fn = parse_func_arg(img, s, args)
+        if fn[0] in seen:
+            print(f"note: duplicate seed {hx(fn[0])} skipped")
+            continue
+        seen.add(fn[0])
+        seed_fns.append(fn)
+
+    wl = args.with_leaves
+    one_hop = not args.no_one_hop
+    res = collect_shared_globals(
+        img,
+        seed_fns,
+        with_leaves=wl,
+        one_hop=one_hop,
+        min_seeds=args.min_seeds,
+        trials=args.trials,
+        rng_seed=args.seed,
+    )
+
+    print(f"Seeds: {len(res['seeds'])} (with_leaves={wl}, leaf_sources={','.join(img.leaf_sources)}, one_hop={one_hop})")
+    print(f"{'seed':>10s} {'end':>10s} {'kind':5s} {'direct':>6s} {'callers':>7s} {'callees':>7s} {'hop1_g':>6s}  direct_globals")
+    for r in res["seeds"]:
+        dg_s = ", ".join(hx(g) for g in r["direct_globals"][:6])
+        if len(r["direct_globals"]) > 6:
+            dg_s += f" +{len(r['direct_globals']) - 6}"
+        print(
+            f"{hx(r['begin'])} {hx(r['end'])} {r['kind']:5s} {len(r['direct_globals']):6d} "
+            f"{len(r['callers']):7d} {len(r['callees']):7d} {len(r['hop1_globals']):6d}  {dg_s or '-'}"
+        )
+
+    lim = args.limit if args.limit > 0 else None
+    d_sh = res["direct_shared"]
+    print(f"\nDirect .data/.bss RVAs: {res['direct_union_count']:,} distinct across seeds; "
+          f"shared by >= {args.min_seeds} seeds: {len(d_sh):,}")
+    if d_sh:
+        print(f"{'rva':>10s} {'section':10s} {'seeds':>5s} {'img_fns':>7s}  sharing_seeds")
+        for r in d_sh[:lim]:
+            print(f"{hx(r['rva'])} {r['section']:10s} {len(r['seeds']):5d} {r['img_funcs']:7,}  "
+                  + ", ".join(hx(s) for s in r["seeds"]))
+        if lim is not None and len(d_sh) > lim:
+            print(f"... {len(d_sh) - lim:,} more (raise --limit)")
+
+    if one_hop:
+        h_sh = res["hop1_shared"]
+        print(f"\nOne-hop (seed + E8 callers/callees) .data/.bss RVAs: {res['hop1_union_count']:,} distinct; "
+              f"shared by >= {args.min_seeds} seeds: {len(h_sh):,} (all candidates Hypothesis)")
+        if h_sh:
+            print(f"{'rva':>10s} {'section':10s} {'seeds':>5s} {'img_fns':>7s} {'via':>4s}  via_funcs | sharing_seeds")
+            for r in h_sh[:lim]:
+                via_s = ", ".join(hx(f) for f in r["via_funcs"][:4])
+                if len(r["via_funcs"]) > 4:
+                    via_s += f" +{len(r['via_funcs']) - 4}"
+                print(
+                    f"{hx(r['rva'])} {r['section']:10s} {len(r['seeds']):5d} {r['img_funcs']:7,} "
+                    f"{len(r['via_funcs']):4d}  {via_s} | " + ", ".join(hx(s) for s in r["seeds"])
+                )
+            if lim is not None and len(h_sh) > lim:
+                print(f"... {len(h_sh) - lim:,} more (raise --limit)")
+
+    ctl = res["control"]
+    if ctl is not None:
+        dc = ctl["direct"]
+        print(
+            f"\nControl ({ctl['trials']:,} random sets of {ctl['n_pdata']} .pdata + {ctl['n_leaf']} leaf, "
+            f"seed {ctl['seed']}):"
+        )
+        print(
+            f"  direct >= {args.min_seeds} seeds : obs {len(d_sh)} | random mean {dc['mean']:.2f}, "
+            f"median {dc['median']}, p95 {dc['p95']}, max {dc['max']} "
+            f"(>= obs: {dc['ge_obs']}/{ctl['trials']} = {dc['pct_ge_obs']:.1f}%, pctile {dc['percentile']:.1f}%)"
+        )
+        if one_hop and ctl["hop1"] is not None:
+            hc = ctl["hop1"]
+            hm = ctl["hop1_max_seeds"]
+            obs_hm = max((len(r["seeds"]) for r in res["hop1_shared"]), default=0)
+            print(
+                f"  1-hop  >= {args.min_seeds} seeds : obs {len(res['hop1_shared'])} | random mean {hc['mean']:.2f}, "
+                f"median {hc['median']}, p95 {hc['p95']}, max {hc['max']} "
+                f"(>= obs: {hc['ge_obs']}/{ctl['trials']} = {hc['pct_ge_obs']:.1f}%, pctile {hc['percentile']:.1f}%)"
+            )
+            print(
+                f"  1-hop max seeds/RVA : obs {obs_hm} | random mean {hm['mean']:.2f}, "
+                f"median {hm['median']}, p95 {hm['p95']}, max {hm['max']} "
+                f"(>= obs: {hm['ge_obs']}/{ctl['trials']} = {hm['pct_ge_obs']:.1f}%, pctile {hm['percentile']:.1f}%)"
+            )
+    return 0
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     """Dump the full RIP-relative operand index (hit, target, function)."""
     img = load(args)
@@ -3063,6 +3353,24 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("verify", parents=[common], help="Precision checks for the RIP-relative heuristic")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("shared-globals", parents=[common],
+                       help="Static shortlist of .data/.bss RVAs shared by seed functions (+ 1-hop E8 callers/callees and random control)")
+    p.add_argument("functions", nargs="+", metavar="rva",
+                   help="Hex RVAs or VAs of seed functions (.pdata or leaf)")
+    p.add_argument("--min-seeds", type=int, default=2,
+                   help="Minimum number of seeds sharing a .data/.bss RVA to list it (default 2)")
+    p.add_argument("--trials", type=int, default=1000,
+                   help="Random equal-size function-set control trials (0 = off; default 1000)")
+    p.add_argument("--seed", type=int, default=17, help="Control RNG seed (default 17)")
+    p.add_argument("--with-leaves", action="store_true",
+                   help="Include leaf starts in the E8 call graph (auto-enabled if any seed is a leaf)")
+    p.add_argument("--leaf-sources", type=parse_leaf_sources, default=("e8",), metavar="SRC",
+                   help="Gap targets that define leaf starts (default e8)")
+    p.add_argument("--no-one-hop", action="store_true",
+                   help="Only inspect direct .data/.bss references of the seeds (skip 1-hop callers/callees)")
+    p.add_argument("--limit", type=int, default=50, help="Max shared RVAs printed per section (0 = all; default 50)")
+    p.set_defaults(func=cmd_shared_globals)
 
     p = sub.add_parser("index", parents=[common], help="Write the full RIP-relative operand index CSV")
     p.set_defaults(func=cmd_index)

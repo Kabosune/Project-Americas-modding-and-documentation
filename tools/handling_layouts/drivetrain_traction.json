@@ -5,49 +5,250 @@
   "size": 528,
   "hash_variant": "joaat_lit",
   "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
-  "note": "",
+  "note": "T052: docs/vehicle_handling_drivetrain.md. Names marked confirmed match joaat_lit; depth-3 hits are also checked against values (see doc).",
   "fields": {
     "0xD9CD734B": {
       "offset": "0x08",
       "name": "fSteeringLock",
       "type": "FLOAT",
       "status": "confirmed",
-      "note": "docs/vehicle_shatter_and_tuning.md s4"
+      "note": "T051; radians-like (median 0.695)"
+    },
+    "0x2E65EB26": {
+      "offset": "0x0C",
+      "name": "fSteeringLockInv",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0 in every record (runtime-derived 1/fSteeringLock, Hypothesis)"
+    },
+    "0x42A57295": {
+      "offset": "0x14",
+      "name": "fSteeringWheelTurnMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); family with +0x18/+0x24"
+    },
+    "0xB5AE0094": {
+      "offset": "0x18",
+      "name": "fSteeringWheelReturnMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); equals +0x14 except on aircraft"
+    },
+    "0x2D12B2A9": {
+      "offset": "0x24",
+      "name": "fMaxSteeringWheelAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 135 cars / 360 bikes+aircraft (degrees, Hypothesis)"
+    },
+    "0xBD115D49": {
+      "offset": "0x60",
+      "name": "fDriveBias",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); front drive fraction: 0 RWD, 1 FWD, 0<x<1 AWD, -1 undriven"
     },
     "0xE2971AA2": {
       "offset": "0x64",
       "name": "fDriveBiasFront",
       "type": "FLOAT",
       "status": "confirmed",
-      "note": "docs/vehicle_shatter_and_tuning.md s4"
+      "note": "T051; 0 in every record (runtime-derived, Hypothesis)"
+    },
+    "0xB6E58AD2": {
+      "offset": "0x68",
+      "name": "fDriveBiasRear",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0 in every record (runtime-derived, Hypothesis)"
+    },
+    "0xE43AEF0E": {
+      "offset": "0x6C",
+      "name": "FrontDifferential",
+      "type": "STRUCT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); struct 0x041D94B8"
+    },
+    "0x93F0D90A": {
+      "offset": "0x84",
+      "name": "RearDifferential",
+      "type": "STRUCT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); struct 0x041D94B8"
+    },
+    "0xDD53A106": {
+      "offset": "0x9C",
+      "name": "CentreDifferential",
+      "type": "STRUCT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); struct 0x041D94B8"
     },
     "0xE490391B": {
       "offset": "0xB4",
       "name": "fBrakeForce",
       "type": "FLOAT",
       "status": "confirmed",
-      "note": "docs/vehicle_shatter_and_tuning.md s4"
+      "note": "T051"
+    },
+    "0x14552442": {
+      "offset": "0xB8",
+      "name": "fBrakeBias",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); ~0.5-0.63 like GTA V fBrakeBiasFront"
     },
     "0x4317F291": {
       "offset": "0xCC",
       "name": "fHandBrakeForce",
       "type": "FLOAT",
       "status": "confirmed",
-      "note": "docs/vehicle_shatter_and_tuning.md s4"
+      "note": "T051"
+    },
+    "0xC3355261": {
+      "offset": "0xD0",
+      "name": "fHandBrakeGripMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); -1 (unset) in 294 records"
+    },
+    "0x0FBFADFE": {
+      "offset": "0xD4",
+      "name": "fBrakeSteerAssist",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 1 only on 8 road superbikes (medium plausibility)"
+    },
+    "0x6C3F0DC8": {
+      "offset": "0xD8",
+      "name": "fABSStrengthScale",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); next to fABSBias"
+    },
+    "0x2C3D3AE9": {
+      "offset": "0xDC",
+      "name": "fABSBias",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017)"
+    },
+    "0x80BF2500": {
+      "offset": "0xFC",
+      "name": "bLinkBikeBrakes",
+      "type": "BOOL",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); true only on the 9 bicycles"
+    },
+    "0x26689441": {
+      "offset": "0x100",
+      "name": "fTractionBias",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); ~0.5 like GTA V fTractionBiasFront"
+    },
+    "0x73555CA1": {
+      "offset": "0x104",
+      "name": "fMinimumTyreLoad",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); non-zero only on 2-wheelers and 3 jets (medium)"
     },
     "0xC2D58F77": {
       "offset": "0x108",
       "name": "fLowSpeedTractionLossMult",
       "type": "FLOAT",
       "status": "confirmed",
-      "note": "docs/vehicle_shatter_and_tuning.md s4"
+      "note": "T051"
+    },
+    "0x2591DFCA": {
+      "offset": "0x134",
+      "name": "fTyreHeatRateScale",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0.1 on the 9 bicycles, else 1 (medium)"
+    },
+    "0x7C3A14E9": {
+      "offset": "0x178",
+      "name": "fWheelieTorqueScale",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); differs only on quads and 4 monster-truck-like records (medium)"
+    },
+    "0x39A50FE0": {
+      "offset": "0x188",
+      "name": "fWheelMass",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 3..440, marshall 440"
+    },
+    "0xB57DF2B9": {
+      "offset": "0x18C",
+      "name": "fWheelOffset",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 0 in every record"
+    },
+    "0xE7906BF3": {
+      "offset": "0x190",
+      "name": "fRearToeBase",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0 in every record (medium: next to fFrontToe/fRearToe)"
+    },
+    "0x8BC7E62F": {
+      "offset": "0x194",
+      "name": "fRearToeScale",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0 in every record (medium)"
+    },
+    "0x1AE80313": {
+      "offset": "0x19C",
+      "name": "fFrontToe",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 0 in every record"
+    },
+    "0xE542508B": {
+      "offset": "0x1A0",
+      "name": "fRearToe",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 0.001 on 4-wheelers, 0 otherwise"
+    },
+    "0x3355ED14": {
+      "offset": "0x1B8",
+      "name": "WheelBones",
+      "type": "MAP_ATFLATHASHMAP",
+      "status": "hypothesis",
+      "note": "Hypothesis: map wheel bone (Key = wheel_lf ...) -> bone set 0xEC2715CD"
+    },
+    "0xBC174DC7": {
+      "offset": "0x1F8",
+      "name": "WheelTyreData",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); atArray of 0xCCF2259C (TyreName, Axles, ...)"
     },
     "0x4B621302": {
       "offset": "0x208",
       "name": "Flags",
       "type": "BITSET32",
       "status": "confirmed",
-      "note": "hash_resolver cache (atLiteralStringHash match)"
+      "note": "hash_resolver; enum 0x599AA56E = GTA V HF_* handling flags"
+    }
+  },
+  "enums": {
+    "0x599AA56E": {
+      "5": "HF_STEER_REARWHEELS",
+      "6": "HF_HANDBRAKE_REARWHEELSTEER",
+      "7": "HF_STEER_ALL_WHEELS",
+      "8": "HF_STEER_NO_WHEELS",
+      "9": "HF_NO_HANDBRAKE",
+      "11": "HF_EXT_WHEEL_BOUNDS_COL",
+      "12": "HF_ALT_EXT_WHEEL_BOUNDS_SHRINK",
+      "13": "HF_FREEWHEEL_NO_GAS"
     }
   }
 }

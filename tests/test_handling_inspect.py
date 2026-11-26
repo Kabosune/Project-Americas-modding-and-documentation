@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Offline unit tests for tools/handling_inspect.py (T051).
+Offline unit tests for tools/handling_inspect.py (T051; T052: probe/fields/bits/correlate, maps).
 
 Builds a tiny synthetic handling PSO in memory (pso_decode dataclasses, no game
 files): three records (base "car", child "zion2" inheriting from it, "caddy"),
@@ -247,7 +247,9 @@ class TestPureHelpers(unittest.TestCase):
 
     def test_shipped_layouts_valid_offline(self) -> None:
         names = {"base_physics.json", "drivetrain_traction.json", "engine_fluids.json", "top_speed.json",
-                 "suspension.json", "damage.json", "flying_handling.json", "bike_handling.json"}
+                 "suspension.json", "damage.json", "flying_handling.json", "bike_handling.json",
+                 "transmission_6fdd2f18.json", "drivetrain_differential.json", "drivetrain_tyre_data.json",
+                 "drivetrain_wheel_bones.json", "drivetrain_wheel_visuals.json"}
         present = {p.name for p in (TOOLS_DIR / "handling_layouts").glob("*.json")}
         self.assertTrue(names <= present, names - present)
         for p in sorted((TOOLS_DIR / "handling_layouts").glob("*.json")):
@@ -317,5 +319,207 @@ class TestCli(unittest.TestCase):
                 self.assertIn("usage:", p.stdout.lower())
 
 
+MAPHOLD = 0x0A0A0A0A
+GROUP = 0x0B0B0B0B
+ENTRY = 0x0C0C0C0C
+H_MAP = 0x3355ED14
+H_KEY = hr.joaat_lit("Key")
+H_BONE = hr.joaat_lit("HubBone")
+ENUM_AXLES = 0xFF757183
+
+
+def build_map_pso() -> pd.PsoFile:
+    """One record whose only component holds an atFlatHashMap of 2 struct entries (T052 map flattening)."""
+    structs = {
+        hi.RECORD_STRUCT: pd.PsoStructDef(hi.RECORD_STRUCT, 0, 0, 72, 0, [
+            mem(0, hi.M_KEY, 0x08, 0x4A), mem(1, hi.M_PARENT, 0x0C, 0x4A),
+            mem(2, ANON, 0x00, 0x07), mem(3, hi.M_COMPONENTS, 0x10, 0x5C, flags=2)]),
+        MAPHOLD: pd.PsoStructDef(MAPHOLD, 0, 0, 0x18, 0, [
+            mem(0, ANON, 0x00, 0x4D), mem(1, ANON, 0x00, 0x05, ref=ENTRY),
+            mem(2, H_MAP, 0x08, 0x75, ref=(1 << 16) | 0)]),
+        ENTRY: pd.PsoStructDef(ENTRY, 0, 0, 8, 0, [mem(0, H_KEY, 0x00, 0x4D), mem(1, H_BONE, 0x04, 0x4D)]),
+        GROUP: pd.PsoStructDef(GROUP, 0, 0, 16 + 16 * 8, 0, [
+            mem(0, ANON, 0, 0x11), mem(1, ANON, 0, 0x11), mem(2, ANON, 0x10, 0x05, ref=ENTRY),
+            mem(3, 0x12345678, 0x10, 0x53, flags=2, ref=16)]),
+    }
+    grp = bytearray(16 + 16 * 8)
+    grp[0:16] = bytes([0x80] * 16)
+    for slot, (k, v) in ((3, ("wheel_lf", "hub_lf")), (9, ("wheel_rf", "hub_rf"))):
+        grp[slot] = 0x11
+        struct.pack_into("<II", grp, 16 + slot * 8, hr.joaat_lower(k), hr.joaat_lower(v))
+    hold = bytearray(0x18)
+    struct.pack_into("<IIQ", hold, 0x08, 1, 2, sid(4, 0))
+    ptrs = struct.pack("<Q", sid(3, 0))
+    rec = bytearray(72)
+    struct.pack_into("<II", rec, 8, hr.joaat_lower("car"), 0)
+    struct.pack_into("<IIQ", rec, 0x10, 1, 1, sid(2, 0))
+    blocks = {1: pd.PsoBlock(1, hi.RECORD_STRUCT, 72, bytes(rec)), 2: pd.PsoBlock(2, PTR_ARRAY, 8, ptrs),
+              3: pd.PsoBlock(3, MAPHOLD, 0x18, bytes(hold)), 4: pd.PsoBlock(4, GROUP, len(grp), bytes(grp))}
+    fa, ra = hr.joaat_lit("FrontAxle"), hr.joaat_lit("RearAxle")
+    enums = {ENUM_AXLES: pd.PsoEnumDef(ENUM_AXLES, 0, [(0, fa), (2, ra)], {0: fa, 2: ra})}
+    return pd.PsoFile(
+        total_size=0, sections=[], lrsc_magic="LRSC", lrsc_version=0, root_id=0,
+        num_structs=len(structs), num_enums=1, num_blocks=len(blocks), lrsc_reserved_u16=0,
+        chks_total_size=0, chks_checksum=0, chks_tag="", structs=structs,
+        struct_list=list(structs.values()), enums=enums, enum_list=list(enums.values()), blocks=blocks,
+        namespaces=[], guids=[])
+
+
+class TestT052Helpers(unittest.TestCase):
+    def test_joaat_inverse_roundtrip(self) -> None:
+        for s in ("fTractionCurveMax", "", "HubBone", "x"):
+            h = hi.joaat_feed(0, s)
+            self.assertEqual(hi.joaat_final(h), hr.joaat_lit(s))
+            self.assertEqual(hi.joaat_unfinal(hi.joaat_final(h)), h)
+        mid = hi.joaat_feed(0, "fTraction")
+        self.assertEqual(hi.joaat_unfeed(hi.joaat_feed(mid, "CurveMax"), "CurveMax"), mid)
+
+    def test_probe_names_forward_and_backward(self) -> None:
+        words = ["Traction", "Curve", "Max", "Min", "Lateral"]
+        t1, t2 = hr.joaat_lit("fTractionCurveMax"), hr.joaat_lit("bLateral")
+        targets = {t1: {"f"}, t2: {"b"}}
+        for back in (0, 1, 2):
+            hits, st = hi.probe_names(targets, words, depth=3, back=back)
+            self.assertIn("fTractionCurveMax", hits[t1], back)
+            self.assertEqual(hits[t2], ["bLateral"])
+            self.assertEqual(st["candidates"], 2 * (5 + 25 + 125))
+        hits, _ = hi.probe_names({t1: {"b"}}, words, depth=3)  # prefix not allowed for this target
+        self.assertNotIn(t1, hits)
+        hits, _ = hi.probe_names({t1: {"f"}}, words, depth=2)  # too shallow
+        self.assertNotIn(t1, hits)
+        hits, _ = hi.probe_names({t1: {"f"}}, [], depth=1, exact=["fTractionCurveMax"])
+        self.assertEqual(hits[t1], ["fTractionCurveMax"])
+        lo = hr.joaat_lit("modelName")
+        self.assertNotIn(lo, hi.probe_names({lo: {""}}, ["Model", "Name"], depth=2)[0])
+        self.assertIn(lo, hi.probe_names({lo: {""}}, ["Model", "Name"], depth=2, lower_first=True)[0])
+
+    def test_type_class_and_tokens(self) -> None:
+        self.assertEqual(hi.type_class(0x21), "float")
+        self.assertEqual(hi.type_class(0x65), "bitset")
+        self.assertEqual(hi.type_class(0x52), "array")
+        self.assertEqual(hi.camel_tokens("fClutchChangeRateScaleUpShift"),
+                         ["Clutch", "Change", "Rate", "Scale", "Up", "Shift"])
+        self.assertEqual(hi.camel_tokens("vecCentreOfMassOffset"), ["Centre", "Of", "Mass", "Offset"])
+        self.assertEqual(hi.camel_tokens("ABSBias"), ["ABS", "Bias"])
+        self.assertEqual(hi.phrase_vocab(["fDriveMaxFlatVel"], 2),
+                         ["Drive", "DriveMax", "Max", "MaxFlat", "Flat", "FlatVel", "Vel"])
+        self.assertEqual(hi._star("WheelTyreData[12].TyreName"), "WheelTyreData[*].TyreName")
+
+    def test_spearman(self) -> None:
+        self.assertEqual(hi.average_ranks([10.0, 20.0, 20.0, 5.0]), [2.0, 3.5, 3.5, 1.0])
+        self.assertAlmostEqual(hi.spearman([1, 2, 3, 4], [10, 20, 30, 400]), 1.0)
+        self.assertAlmostEqual(hi.spearman([1, 2, 3, 4], [4, 3, 2, 1]), -1.0)
+        self.assertIsNone(hi.spearman([1, 1, 1], [1, 2, 3]))
+        self.assertIsNone(hi.spearman([1, 2], [1, 2]))
+        rows = hi.correlate_table({1: 1.0, 2: 2.0, 3: 3.0, 4: 9.0},
+                                  {1: {"m": 3.0}, 2: {"m": 2.0}, 3: {"m": 1.0}, 9: {"m": 0.0}}, ["m", "x"])
+        self.assertEqual(rows[0]["n"], 3)
+        self.assertAlmostEqual(rows[0]["spearman"], -1.0)
+        self.assertEqual(rows[1]["n"], 0)
+
+    def test_map_flattening(self) -> None:
+        pso = build_map_pso()
+        cat = hi.Catalog(pso)
+        namer = hi.Namer({}, None)
+        leaves = hi.flatten_component(cat, cat.records[0].components[0])
+        self.assertEqual(len(leaves), 4)
+        self.assertTrue(all(lf.abs_offset is None for lf in leaves))
+        self.assertEqual(hi.leaf_label(namer, leaves[0], pso), f"0x{H_MAP:08X}[0].0x{H_KEY:08X}")
+        bones = sorted(lf.value["hash32"] for lf in leaves if lf.member.name_hash == H_BONE)
+        self.assertEqual(bones, sorted(pd.h32(hr.joaat_lower(b)) for b in ("hub_lf", "hub_rf")))
+
+    def test_layout_enums_validation(self) -> None:
+        pso = build_map_pso()
+        ek = f"0x{ENUM_AXLES:08X}"
+        doc = {"format": 1, "component": "M", "struct_hash": f"0x{MAPHOLD:08X}", "fields": {},
+               "enums": {ek: {"0": "FrontAxle", "2": "RearAxle"}}}
+        self.assertEqual(hi.validate_layout(doc, pso=pso), [])
+        doc["enums"][ek]["2"] = "BackAxle"
+        self.assertEqual(len(hi.validate_layout(doc, pso=pso)), 1)
+        self.assertEqual(hi.validate_layout(doc), [])  # offline: name/value check needs the schema
+        doc["enums"][ek]["2"] = "RearAxle"
+        n = hi.Namer({MAPHOLD: dict(doc, by_hash={}, by_offset={})}, None)
+        self.assertEqual(n.enum_value_name(ENUM_AXLES, 0), "FrontAxle")
+        self.assertIsNone(n.enum_value_name(ENUM_AXLES, 1))
+
+
+class TestT052Cli(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        write_layouts(self.tmp.name)
+        self._orig = hi.load_pso
+        self._orig_rat = hi.load_ratings
+        hi.load_pso = lambda path, offset=hi.HANDLING_OFFSET: build_pso()
+        hi.load_ratings = lambda path: {"car": {"fSpeedRating": 1.0}, "zion2": {"fSpeedRating": 3.0},
+                                        "caddy": {"fSpeedRating": 0.5}, "notarecord": {"fSpeedRating": 9.0}}
+        self.common = ["--no-resolver", "--layouts", self.tmp.name,
+                       "--game-dir", str(REPO_ROOT / "__nonexistent_gta6_dir__")]
+
+    def tearDown(self) -> None:
+        hi.load_pso = self._orig
+        hi.load_ratings = self._orig_rat
+        self.tmp.cleanup()
+
+    def run_main(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = hi.main(argv)
+        return rc, buf.getvalue()
+
+    def test_fields(self) -> None:
+        rc, out = self.run_main(["fields", "--component", "BasePhysics", "--json"] + self.common)
+        rows = {r["label"]: r for r in json.loads(out)}
+        self.assertEqual(rows["fMass"]["lanes"]["value"]["count"], 3)
+        self.assertEqual(rows["fMass"]["status"], "confirmed")
+        self.assertAlmostEqual(rows["vecCentreOfMassOffset"]["lanes"]["y"]["max"], 0.1, places=6)
+        rc, out = self.run_main(["fields", "--component", "BasePhysics"] + self.common)
+        self.assertIn("schema members 4: confirmed 1, hypothesis 1, unknown 2", out)
+
+    def test_bits(self) -> None:
+        rc, out = self.run_main(["bits", "--field", f"BasePhysics.0x{H_FLAGS:08X}", "--json"] + self.common)
+        res = json.loads(out)
+        self.assertEqual(res["values"], 3)
+        self.assertEqual({k: v["count"] for k, v in res["per_bit"].items()}, {"0": 1, "2": 1, "7": 1})
+
+    def test_correlate(self) -> None:
+        rc, out = self.run_main(["correlate", "--field", "BasePhysics.fMass", "--against", "fSpeedRating",
+                                 "--json"] + self.common)
+        res = json.loads(out)
+        self.assertEqual(res["summary"]["joined_to_records"], 3)
+        m = res["results"][0]["metrics"][0]
+        self.assertEqual(m["n"], 3)
+        self.assertAlmostEqual(m["spearman"], 1.0)  # mass 400/1000/1710 vs rating 0.5/1/3
+
+    def test_probe(self) -> None:
+        wf = os.path.join(self.tmp.name, "w.txt")
+        with open(wf, "w", encoding="utf-8") as f:
+            f.write("# test words\nGrip Scale\nMass\n")
+        h = hr.joaat_lit("fGripScale")
+        rc, out = self.run_main(["probe", "--hash-target", f"0x{h:08X}", "--no-builtin", "--words", wf,
+                                 "--prefixes", "f", "--json"] + self.common)
+        res = json.loads(out)
+        self.assertEqual(res["hits"][0]["names"], ["fGripScale"])
+        self.assertLess(res["stats"]["expected_chance_hits"], 1e-6)
+        rc, out = self.run_main(["probe", "--component", "BasePhysics", "--include-named", "--no-builtin",
+                                 "--words", wf, "--json"] + self.common)
+        hits = {r["hash"]: r for r in json.loads(out)["hits"]}
+        self.assertEqual(hits[f"0x{H_MASS:08X}"]["names"], ["fMass"])
+        self.assertEqual(hits[f"0x{H_MASS:08X}"]["known"], "fMass")
+        rc, out = self.run_main(["probe", "--component", "BasePhysics", "--no-builtin", "--words", wf,
+                                 "--decoys", "5", "--json"] + self.common)
+        self.assertEqual(json.loads(out)["stats"]["targets"], 5)
+
+    def test_help_new_subcommands(self) -> None:
+        env = os.environ.copy()
+        env["GTA6_DIR"] = str(REPO_ROOT / "__nonexistent_gta6_dir__")
+        for sub in (["fields"], ["bits"], ["probe"], ["correlate"]):
+            with self.subTest(sub=sub):
+                p = subprocess.run([sys.executable, "-B", str(TOOLS_DIR / "handling_inspect.py")] + sub + ["--help"],
+                                   cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn("usage:", p.stdout.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
+

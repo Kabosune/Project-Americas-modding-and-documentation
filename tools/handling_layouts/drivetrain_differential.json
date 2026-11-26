@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "component": "Differential",
+  "struct_hash": "0x041D94B8",
+  "size": 24,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T052: inline x3 in DrivetrainTraction (FrontDifferential +0x6C, RearDifferential +0x84, CentreDifferential +0x9C)",
+  "fields": {
+    "0x8A8BBB97": {
+      "offset": "0x00",
+      "name": "fPreloadStrength",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017)"
+    },
+    "0x0688BAF8": {
+      "offset": "0x04",
+      "name": "fRampStrength",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017)"
+    },
+    "0x42B73DB6": {
+      "offset": "0x08",
+      "name": "fMaxRampStrength",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); family with fRampStrength"
+    },
+    "0xE30880C6": {
+      "offset": "0x0C",
+      "name": "fAccelerationRamp",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 0/1: 1 on 126 front / 218 rear instances"
+    },
+    "0xDCABF5C1": {
+      "offset": "0x10",
+      "name": "fDecelerationRamp",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); pairs with fAccelerationRamp; 0 in every record"
+    },
+    "0xD430CAE1": {
+      "offset": "0x14",
+      "name": "bForceLocked",
+      "type": "BOOL",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); rear: 14 heavy trucks/buses; centre: 88 AWD"
+    },
+    "0xD8F49A37": {
+      "offset": "0x15",
+      "name": "bAllowLocking",
+      "type": "BOOL",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); false in every record"
+    }
+  }
+}

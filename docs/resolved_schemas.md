@@ -2,7 +2,7 @@
 
 Empirical verification of RAGE 9's 32-bit and 64-bit string hash functions, dynamic cross-archive hash harvesting hit rates, and field-by-field reconstructions of top GTA VI PSO (`PSIN`) and Par Resource Dictionary (`0DRP`) schemas.
 
-All findings are derived strictly from unencrypted asset payloads and metadata in `d:\Games\GTA6` (zero executables or DLLs inspected). Tooling: [tools/hash_resolver.py](../tools/hash_resolver.py).
+All findings are derived strictly from unencrypted asset payloads/metadata and read-only `.rdata` identifier strings from `game_scarlett_master.exe` in `D:\Games\GTA6` (zero executable code or disassembly). Tooling: [tools/hash_resolver.py](../tools/hash_resolver.py).
 
 ---
 
@@ -19,18 +19,18 @@ Three string hash functions are empirically verified across RAGE 9 archives:
 ### 1.1 Proof of 32-bit JOAAT Variants
 
 - **`atStringHash` (lowercase JOAAT):**
-  - `textures.rpf @ 0x2000`: 7/7 textures match (`pistol_glass_crack_decals -> 0x78931D95`, `shotgun_glass_crack_decals -> 0x7AC72FA2`, `cracktempered -> 0xFC840C31`).
+  - `textures.rpf @ 0x2000`: 7/7 textures present (`pistol_glass_crack_decals -> 0x78931D95`, `shotgun_glass_crack_decals -> 0x7AC72FA2`, `cracktempered -> 0xFC840C31`).
   - `anim.rpf @ 0x05BF3F000`: `ambient@scenarios@sit@ontable@male_a@average@base@lod -> 0x4525B97B` (exact match).
-  - `shared_minigame000.rpf`: **1,041 / 1,041** `.ydr` drawable stems match `CBaseArchetypeDef.name` (`+0x078`, `ATFINALHASHSTRING`).
-  - `script.rpf` Nested #0 (2.70 MB object graph): **280 / 483 (58.0%)** top-level entries resolve to vehicle names (e.g., `vigero3 -> 0x1635C007`, `Drafter` -> lowercase `drafter -> 0x28EAB80F`, `Pulsebike` -> lowercase `pulsebike`).
+  - `shared_minigame000.rpf`: **1,082 / 1,094** unique `.#dr` drawable stems match `CBaseArchetypeDef.name` (`+0x078`, `ATFINALHASHSTRING`).
+  - `script.rpf` Nested #0 (2.70 MB object graph): **280 / 483 (58.0%)** top-level entries resolve to vehicle names (e.g., `vigero3 -> 0x1635C007`, `Drafter` -> lowercase `drafter -> 0x28EAB80F`, `Pulsebike` -> lowercase `pulsebike -> 0x0535315E`).
   - `audio.rpf` AWC (`ADAT` v1) chunk tags: `data` (`0x5EB5E655` -> `0x55`), `seektable` (`0x021E86A3` -> `0xA3`), `peak` (`0x8B946236` -> `0x36`), `markers` (`0xD4CB98BD` -> `0xBD`), `streamformat` (`0x81F95048` -> `0x48`), `granulargrains` (`0xE787895A` -> `0x5A`), `granularloops` (`0x252C20D9` -> `0xD9`).
 
 - **`atLiteralStringHash` (case-sensitive JOAAT):**
-  - Across `data.rpf` and `levels.rpf`, **0.0%** of `LSCH`/`LENM` schema hashes match lowercase JOAAT, whereas case-sensitive JOAAT resolves `CMapData` (`0xD3593FA6`), `CMapTypes` (`0xD98BB561`), `CBaseArchetypeDef` (`0x82D6FC83`), `CDistantLODLight` (`0x793441F4`), `CBlockDesc` (`0xB7206E4A`), `CLightAttrDef` (`0xF54B227B`), `CDispatchData` (`0x17A69589`), `CTuningFile` (`0xA89B70F0`), `CAIConditionIsDead` (`0x90DFD06A`), `Name` (`0xACEC22BE`), `Flags` (`0x4B621302`), and `CPED_CONFIG_FLAG_IsSitting` (`0xD67E8906`).
+  - Mixed-case `LSCH`/`LENM` schema identifiers in `data.rpf` and `levels.rpf` never match lowercase JOAAT (e.g., `CMapData` hashes to `0x62CAD9F0` lowercase vs. `0xD3593FA6` literal), whereas case-sensitive JOAAT resolves `CMapData` (`0xD3593FA6`), `CMapTypes` (`0xD98BB561`), `CBaseArchetypeDef` (`0x82D6FC83`), `CDistantLODLight` (`0x793441F4`), `CBlockDesc` (`0xB7206E4A`), `CLightAttrDef` (`0xF54B227B`), `CDispatchData` (`0x17A69589`), `CTuningFile` (`0xA89B70F0`), `CAIConditionIsDead` (`0x90DFD06A`), `Name` (`0xACEC22BE`), `Flags` (`0x4B621302`), and `CPED_CONFIG_FLAG_IsSitting` (`0xD67E8906`).
 
 ### 1.2 Proof of 64-bit `atHash64` (`MurmurHash3_x64_128` Low Lane `h1`)
 
-Cross-matching `CBaseArchetypeDef` (`0x82D6FC83`) 32-bit `name` (`+0x078`) against `.#dr` drawable names in `shared_minigame000.rpf` yielded 1,041 ground-truth `(plaintext, h32, h64)` pairs. Testing against standard 64-bit hashes (FNV-1a, FNV-1, CityHash64, SpookyHash V2, xxHash64, MurmurHash64A, lookup3 `hashlittle2`, CRC64, MD5/SHA) produced an exact **12 / 12 (100%)** match on **`MurmurHash3_x64_128(s.lower().encode("utf-8"), seed=0).h1`**:
+Cross-matching `CBaseArchetypeDef` (`0x82D6FC83`) 32-bit `name` (`+0x078`, `5,628` entries / `5,153` unique hashes) against `.#dr` drawable stems (`1,094` unique stems) in `shared_minigame000.rpf` yields **1,082** ground-truth `(plaintext, h32, h64)` pairs. Every matched stem produces an exact **1,082 / 1,082 (100.0%)** match on `CBaseArchetypeDef +0x008` (`ATHASHSTRING64`) via **`MurmurHash3_x64_128(s.lower().encode("utf-8"), seed=0).h1`**:
 
 | Plaintext Identifier | `atStringHash` (32-bit) | `atHash64` (`MurmurHash3_x64_128` `h1`) | Source |
 | :--- | :--- | :--- | :--- |
@@ -40,10 +40,10 @@ Cross-matching `CBaseArchetypeDef` (`0x82D6FC83`) 32-bit `name` (`+0x078`) again
 | `s05_w19_010_hd` | `0xDDCD23BC` | `0xF70C0B6F7C0600B4` | `shared_minigame000.rpf` `CBaseArchetypeDef` |
 | `prop_am_tl_puzzlepiece_01` | `0x201B407B` | `0x65A77182C45D71B5` | `shared_minigame000.rpf` `CBaseArchetypeDef` |
 | `polmav` | `0x1517D4D9` | `0x58FC7079F9A30ABA` | `data.rpf` `0x4F` |
-| `Pulsebike` *(lowercased)* | `0x2E710265` | `0x036FE6FD0A3959A0` | `data.rpf` `0x4F` (proves `.lower()`) |
-| `SN42_APT_1_S2` *(lowercased)* | `0xE4826B9E` | `0x3EB1A609C7E869B0` | `data.rpf` `0x4F` (proves `.lower()`) |
+| `Pulsebike` *(lowercased)* | `0x0535315E` | `0x036FE6FD0A3959A0` | `data.rpf` `0x4F` (proves `.lower()`) |
+| `SN42_APT_1_S2` *(lowercased)* | `0x9F44163A` | `0x3EB1A609C7E869B0` | `data.rpf` `0x4F` (proves `.lower()`) |
 
-Across all `data.rpf` `0x4F` fields, `MurmurHash3_x64_128(s.lower(), 0).h1` resolved **783 / 8,255 (9.5%)** unique 64-bit hashes (vs. only lowercase-only subset matching literal case, confirming lowercase normalization).
+Across all `data.rpf` `0x4F` fields, `MurmurHash3_x64_128(s.lower(), 0).h1` resolves **785 / 8,255 (9.5%)** unique 64-bit hashes (confirming lowercase normalization on mixed-case identifiers like `Pulsebike` and `SN42_APT_1_S2`).
 
 ---
 
@@ -51,7 +51,7 @@ Across all `data.rpf` `0x4F` fields, `MurmurHash3_x64_128(s.lower(), 0).h1` reso
 
 ### 2.1 Dynamic Harvester (`tools/hash_resolver.py harvest`)
 
-No copyrighted string dumps are stored in this repository. Running `harvest` dynamically extracts **139,198 unique strings** (`139,196` `atLiteralStringHash`, `138,130` `atStringHash`, `138,122` 29-bit AWC IDs, `138,132` `atHash64`) into `D:\GTA6-work\hash_resolver\gta6_hash_cache.json` (the `--cache` default; `--no-cache` keeps everything in memory):
+No copyrighted string dumps are stored in this repository. Running a full (non-`--fast`) `harvest` dynamically extracts **245,775 unique strings** across **11 sources** (`245,769` `atLiteralStringHash`, `235,965` `atStringHash`, `235,916` 29-bit AWC IDs, `235,979` `atHash64`) into `D:\GTA6-work\hash_resolver\gta6_hash_cache.json` (`4,035,242` B, ~3.85 MiB; the `--cache` default, while `--no-cache` keeps everything in memory):
 
 | Harvest Source | Unique Strings Added | Extraction Method |
 | :--- | ---: | :--- |
@@ -65,20 +65,23 @@ No copyrighted string dumps are stored in this repository. Running `harvest` dyn
 | `anim:anim.rpf` | 1,199 | Sampled `crClipDictionary` paths & `@`-split tokens |
 | `drawables:levels.rpf` | 374 | Sampled `.#dr`/`.#dd`/`.#ft`/`.#bn`/`.#td` names + stems |
 | `drawables:shared_minigame000.rpf` | 112 | Sampled `.#dr`/`.#dd`/`.#ft` names + stems |
-| **Total** | **139,198** | Cached outside the repo in `D:\GTA6-work\hash_resolver\` only |
+| `exe_rdata:game_scarlett_master.exe` | 106,577 | PE32+ `.rdata` ASCII identifier tokens (`exe_inspect.harvest_exe_identifiers`) |
+| **Total (11 sources)** | **245,775** | Cached outside the repo in `D:\GTA6-work\hash_resolver\` (`4,035,242` B) |
 
 ### 2.2 Resolution Hit Rates Across Archives
 
+Measured with the full 11-source (`245,775`-string) harvest cache:
+
 | Target Archive | Format / Scope | Structs (`LSCH`) | Members (`LSCH`) | Enums (`LENM`) | Enum Values (`LENM`) | 32-bit Values (`0x4A`/`0x4D`/Names) | 64-bit Values (`0x4F`) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`data.rpf`** | 2,215 `PSIN` PSOs (218 roots) | 85 / 3,932 (2.2%) | 535 / 14,179 (3.8%) | 1 / 794 (0.1%) | 561 / 17,702 (3.2%) | 2,590 / 103,136 (2.5%) | **783 / 8,255 (9.5%)** |
-| **`levels.rpf`** | 99 sampled `0DRP` (80 regions) | **20 / 99 (20.2%)** | **119 / 504 (23.6%)** | 1 / 27 (3.7%) | 27 / 404 (6.7%) | 90 / 17,159 (0.5%) | 25 / 6,573 (0.4%) |
-| **`script.rpf` Nested #0** | 2.70 MB Object Graph (30,683 objs) | — | — | — | — | **280 / 483 (58.0%)** top names; 8 / 1,444 array keys | — |
-| **`script.rpf` Nested #1** | 100 / 1,012 `PSIN` PSOs (`0xDE396FE2`) | 0 / 4 (0.0%) | 2 / 19 (10.5%) | 0 / 1 (0.0%) | 0 / 6 (0.0%) | — | — |
-| **`story000_script.rpf` Nested #2** | 50 / 2,309 `PSIN` PSOs (`0xF4FC446B`) | 0 / 38 (0.0%) | **30 / 181 (16.6%)** | 0 / 15 (0.0%) | **19 / 113 (16.8%)** | — | — |
-| **`audio.rpf`** | 7 sampled AWC (`ADAT` v1, 20 regions) | — | — | — | — | 0 / 4,516 29-bit `stream_id` (0.0%); 0 / 14 `extra_hash` | — |
+| **`data.rpf`** | 2,215 `PSIN` PSOs (218 roots) | 87 / 3,932 (2.2%) | 632 / 14,179 (4.5%) | 1 / 794 (0.1%) | 619 / 17,702 (3.5%) | 2,704 / 103,136 (2.6%) | **785 / 8,255 (9.5%)** |
+| **`levels.rpf`** | 99 sampled `0DRP` (80 regions) | **20 / 99 (20.2%)** | **133 / 504 (26.4%)** | 1 / 27 (3.7%) | 28 / 404 (6.9%) | 114 / 17,159 (0.7%) | 25 / 6,573 (0.4%) |
+| **`script.rpf` Nested #0** | 2.70 MB Object Graph (30,683 objs) | — | — | — | — | **280 / 483 (58.0%)** top names; 10 / 1,444 (0.7%) array keys | — |
+| **`script.rpf` Nested #1** | 100 / 1,012 `PSIN` PSOs (`0xDE396FE2`) | 0 / 4 (0.0%) | **5 / 19 (26.3%)** | 0 / 1 (0.0%) | 0 / 6 (0.0%) | — | — |
+| **`story000_script.rpf` Nested #2** | 50 / 2,309 `PSIN` PSOs (`0xF4FC446B`) | 0 / 38 (0.0%) | **30 / 181 (16.6%)** | 0 / 15 (0.0%) | **25 / 113 (22.1%)** | — | — |
+| **`audio.rpf`** | 7 sampled AWC (`ADAT` v1, 20 regions) | — | — | — | — | 1 / 4,516 29-bit `stream_id` (0.0%)*; 0 / 14 `extra_hash` | — |
 
-> **Note on `audio.rpf` AWC IDs:** While 7 of 10 AWC chunk tags (`0x55` `data`, `0xA3` `seektable`, `0x36` `peak`, `0xBD` `markers`, `0x48` `streamformat`, `0x5A` `granulargrains`, `0xD9` `granularloops`) are verified `atStringHash(name) & 0xFF` (with `0x76` `format`, `0x5C` `animation_rsc8`, `0xB2` `loudness` using fixed legacy tag IDs), AWC 29-bit `stream_id` values have 0.0% overlap with XML/drawable/texture identifiers because speech and SFX wave names live in RAGE audio metadata containers rather than XML/level assets.
+> *\*Note on `audio.rpf` AWC IDs:* While 7 of 10 AWC chunk tags (`0x55` `data`, `0xA3` `seektable`, `0x36` `peak`, `0xBD` `markers`, `0x48` `streamformat`, `0x5A` `granulargrains`, `0xD9` `granularloops`) are verified `atStringHash(name) & 0xFF` (with `0x76` `format`, `0x5C` `animation_rsc8`, `0xB2` `loudness` using fixed legacy tag IDs), AWC 29-bit `stream_id` values have essentially 0% real overlap with XML/drawable/texture/`.rdata` identifiers because speech and SFX wave names live in RAGE audio metadata containers. The single hit (`0x183377D2 -> UrC`) is a random 29-bit collision (`4,516 * 235,916 / 2^29 ≈ 1.98` expected false positives). Similarly, in `data.rpf` root schemas, short `.rdata` tokens like `0x03C43F68 -> tos` (13x) and `0x68C27E33 -> version` (1x) should be treated as **Hypothesis:** / candidate 32-bit JOAAT collisions unless corroborated by struct members.
 
 > **Note on RAGE 9 `0DRP` Vector/String Type IDs:** Empirical offset spacing in `CMapData` (`streamingExtentsMin` `+0x090` -> `streamingExtentsMax` `+0x0A0` = 16 B) and `CBaseArchetypeDef` (`bbMin` `+0x040` -> `bbMax` `+0x04C` = 12 B) confirms that in RAGE 9 `0DRP`, `type_id = 0x32` is 12-byte `VEC3`, `0x33` is 16-byte SIMD `VEC3V`, `0x34` is 16-byte SIMD `VEC4V`/`QUATV`, and `0x44` is 16-byte `atString` (`{ptr64, u16 len, u16 cap, u32 pad}`).
 
@@ -113,7 +116,7 @@ Root struct **`CMapData`** (`size = 1120` B, `60` members, `78` instances observ
 | `+0x170` | `timeCycleModifiers` | `0xB1D23F56` | `ARRAY_ATARRAY` | — | Local timecycle volumes |
 | `+0x1B0` | `carGenerators` | `0xA64B6C7B` | `ARRAY_ATARRAY` | — | Parked vehicle generators |
 | `+0x1F0` | `LODLightsSOA` | `0x55E93750` | `STRUCT` | `0x87AC4538` (160 B: `direction`, `falloff`, `falloffExponent`, `timeAndStateFlags`, `coneInnerAngle`) | SOA LOD lights |
-| `+0x290` | `DistantLODLightsSOA` | `0x2AC0563F` | `STRUCT` | `CDistantLODLight` (`0x793441F4`, 312 B: `position`, `intensity`, `hash`, `flags`, `category`) | Distant LOD lights |
+| `+0x290` | `DistantLODLightsSOA` | `0x2AC0563F` | `STRUCT` | `CDistantLODLight` (`0x793441F4`, 312 B: `position`, `RGB`, `intensity`, `hash`, `offset`, `lightType`, `flags`, `category`) | Distant LOD lights |
 | `+0x3C8` | `block` | `0x5E62870D` | `STRUCT` | `CBlockDesc` (`0xB7206E4A`, 72 B: `version`, `flags`, `name`, `exportedBy`, `owner`, `time`) | Export metadata block |
 
 #### Placed Entity Structs inside `CMapData` (`0xBA049770`, `368` B; `0x7C475B5D`, `416` B)
@@ -122,7 +125,7 @@ RAGE 9 replaces GTA V's `CEntityDef` (128 B) with expanded 368 B / 416 B entity 
 
 | Offset | Resolved Name | Type | Notes |
 | :--- | :--- | :--- | :--- |
-| `+0x008` | *(guid)* (`0x1B60404D`) | `GUID_REF` | 64-bit global entity ID |
+| `+0x008` | `id` (`0x1B60404D`) | `GUID_REF` | 64-bit global entity ID |
 | `+0x010` | `rotation` | `QUATV` (`0x34`) | 16 B quaternion `(x, y, z, w)` |
 | `+0x020` | *(archetype64)* (`0xC8A7B90A`) | `ATHASHSTRING64` (`ns=0x05`) | 64-bit `MurmurHash3` archetype reference |
 | `+0x028` | `extensions` | `ARRAY_ATARRAY` | Entity extension list |
@@ -143,7 +146,7 @@ RAGE 9 replaces GTA V's `CEntityDef` (128 B) with expanded 368 B / 416 B entity 
 
 ### 3.2 `.ytyp` — `CMapTypes` (`0xD98BB561`, `levels.rpf @ 0x011BBE6000`, `0DRP` `546,816` B)
 
-Root struct **`CMapTypes`** (`size = 80` B, `9` members, `44` total structs / `8` enums in sample):
+Root struct **`CMapTypes`** (`size = 80` B, `9` members, `44` total structs / `8` enums / `39` instances in sample):
 
 | Offset | Resolved Name | Type | Notes |
 | :--- | :--- | :--- | :--- |
@@ -177,7 +180,7 @@ Root struct **`CMapTypes`** (`size = 80` B, `9` members, `44` total structs / `8
 | `+0x088` | `assetName` | `ATFINALHASHSTRING` | — | 32-bit asset name hash |
 | `+0x090` | `extensions` | `ARRAY_ATARRAY` | — | `CExtensionDefLightEffect` (`0x27922C43`), `CExtensionDefWindDisturbance` (`0x21EDBC73`), `CLightAttrDef` (`0xF54B227B`, 672 B, 107 members) |
 | `+0x0A0` | `guid` | `U64` | — | 64-bit archetype GUID |
-| `+0x0A8` | *(guidRef)* (`0x1B60404D`) | `GUID_REF` | — | Global ID reference |
+| `+0x0A8` | `id` (`0x1B60404D`) | `GUID_REF` | — | Global ID reference |
 
 ---
 
@@ -199,30 +202,30 @@ Root `0xC182020B` (`199` structs, `34` enums, `120` blocks) is the largest PSO i
 
 | Root Hash | Resolved Name / Subsystem | Count | Max Size | Structs / Enums | Highlights / Resolved Identifiers |
 | :--- | :--- | ---: | ---: | :---: | :--- |
-| `0x956E57D0` | **`Witnesses__Informations`** | 1 | 124,528 B | 18 / 1 | **68 / 92 (73.9%)** members resolved |
-| `0x17A69589` | **`CDispatchData`** (`@ 0x1AF3D000`) | 1 | 397,640 B | 69 / 15 | **103 / 345 (29.9%)** members, 9/63 structs, 13/117 enum values (`CombatInfo`, `MinDistance`, etc.) |
-| `0xA89B70F0` | **`CTuningFile`** | 5 | 12,824 B | 15 / 2 | Gameplay tuning overrides |
-| `0x7402A4EC` | **`CAmbientModelSets`** | 3 | 15,224 B | 5 / 0 | 5/9 members resolved; ambient ped/prop model sets |
-| `0x0F271702` | **`CExplosionInfoManager`** | 1 | 16,744 B | 2 / 2 | Explosion tag tuning table |
-| `0xF54B227B` | **`CLightAttrDef`** | 1 | 2,792 B | 3 / 0 | Standalone light attribute definition |
-| `0x49869527` | AI / Combat Behavior (`@ 0x1B1BB000`) | 1 | 1,863,240 B | 497 / 95 | `CAIConditionAnd`, `CAIConditionOr`, `CAIConditionNot`, `CAIConditionIsOnMount`, `CAIConditionIsInWater`, `CAIConditionDistanceBetweenEntities`, `CombatIntent`, `CanFightArmedPedsWhenNotArmed`, `Personality` |
-| `0x90BA59AF` | Ped Personality / Combat (`@ 0x1B871000`) | 1 | 674,128 B | 112 / 22 | `Affluence`, `BehaviorFlags`, `Behaviours`, `CombatInfo`, `Damage`, `EmotionalPreset`, `Personality`, `RelationshipGroup` |
-| `0x71D3ED59` | Camera / Cutscene (`@ 0x00633000`) | 205 | 168,076 B | 55 / — | `Fov`, `NearClip`, `MinDistance`, `MaxDistance`, `InterpolationType` |
-| `0xBE026D8A` | Ped Damage / Bleedout (`@ 0x1AA07000`) | 1 | 471,920 B | 25 / 5 | `BleedoutType`, `CriticalChance`, `Profiles`, `Overrides` |
-| `0x5D09873F` | Decals / Visuals (`@ 0x1C33F000`) | 1 | 595,480 B | 33 / 26 | `Alpha`, `Angle`, `Color`, `Distance`, `Ratio`, `Rotation`, `Spread`, `Strength`, `Texture` |
+| `0x956E57D0` | **`Witnesses__Informations`** (`@ 0x1AD05000`) | 1 | 124,528 B | 18 / 1 | **77 / 92 (83.7%)** members resolved |
+| `0x17A69589` | **`CDispatchData`** (`@ 0x1AF3D000`) | 1 | 397,640 B | 69 / 15 | **104 / 345 (30.1%)** members, 9/63 structs, 16/117 enum values (`CombatInfo`, `MinDistance`, etc.) |
+| `0xA89B70F0` | **`CTuningFile`** (`@ 0x1C256000` max) | 5 | 12,824 B | 15 / 2 | Gameplay tuning overrides |
+| `0x7402A4EC` | **`CAmbientModelSets`** (`@ 0x1AB49000` max) | 3 | 15,224 B | 5 / 0 | 5/9 members resolved; ambient ped/prop model sets |
+| `0x0F271702` | **`CExplosionInfoManager`** (`@ 0x1B806000`) | 1 | 16,744 B | 2 / 2 | Explosion tag tuning table |
+| `0xF54B227B` | **`CLightAttrDef`** (`@ 0x1B35B000`) | 1 | 2,792 B | 3 / 0 | Standalone light attribute definition (`21/106` members) |
+| `0x49869527` | AI / Combat Behavior (`@ 0x1B1BB000`) | 1 | 1,863,240 B | 497 / 95 | `54/488` structs, `673/1,721 (39.1%)` members (`CAIConditionAnd`, `CAIConditionOr`, `CAIConditionNot`, `CAIConditionIsOnMount`, `CAIConditionIsInWater`, `CAIConditionDistanceBetweenEntities`, `CombatIntent`, `CanFightArmedPedsWhenNotArmed`, `Personality`) |
+| `0x90BA59AF` | Ped Personality / Combat (`@ 0x1B871000`) | 1 | 674,128 B | 112 / 22 | `94/414 (22.7%)` members, `85/357 (23.8%)` enum vals (`Affluence`, `BehaviorFlags`, `Behaviours`, `CombatInfo`, `Damage`, `EmotionalPreset`, `Personality`, `RelationshipGroup`) |
+| `0x71D3ED59` | Camera / Cutscene (`@ 0x00633000`) | 205 | 168,076 B | 55 / 13 | `48/1,250` members (`Fov`, `NearClip`, `MinDistance`, `MaxDistance`, `InterpolationType`) |
+| `0xBE026D8A` | Ped Damage / Bleedout (`@ 0x1AA07000`) | 1 | 471,920 B | 25 / 5 | `34/187 (18.2%)` members (`BleedoutType`, `CriticalChance`, `Profiles`, `Overrides`) |
+| `0x5D09873F` | Decals / Visuals (`@ 0x1C33F000`) | 1 | 595,480 B | 33 / 26 | `37/122 (30.3%)` members (`Alpha`, `Angle`, `Color`, `Distance`, `Ratio`, `Rotation`, `Spread`, `Strength`, `Texture`) |
 
 ---
 
 ### 3.5 Script Metadata (`script.rpf` & `story000_script.rpf`)
 
 1. **`script.rpf` Nested #0 — 2.70 MB Binary Object Graph (`30,683` objects, `483` top-level entries):**
-   - **280 / 483 (58.0%)** top-level `name_hash` entries resolve via lowercase `atStringHash` to **vehicle model names** (e.g., `vigero3`, `coquette`, `elegy`, `dominator`, `cheetah2`, `pulsebike`, `hermes`, `chino`, `tempesta`, `baller2`, `bandito`, `duster2`, `tiptruck`, `granger3600lx`, `bison1800`, `carbonrs`, `flatdeck`, `phantom3`), and array keys resolve to skeleton bones (`SKEL_L_FOOT`, `SKEL_R_FOOT`, `SKEL_L_CALF`, `SKEL_R_CALF`) and aircraft (`jet`, `jet2`, `mammatus`, `dodo`).
+   - **280 / 483 (58.0%)** top-level `name_hash` entries resolve via lowercase `atStringHash` to **vehicle model names** (e.g., `vigero3`, `coquette`, `elegy`, `dominator`, `cheetah2`, `pulsebike`, `hermes`, `chino`, `tempesta`, `baller2`, `bandito`, `duster2`, `tiptruck`, `granger3600lx`, `bison1800`, `carbonrs`, `flatdeck`, `phantom3`), and **10 / 1,444 (0.7%)** array keys resolve to skeleton bones (`SKEL_L_FOOT`, `SKEL_R_FOOT`, `SKEL_L_CALF`, `SKEL_R_CALF`, `SKEL_L_HAND`, `SKEL_R_HAND`) and aircraft (`jet`, `jet2`, `mammatus`, `dodo`).
    - This identifies the 2.70 MB binary object graph as a **compiled vehicle/entity script metadata catalog**.
 2. **`script.rpf` Nested #1 — `1,012` Script PSOs (`root = 0xDE396FE2`):**
-   - Compact 3-struct / 1-enum schema (`80` B root + two `16` B child structs with `name` and `parentIndex`).
+   - Compact 4-struct / 1-enum schema with **5 / 19 (26.3%)** members resolved (`attributes`, `childIndex`, `contentType`, `name`, `parentIndex`).
 3. **`story000_script.rpf` Nested #2 — `2,309` Mission/Story Script PSOs (`root = 0xF4FC446B`):**
    - 38-struct / 15-enum schema using Swiss-table `MAP_ATFLATHASHMAP` (`0x00000100..0x00000105` with `Key`/`Item` pairs).
-   - **30 / 181 (16.6%)** members resolved (`Name`, `Version`, `Components`, `Config`, `Entries`, `Flags`, `Guid`, `Heading`, `Id`, `ModelNames`, `Offset`, `Ped`, `Personality`, `Position`, `Radius`, `RelationshipGroup`, `Role`, `Rotation`, `Animation`, `Type`) and **19 / 113 (16.8%)** enum values (`Default`, `DEFAULT`, `V2`, etc.) — confirming these are **per-mission entity/ped/scene spawn & choreography descriptors**.
+   - **30 / 181 (16.6%)** members resolved (`Animation`, `Components`, `Config`, `Entries`, `Flags`, `Guid`, `Heading`, `Id`, `Item`, `Key`, `ModelNames`, `Name`, `Offset`, `Ped`, `Personality`, `Position`, `Radius`, `RelationshipGroup`, `Role`, `Rotation`) and **25 / 113 (22.1%)** enum values (`Default`, `DEFAULT`, `V2`, etc.) — confirming these are **per-mission entity/ped/scene spawn & choreography descriptors**.
 
 ---
 
@@ -231,22 +234,71 @@ Root `0xC182020B` (`199` structs, `34` enums, `120` blocks) is the largest PSO i
 ```powershell
 # 1. Harvest plaintext identifiers from --game-dir (default: env GTA6_DIR, else D:\Games\GTA6)
 #    into D:\GTA6-work\hash_resolver\gta6_hash_cache.json (override with --cache PATH)
-python tools/hash_resolver.py harvest
+python -B tools/hash_resolver.py harvest
 
 # 2. Compute all RAGE 9 hashes for arbitrary strings or reverse-lookup hex hashes
-python tools/hash_resolver.py lookup CMapData CMapTypes tl_shield_03 polmav data
-python tools/hash_resolver.py lookup 0xD3593FA6 0xD98BB561 0x58FC7079F9A30ABA 0x1635C007
+python -B tools/hash_resolver.py lookup CMapData CMapTypes tl_shield_03 polmav data
+python -B tools/hash_resolver.py lookup 0xD3593FA6 0xD98BB561 0x58FC7079F9A30ABA 0x1635C007
 
 # 3. Resolve PSO / 0DRP hashes across archives or dump a specific offset's resolved schema
-python tools/hash_resolver.py resolve-pso d:\Games\GTA6\data.rpf
-python tools/hash_resolver.py resolve-pso d:\Games\GTA6\levels.rpf --sample-regions 80
-python tools/hash_resolver.py resolve-pso d:\Games\GTA6\levels.rpf --offset 0x86C1EA000 --dump-schema --limit 15
-python tools/hash_resolver.py resolve-pso d:\Games\GTA6\data.rpf --offset 0x1C35B000 --dump-schema --limit 10
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\levels.rpf --sample-regions 80
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\levels.rpf --offset 0x86C1EA000 --dump-schema --limit 15
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1C35B000 --dump-schema --limit 10
 
 # 4. Resolve AWC (ADAT) stream IDs and chunk tags in audio.rpf
-python tools/hash_resolver.py resolve-awc d:\Games\GTA6\audio.rpf --sample-regions 20
+python -B tools/hash_resolver.py resolve-awc D:\Games\GTA6\audio.rpf --sample-regions 20
 
 # 5. Resolve hashes in script.rpf object graph and script PSOs
-python tools/hash_resolver.py resolve-script d:\Games\GTA6\script.rpf
-python tools/hash_resolver.py resolve-script d:\Games\GTA6\pack\story000\story000_script.rpf --limit 50
+python -B tools/hash_resolver.py resolve-script D:\Games\GTA6\script.rpf
+python -B tools/hash_resolver.py resolve-script D:\Games\GTA6\pack\story000\story000_script.rpf --limit 50
 ```
+
+---
+
+## 5. Verification
+
+Every count, match rate, and schema offset in this document is reproducible from the repo root against `D:\Games\GTA6` (cache written under `D:\GTA6-work\hash_resolver\gta6_hash_cache.json`, or pass `--cache D:\GTA6-work\...\gta6_hash_cache.json`):
+
+```powershell
+# V1. Full 11-source harvest (§2.1: 245,775 unique strings, 4,035,242 B cache)
+python -B tools/hash_resolver.py harvest
+
+# V2. Verify 32-bit atStringHash / atLiteralStringHash & 64-bit atHash64 (§1.1, §1.2)
+python -B tools/hash_resolver.py lookup CMapData CMapTypes tl_shield_03 polmav data Pulsebike SN42_APT_1_S2 a_tj_dc_bossroom_pipes_int_02 td_resi_balcony_cage s05_w19_010_hd prop_am_tl_puzzlepiece_01
+python -B tools/hash_resolver.py lookup 0xD3593FA6 0xD98BB561 0x58FC7079F9A30ABA 0x1635C007
+
+# V3. Verify YTD (7/7) and YCD clip dict name (§1.1)
+python -B tools/ytd_scan.py D:\Games\GTA6\textures.rpf --limit 1 --max-mb 1
+python -B tools/anim_inspect.py clip D:\Games\GTA6\anim.rpf --offset 0x05BF3F000 --limit 1
+
+# V4. Verify shared_minigame000.rpf 1,082/1,082 atHash64 cross-match (§1.1, §1.2)
+python -B -c "import sys, struct, zlib, re; sys.path.insert(0, 'tools'); import hash_resolver as hr; path = r'D:\Games\GTA6\pack\shared_minigame000\shared_minigame000.rpf'; data = open(path, 'rb').read(); dr = set(); arch = {}; f2 = open(path, 'rb'); [([dr.update(m.decode('ascii') for m in re.findall(rb'([a-zA-Z0-9_-]{3,72})\.#dr\x00', v)), (lambda fv: [arch.update({struct.unpack_from('<I', fv, doff+i*sd.size+0x78)[0]: struct.unpack_from('<Q', fv, doff+i*sd.size+0x08)[0] for i in range(bsz//sd.size)}) for sd in (hr.parse_0drp_schema(fv) or {}).get('structs', []) if sd.name_hash == 0x82D6FC83 and sd.size > 0 for _b, bsh, bsz, doff in (hr.parse_0drp_schema(fv) or {}).get('instances', []) if bsh == 0x82D6FC83 and 0 <= doff and doff+bsz <= len(fv)] if fv else None)(hr.read_0drp_virtual(f2, off)) if len(v) >= 0x50 and v[0x10:0x14] == b'0DRP' else None]) for off in range(0, len(data)-32, 0x1000) if data[off:off+16] == b'\x00'*16 and data[off+16:off+18] == b'\x78\xda' for v in [zlib.decompressobj().decompress(data[off+16:off+16+131072])]]; m32 = [s for s in dr if hr.joaat_lower(s) in arch]; m64 = [s for s in m32 if hr.at_hash64(s) == arch[hr.joaat_lower(s)]]; print(f'dr_stems={len(dr)}, unique_arch32={len(arch)}, m32={len(m32)}, m64={len(m64)}')"
+
+# V5. Verify archive-wide resolution hit rates (§2.2)
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\levels.rpf --sample-regions 80
+python -B tools/hash_resolver.py resolve-awc D:\Games\GTA6\audio.rpf --sample-regions 20
+python -B tools/hash_resolver.py resolve-script D:\Games\GTA6\script.rpf
+python -B tools/hash_resolver.py resolve-script D:\Games\GTA6\pack\story000\story000_script.rpf --limit 50
+
+# V6. Verify individual schema dumps (§3.1–§3.4)
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\levels.rpf --offset 0x86C1EA000 --dump-schema --limit 15
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\levels.rpf --offset 0x11BBE6000 --dump-schema --limit 5
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1C35B000
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1AF3D000
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1B1BB000
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1B871000
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x00633000
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1AA07000
+python -B tools/hash_resolver.py resolve-pso D:\Games\GTA6\data.rpf --offset 0x1C33F000
+```
+
+---
+
+## 6. Open Questions
+
+1. **Unresolved `LSCH`/`LENM` schema identifiers (`95.5%` of `data.rpf` members, `97.8%` of `data.rpf` structs):** RAGE 9 strips most C++ PSO reflection strings from retail builds (**Hypothesis:** `-fno-rtti`, see [executable_scarlett.md](executable_scarlett.md) §6; `LSCH` stores only 32-bit `atLiteralStringHash`). Expanding resolution further requires harvesting additional structured vocabularies (e.g., `PRD0` localization/audio metadata keys or GTA V/RDR2 parCodeGen symbol dictionaries).
+2. **AWC 29-bit `stream_id` and `audio.rpf` wave names:** Current harvest sources do not include RAGE audio metadata (`.dat166`/`.dat581`) wave/speech names, leaving AWC `stream_id` resolution at effectively `0%` (1 random 29-bit collision in 4,516 IDs).
+3. **Unresolved `ATHASHSTRING64` namespaces (`ns=0x02..0x0F`):** While `ns=0x05` (`CBaseArchetypeDef +0x008`) is verified 100% (`1,082/1,082`) as `atHash64(drawable_stem)`, the exact plaintext naming conventions for `ns=0x02` (`.ytd`), `ns=0x03`, `ns=0x06`, `ns=0x07`, and `ns=0x0F` (`CMapData +0x010..+0x048`) need systematic cross-archive verification.
+4. **32-bit JOAAT false positives from `.rdata`:** Adding `106,577` short/generic `.rdata` tokens introduces occasional 32-bit JOAAT collisions on `LSCH` roots (e.g., `0x03C43F68 -> tos`, `0x68C27E33 -> version`). Filtering or confidence-scoring short lowercase tokens when resolving `LSCH` struct names (which are conventionally PascalCase C++ types) would reduce noise.

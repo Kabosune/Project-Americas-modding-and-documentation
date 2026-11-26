@@ -3,7 +3,7 @@
 RAGE 9 (GTA VI) Hash Harvester & Resolver.
 
 Implements and verifies the three RAGE 9 string hash functions empirically confirmed
-against GTA VI RPF9 archives (no executables or DLLs touched):
+against GTA VI RPF9 archives (plus read-only .rdata string harvesting from game_scarlett_master.exe):
   1. 32-bit atStringHash        : Case-insensitive (lowercase) Jenkins One-At-A-Time (JOAAT)
                                   Used for runtime asset/texture/clip/archetype/vehicle/AWC names
                                   (0x4A ATFINALHASHSTRING, 0x4D ATHASHSTRING32, YTD, YCD, AWC 29-bit).

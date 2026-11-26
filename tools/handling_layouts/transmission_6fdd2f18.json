@@ -1,0 +1,198 @@
+{
+  "format": 1,
+  "component": "Transmission",
+  "struct_hash": "0x6FDD2F18",
+  "size": 248,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T052: label is a Hypothesis (clutch / gearbox / shift parameters). vehicle_frag_analyzer.py calls it CarDynamics",
+  "fields": {
+    "0x151369AA": {
+      "offset": "0x08",
+      "name": "fDrivetrainInputInertia",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); pair with +0x0C; 0 in every record"
+    },
+    "0x4DE6B6A5": {
+      "offset": "0x0C",
+      "name": "fDrivetrainOutputInertia",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0 in every record"
+    },
+    "0x44FEBC76": {
+      "offset": "0x10",
+      "name": "nEngineCouplingType",
+      "type": "ENUM32",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); enum 0x49A24172 Fixed/FrictionClutch/DualClutch/TorqueConverter"
+    },
+    "0x6F4437AB": {
+      "offset": "0x14",
+      "name": "fFrictionClutchSlipStrength",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); pair with +0x18 (stick > slip)"
+    },
+    "0x50FEE6C4": {
+      "offset": "0x18",
+      "name": "fFrictionClutchStickStrength",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence)"
+    },
+    "0xCDB4D0B9": {
+      "offset": "0x24",
+      "name": "fClutchSpeedSlow",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); pair with +0x28"
+    },
+    "0x0D90486E": {
+      "offset": "0x28",
+      "name": "fClutchSpeedFast",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); Spearman -0.56 vs accelZeroSixty"
+    },
+    "0x90B105F5": {
+      "offset": "0x2C",
+      "name": "fClutchDelay",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017)"
+    },
+    "0x33C2204F": {
+      "offset": "0x38",
+      "name": "fClutchSlipRatioMax",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); medium"
+    },
+    "0x94F73490": {
+      "offset": "0x40",
+      "name": "fAbsAxleVelocityThreshold",
+      "type": "FLOAT",
+      "status": "hypothesis",
+      "note": "hash matches (probe d3) but single deep hit; 0 on boats/bicycles/wheelchair, else 0.45-0.9"
+    },
+    "0xE3474432": {
+      "offset": "0x4C",
+      "name": "fDownShiftGearBias",
+      "type": "FLOAT",
+      "status": "hypothesis",
+      "note": "hash matches (probe d3) but single deep hit; -1 on the same 30 boats/bicycles, else 0"
+    },
+    "0xDFFF1519": {
+      "offset": "0x80",
+      "name": "fShiftDelay",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 0 except one record"
+    },
+    "0x70AC2122": {
+      "offset": "0x84",
+      "name": "fUpShiftDelay",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); Spearman +0.60 vs accelZeroSixty"
+    },
+    "0x2247B8D5": {
+      "offset": "0x88",
+      "name": "fDownShiftDelay",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence)"
+    },
+    "0x3AEF1384": {
+      "offset": "0x98",
+      "name": "fOffThrottleTransmission",
+      "type": "FLOAT",
+      "status": "hypothesis",
+      "note": "hash matches (probe d3), single deep hit; 0 only on 4 bicycles (freewheel), else 1"
+    },
+    "0xB52D7A76": {
+      "offset": "0x9C",
+      "name": "fGearboxMaxSpeed",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); Spearman +0.93 vs topSpeed"
+    },
+    "0x5C9AB192": {
+      "offset": "0xA0",
+      "name": "fReverseThrottleMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence)"
+    },
+    "0x156E7A10": {
+      "offset": "0xA4",
+      "name": "fSpeedLimiter",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); -1 (off) in every record"
+    },
+    "0x589D4EDB": {
+      "offset": "0xA8",
+      "name": "fReverseSpeedLimiter",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); -1 in every record"
+    },
+    "0xE2971AA2": {
+      "offset": "0xAC",
+      "name": "fDriveBiasFront",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T051; 0 in every record"
+    },
+    "0xB6E58AD2": {
+      "offset": "0xB0",
+      "name": "fDriveBiasRear",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); 0 in every record"
+    },
+    "0xF9CE2EE8": {
+      "offset": "0xB5",
+      "name": "bElectric",
+      "type": "BOOL",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); Caddy, caddy2, mobilityscooter, neon, Raiden, vivanite, eboost, 0x42BD8F69"
+    },
+    "0x15ADD5EF": {
+      "offset": "0xB8",
+      "name": "fGearRatios",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T051; [reverse, 1st..top]"
+    },
+    "0xD752DF18": {
+      "offset": "0xD8",
+      "name": "fFinalDriveRatio",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); -1 (derived) in every record"
+    },
+    "0x4B621302": {
+      "offset": "0xF0",
+      "name": "Flags",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "hash_resolver; enum 0xEAC85FA2 (HF_CVT, HF_NO_REVERSE)"
+    }
+  },
+  "enums": {
+    "0xEAC85FA2": {
+      "1": "HF_CVT",
+      "4": "HF_NO_REVERSE"
+    },
+    "0x49A24172": {
+      "0": "Fixed",
+      "1": "FrictionClutch",
+      "2": "DualClutch",
+      "3": "TorqueConverter"
+    }
+  }
+}

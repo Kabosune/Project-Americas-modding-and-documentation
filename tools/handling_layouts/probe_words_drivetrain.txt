@@ -1,0 +1,13 @@
+# Extra probe words for the drivetrain / transmission components (T052).
+# Compound tokens taken from coherent hash-matched families, so that 3-word names
+# around them stay at --depth 3. Use: handling_inspect.py probe --words <this file>
+SteeringWheel FrictionClutch Clutch Stick Slip TyreHeat TyreTemp TyreWear TyreGrip TyreLoad Wheelie Stoppie
+Diff Differential Ramp Preload GearBias Gearbox Gear Gears Shift UpShift DownShift Kickdown Rev RevLimiter
+Limiter SpeedLimiter Driveline Drivetrain Axle AxleVelocity Engine EngineBraking EngineBrake Brake HandBrake ABS
+Abs TCS TractionControl Launch LaunchControl Burnout Drift Handling Grip Slide Return Turn Centre Centering
+Visual Anim Animation Input Output Counter Countersteer Steer SteerAngle SteeringLock SteeringAngle Lock
+Torque TorqueCurve Power Rpm RPM Idle Redline Stall Electric Motor Regen Battery Air InAir Water Wet Rain
+Road OffRoad Surface Bump Bumps Kerb Snow Mud Sand Ice Gravel Grass Dirt Tarmac Ground Contact Load
+Pressure Peak Sliding Optimum Optimal Heat Cool Cooling Temperature Wear Rate Scale Mult Bias Strength
+SlipRatio ClutchSlip Axles Wheels Wheel
+Fixed Dual DualClutch Torque TorqueConverter Converter Coupling Fluid Type Kind Mode ClutchType CouplingType TransmissionType GearboxType

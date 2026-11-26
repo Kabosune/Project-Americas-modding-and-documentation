@@ -1,0 +1,82 @@
+{
+  "format": 1,
+  "component": "TyreData",
+  "struct_hash": "0xCCF2259C",
+  "size": 52,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T052: element of DrivetrainTraction.WheelTyreData (+0x1F8). Members are unprefixed (TyreName, Axles, TyrePressure)",
+  "fields": {
+    "0x48E2ED21": {
+      "offset": "0x00",
+      "name": "TyreName",
+      "type": "ATFINALHASHSTRING",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); values resolve to tyre names (AverageA, Track1A, AllTerrain2C, ...)"
+    },
+    "0x9534DE4A": {
+      "offset": "0x04",
+      "name": "Axles",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); enum 0xFF757183 FrontAxle/MiddleAxle/RearAxle/AllAxles"
+    },
+    "0xA183F24F": {
+      "offset": "0x08",
+      "name": "TyrePressure",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 --any-prefix (expected chance 0.18); 30 in every element (psi-like)"
+    },
+    "0x5F013C8A": {
+      "offset": "0x1C",
+      "name": "fTractionPeak",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017)"
+    },
+    "0xE48A2CE8": {
+      "offset": "0x20",
+      "name": "fTractionSliding",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017)"
+    },
+    "0xEEC0C4FA": {
+      "offset": "0x24",
+      "name": "fRoadTractionPeak",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); family of 6 (Road/OffRoad x Peak/Sliding)"
+    },
+    "0x7CE64D35": {
+      "offset": "0x28",
+      "name": "fRoadTractionSliding",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence)"
+    },
+    "0xEFDCB96A": {
+      "offset": "0x2C",
+      "name": "fOffRoadTractionPeak",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence)"
+    },
+    "0x1608DD0E": {
+      "offset": "0x30",
+      "name": "fOffRoadTractionSliding",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence)"
+    }
+  },
+  "enums": {
+    "0xFF757183": {
+      "0": "FrontAxle",
+      "1": "MiddleAxle",
+      "2": "RearAxle",
+      "3": "AllAxles"
+    }
+  }
+}

@@ -110,3 +110,13 @@ Wave 4 was already merged (see above). Reviewed out-of-wave T050, then assigned 
 - **Tests on main after T050:** 20 modules, 152 tests OK.
 - **Queue for later waves (in order):** wave 6 = T045 + T046; wave 7 = T047 (needs T046, same files) + T049 (needs T048). T036 (live snapshots) needs the owner at the keyboard; not scheduled.
 - **Open scope question for the owner:** should `state_scan_diff` get a pointer-chain scanner for heap-resident camera/ped objects (see T046 note)? Not building one unless the owner says yes.
+
+### Wave 5 status + handover agy-lead → claude-lead (2026-11-25)
+The owner handed integration to `claude-lead` (see `ab33e06`). agy-lead stops here: T048 not merged, main not pushed.
+
+- **T044 merged** (`agy-9`). `exe_addrmap.py shared-globals`. Re-ran all 3 `shared-globals` runs (seed 17, 1,000 trials) + `refs 0x052DBAB0`/`refs 0x00809010`/`callers 0x04FC2180`/`callers 0x0324A2x0`: identical to the handoff. 8 seeds: direct `0/7` shared; 1-hop `6` shared (`44/1,000` random sets ≥ 6, `95.6th` pctile). 5 independent seeds: `3` shared (`97/1,000`, inside chance). Narrowest hints `0x098C1380`/`0x098C1390`/`0x08012968` + 4 direct `Camera_Move` globals, all **Hypothesis:** until T036. Scope OK (addresses only). README `exe_addrmap.py` row updated. 157 tests OK.
+- **T048 reassigned** `agy-10` → `claude-27`: the Antigravity run hit its quota before doing any work (empty worktree, removed). claude-27's branch `claude-27/T048` (worktree `C:\dev\gta6-wt\T048`) is in **review, not yet re-verified by an integrator**. Handoff `coord/handoffs/T048.md` has the commands (`verify` takes a few minutes; run one heavy process at a time) and a README row request. Headline claims to check: 15-bit material key (bits 0..14), bit 33 = underwater (`117,491/117,660` water-class tris under navmesh water), material XML first page `0x210000` (2,672 B) not inflatable → no index→name map, `classify_material()` for T049.
+- **Unpushed:** main is ahead of origin with T050 (pushed earlier), T044 merge, board/log commits, and claude-lead's commits. Push after the next merge.
+- **Queue (owner's order):** T045 + T046, then T047 (after T046, same files) + T049 (after T048). Now competing with T051–T058; the owner caps parallel workers at **2** (PC crashes under more), and T051 is already running.
+- **Not scheduled:** T036 (needs the owner at the keyboard).
+- **Open owner question:** pointer-chain scanner for heap-resident camera/ped in `state_scan_diff` — not to be built unless the owner says yes. T044's `0/7` directly shared globals fits the heap-object hypothesis.

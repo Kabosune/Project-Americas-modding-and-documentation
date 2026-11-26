@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "component": "BasePhysics",
+  "struct_hash": "0xB4E0F8B0",
+  "size": 208,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "note": "",
+  "fields": {
+    "0x23762435": {
+      "offset": "0x08",
+      "name": "fMass",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "docs/vehicle_shatter_and_tuning.md s4"
+    },
+    "0x864AAADD": {
+      "offset": "0x0C",
+      "name": "fInitialDragCoeff",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "docs/vehicle_shatter_and_tuning.md s4"
+    },
+    "0x9044A6A6": {
+      "offset": "0x20",
+      "name": "vecCentreOfMassOffset",
+      "type": "VEC3V_ALT",
+      "status": "hypothesis",
+      "note": "doc s4 name; joaat_lit('vecCentreOfMassOffset')=0xCCBC5E7A != schema 0x9044A6A6. Values match the s4 COM column (zion2 (0, 0.015, 0.165))"
+    },
+    "0x95D1533A": {
+      "offset": "0x30",
+      "name": "vecInertiaMultiplier",
+      "type": "VEC3V_ALT",
+      "status": "hypothesis",
+      "note": "doc s4 name; joaat_lit('vecInertiaMultiplier')=0xDAB00B04 != schema 0x95D1533A"
+    },
+    "0x4B621302": {
+      "offset": "0xA0",
+      "name": "Flags",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "docs/vehicle_shatter_and_tuning.md s4; BITSET32 (8 bits), enum 0xC102E9B4"
+    }
+  }
+}

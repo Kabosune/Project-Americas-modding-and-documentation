@@ -1,0 +1,130 @@
+{
+  "format": 1,
+  "component": "BikeHandling",
+  "struct_hash": "0x53C1E998",
+  "size": 168,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "note": "",
+  "fields": {
+    "0x46DDAD83": {
+      "offset": "0x08",
+      "name": "fLeanFwdForceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x9FF86200": {
+      "offset": "0x0C",
+      "name": "fLeanBakForceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xF4E53225": {
+      "offset": "0x14",
+      "name": "fMaxBankAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xE941D209": {
+      "offset": "0x18",
+      "name": "fFullAnimAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xA21A0A1E": {
+      "offset": "0x1C",
+      "name": "fDesLeanReturnFrac",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x01E79443": {
+      "offset": "0x20",
+      "name": "fStickLeanMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x0DC12C55": {
+      "offset": "0x28",
+      "name": "fBrakingStabilityMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1B5A9E6E": {
+      "offset": "0x2C",
+      "name": "fInAirSteerMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xD4A43F45": {
+      "offset": "0x38",
+      "name": "fWheelieBalancePoint",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1CD9A535": {
+      "offset": "0x3C",
+      "name": "fStoppieBalancePoint",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xAEC951D2": {
+      "offset": "0x40",
+      "name": "fWheelieSteerMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1D4441E1": {
+      "offset": "0x48",
+      "name": "fRearBalanceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x02B802A4": {
+      "offset": "0x4C",
+      "name": "fFrontBalanceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x3F8E8152": {
+      "offset": "0x50",
+      "name": "fBikeGroundSideFrictionMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x9CF87F4F": {
+      "offset": "0x54",
+      "name": "fBikeOnStandLeanAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xF0A4A9EE": {
+      "offset": "0x58",
+      "name": "fBikeOnStandSteerAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xAC01844D": {
+      "offset": "0x5C",
+      "name": "fJumpForce",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    }
+  }
+}

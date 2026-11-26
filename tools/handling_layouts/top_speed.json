@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "component": "TopSpeed",
+  "struct_hash": "0x0DA11ED9",
+  "size": 40,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "note": "",
+  "fields": {
+    "0x2F5D6699": {
+      "offset": "0x1C",
+      "name": "fMaxSpeed",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "doc s4 says +0x08; schema puts joaat_lit('fMaxSpeed') at +0x1C. The +0x08 member is 0x8BAEDE6C (unnamed)"
+    }
+  }
+}

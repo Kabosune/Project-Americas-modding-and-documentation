@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "component": "Damage",
+  "struct_hash": "0x7475B8EA",
+  "size": 40,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
+  "note": "",
+  "fields": {
+    "0x453939B1": {
+      "offset": "0x08",
+      "name": "fCollisionDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x58604D22": {
+      "offset": "0x0C",
+      "name": "fWeaponDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x884436A3": {
+      "offset": "0x10",
+      "name": "fDeformationDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x56F69B37": {
+      "offset": "0x14",
+      "name": "fEngineDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x3F4BACD4": {
+      "offset": "0x1C",
+      "name": "fWeaponDamageScaledToVehHealthMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "GTA V handling.meta field name; joaat_lit matches schema member hash (T051 probe)"
+    },
+    "0x4B621302": {
+      "offset": "0x20",
+      "name": "Flags",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    }
+  }
+}

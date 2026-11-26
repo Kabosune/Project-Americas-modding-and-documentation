@@ -120,8 +120,6 @@ Meanwhile, `JointLimitDictStore` (`anim.rpf @ 0x0F9D00000`, `19,168 B`, `10` set
 **Conclusion & Glitch Mechanism:**
 - **Verified:** *GTA VI* (`1.0.2.1`) was designed with **in-vehicle FPV** and **optic-gated first-person ADS** (`~INPUT_ACCURATE_AIM~`), **not** a full GTA V/RDR2-style on-foot first-person mode with dedicated Pause Menu settings and per-clip `FirstPersonCameraWeight` animation authoring.
 - **Hypothesis:** Because RAGE 9 retains `FirstPerson` (`2`) as a global top-level view mode in enum `0x4BFBE561` (needed for in-vehicle FPV, optic ADS, and phone POV `0xF8325EEB`), along with `defaultfirstperson` joint limits and `0.05 m` near-clipping, a state-transition glitch (e.g., exiting a vehicle, interrupting an optic/phone/interaction camera transition, or desyncing view-mode context restoration) can leave the gameplay director in view mode `2` while on foot — allowing the player to walk in first person and even trigger ADS without an optic or normal vehicle context.
-- **Target Modding Environment Note:** Future mod-loader and on-foot FPV/ADS toggle development is planned for a PC recompilation of the local decrypted dump (`D:\Games\GTA6`), using a clean-room VFS overlay + runtime script/hook layer so the base dump remains strictly read-only and no keys, disassembly, or game assets are committed to the repository.
-
 ---
 
 ## 5. Verification

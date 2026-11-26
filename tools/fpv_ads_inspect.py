@@ -38,10 +38,7 @@ import hash_resolver  # noqa: E402
 import motion_facial_inspect  # noqa: E402
 import packs_inspect  # noqa: E402
 import pso_decode  # noqa: E402
-
-
-DEFAULT_GAME_DIR = os.environ.get("GTA6_DIR", r"D:\Games\GTA6")
-DEFAULT_OUT_DIR = r"D:\GTA6-work\fpv_ads"
+from gta6_paths import add_game_dir_arg  # noqa: E402
 
 # Verified RAGE 9 hashes
 HASH_ENUM_VIEW_MODE = 0x4BFBE561          # Invalid(-1), ThirdPerson(0), Cinematic(1), FirstPerson(2), Num(3)
@@ -586,8 +583,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="RAGE 9 (GTA VI) On-Foot FPV & Aim-Down-Sights (ADS) forensic inspector (read-only)."
     )
-    p.add_argument("--game-dir", default=DEFAULT_GAME_DIR, help=f"GTA VI install dir (default: {DEFAULT_GAME_DIR})")
-    p.add_argument("--out", default=DEFAULT_OUT_DIR, help=f"Optional output dir (default: {DEFAULT_OUT_DIR})")
+    add_game_dir_arg(p)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("cam-fpv", help="Inspect camera PSOs, view-mode enum 0x4BFBE561, InVehicle vs OnFoot contexts, and FOV/NearClip ranges.")

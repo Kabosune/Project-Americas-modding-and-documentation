@@ -120,3 +120,11 @@ The owner handed integration to `claude-lead` (see `ab33e06`). agy-lead stops he
 - **Queue (owner's order):** T045 + T046, then T047 (after T046, same files) + T049 (after T048). Now competing with T051–T058; the owner caps parallel workers at **2** (PC crashes under more), and T051 is already running.
 - **Not scheduled:** T036 (needs the owner at the keyboard).
 - **Open owner question:** pointer-chain scanner for heap-resident camera/ped in `state_scan_diff` — not to be built unless the owner says yes. T044's `0/7` directly shared globals fits the heap-object hypothesis.
+
+## Handling push, wave 1 — claude-lead (2026-11-25)
+Took over as integrator from agy-lead. Added rows T051–T058 (vehicle handling tuner research for fireball-mods). Assigned T051 (`claude-28`) and T057 (`claude-29`), 2 parallel workers. Merged 2, 0 rejected.
+
+- **T051 merged.** `tools/handling_inspect.py` + 8 `tools/handling_layouts/*.json` + 16 tests. Re-ran: `components` → 1,097 records / 1,096 keys (dup `0xA851F143`), 624 with parent (624 present), **60** top-level component types, 92 nested; `stats --field BasePhysics.fMass` → 388 recs, 0.3..400000, median 1810; `fMass` 6/6 vs §4 table; `stats TopSpeed.fMaxSpeed` → 125 recs, 2 distinct (55, 85); `diff --models zion2 caddy` → 75 shared-different; `layouts` 0 problems. Schema member hashes are `joaat_lit`. Applied README row and 16 `STANDARD_RAGE_VOCAB` names.
+- **T057 merged.** `docs/vehicle_runtime_handling.md` + `tools/vehicle_runtime_scan.py` + 11 tests. Re-ran `vehicle_runtime_scan.py static`: id-lookup `0x04FE37F0` 376 sites, `[reg+0x9c]` 132 (35.1%, control 2.6%); index-lookup `0x05289D30` 37 sites, `movsx16 [reg+0x3c8]` 18 (control 0/5000); Clone alloc = size 6/6; `[0x08FE6760] := 0x314B0C48`. Scope check: no listings or code bytes in the diff. Player → vehicle **not found yet**. Applied 2 README rows.
+- **Board:** T052–T055/T058 rows amended with T051 findings (nested Suspension/Flying, `0x6FDD2F18` gearing, `vec*` hash mismatch). New rows T059 (`vehicle_frag_analyzer` `fMaxSpeed` offset), T060 (exe descriptor member tables), T061 (live session, blocked on owner + fireball-core).
+- **Tests on main:** 184 tests OK.

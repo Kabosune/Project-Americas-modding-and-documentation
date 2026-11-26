@@ -218,6 +218,12 @@ STANDARD_RAGE_VOCAB: Tuple[str, ...] = (
     "CVehicleModKit", "CVehicleKit", "CVehicleShopData", "CVehicleWeaponInfo",
     "CVehicleExplosionInfo", "CVehicleCoverBoundOffsetInfo", "CVehicleVarData",
     "handlingName", "fMass", "fInitialDragCoeff", "fDownforceModifier", "fPercentSubmerged",
+    # Handling names confirmed by joaat_lit == handling PSO member hash (T051)
+    "fWeaponDamageScaledToVehHealthMult", "fGearDoorFrontOpen", "fGearDoorRearOpen",
+    "fGearDoorRearOpen2", "fGearDoorRearMOpen", "fGearRatios", "fPetrolConsumptionRate",
+    "fUvAnimationMult", "fMiscGadgetVar", "fWheelImpactOffset", "fBodyDamageControlEffectMult",
+    "fSubmergeLevelToPullHeliUnderwater", "fPropRadius", "fImpellerOffset",
+    "fImpellerForceMult", "fProwRaiseMult",
     "vecCentreOfMassOffset", "vecInertiaMultiplier", "fDriveBiasFront", "nInitialDriveGears",
     "fInitialDriveForce", "fDriveInertia", "fClutchChangeRateScaleUpShift",
     "fClutchChangeRateScaleDownShift", "fInitialDriveMaxFlatVel", "fBrakeForce",

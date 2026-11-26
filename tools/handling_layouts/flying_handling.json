@@ -5,7 +5,7 @@
   "size": 160,
   "hash_variant": "joaat_lit",
   "label_status": "hypothesis (struct name hashes in this PSO do not resolve; label from docs/vehicle_shatter_and_tuning.md s4)",
-  "note": "Not carried directly: inline STRUCT at +0xC0 of top-level 0xF162038F and +0x20 of 0x6BBB5D79.",
+  "note": "Not carried directly: inline STRUCT (member 0xDB9DC63A) at +0xC0 of AircraftHandling 0xF162038F and +0x20 of VerticalFlyingHandling 0x6BBB5D79. T055: docs/vehicle_handling_bike_flying.md",
   "fields": {
     "0xFADA0C06": {
       "offset": "0x00",
@@ -119,6 +119,13 @@
       "status": "confirmed",
       "note": "hash_resolver cache (atLiteralStringHash match)"
     },
+    "0xCB16F9A7": {
+      "offset": "0x44",
+      "name": "fTurbulenceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (joaat_lit match)"
+    },
     "0xA59EB6D9": {
       "offset": "0x48",
       "name": "fMoveRes",
@@ -146,6 +153,34 @@
       "type": "FLOAT",
       "status": "confirmed",
       "note": "GTA V handling.meta field name; joaat_lit matches schema member hash (T051 probe)"
+    },
+    "0x7846D27D": {
+      "offset": "0x7C",
+      "name": "fJetBlastRadius",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; GTA V fAfterburnerEffectRadius slot"
+    },
+    "0xBD920241": {
+      "offset": "0x80",
+      "name": "fJetBlastDistance",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; GTA V fAfterburnerEffectDistance slot"
+    },
+    "0xC181AB46": {
+      "offset": "0x84",
+      "name": "fJetBlastForceMulti",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 targeted family search (depth 3); GTA V fAfterburnerEffectForceMulti slot"
+    },
+    "0x9C0D3988": {
+      "offset": "0x88",
+      "name": "JetBlastBones",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; array of ATHASHSTRING32 bone names (exhaust, exhaust_2..16, afterburner)"
     },
     "0x9DF9F15F": {
       "offset": "0x98",

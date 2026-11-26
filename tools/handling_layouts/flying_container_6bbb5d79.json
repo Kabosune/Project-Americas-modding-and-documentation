@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "component": "VerticalFlyingHandling",
+  "struct_hash": "0x6BBB5D79",
+  "size": 192,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T055: top-level component of the 2 VTOL plane records only. Label is a Hypothesis (GTA V HANDLING_TYPE_VERTICAL_FLYING). FlyingHandling inline at +0x20 (member 0xDB9DC63A); +0x10 = array of engine bone names. No member name hash-matches yet",
+  "fields": {}
+}

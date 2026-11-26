@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "component": "BendingPart",
+  "struct_hash": "0x2D747AC0",
+  "size": 32,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T055: element of AircraftHandling.BendingParts (+0xA8); 2 per plane (wing_l_flex/wing_l, wing_r_flex/wing_r)",
+  "fields": {
+    "0x0ABCC7E9": {
+      "offset": "0x00",
+      "name": "partBoneId",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (--lower-first); values wing_l_flex / wing_r_flex"
+    },
+    "0xD2C242B2": {
+      "offset": "0x04",
+      "name": "wingBoneId",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (--lower-first); values wing_l / wing_r"
+    },
+    "0x114A8B03": {
+      "offset": "0x0C",
+      "name": "fMaxOffset",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2"
+    },
+    "0xCB591EAF": {
+      "offset": "0x1C",
+      "name": "fAerodynamicDamping",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2"
+    }
+  }
+}

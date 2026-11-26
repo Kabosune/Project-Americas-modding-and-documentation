@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "component": "AircraftHandling",
+  "struct_hash": "0xF162038F",
+  "size": 352,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T055: top-level component of every helicopter, drone and fixed-wing record (33 direct). Label is a Hypothesis. Holds PlaneParts (+0x08), two arrays, Flags (+0xB8) and FlyingHandling inline at +0xC0 (member 0xDB9DC63A)",
+  "fields": {
+    "0xCA68DF05": {
+      "offset": "0x08",
+      "name": "PlaneParts",
+      "type": "STRUCT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; struct 0xCA68DF05 (control-surface bone lists)"
+    },
+    "0x6FC73AA9": {
+      "offset": "0xA8",
+      "name": "BendingParts",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; array of struct 0x2D747AC0 (wing flex)"
+    },
+    "0x4B621302": {
+      "offset": "0xB8",
+      "name": "Flags",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "hash_resolver vocab; enum 0x237FEE47 has one value (0x05B520B4, unnamed)"
+    }
+  }
+}

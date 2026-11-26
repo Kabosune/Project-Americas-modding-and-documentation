@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "component": "PlanePartBone",
+  "struct_hash": "0xCF3E8BCC",
+  "size": 12,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis (struct name hashes in this PSO do not resolve)",
+  "note": "T055: element of the PlaneParts arrays (and PlaneParts.Tail). +0x04 = joaat of the bone name without '_' (aileronl, flapl ...) or 0; +0x08 BOOL true only on airbrake_l2/airbrake_r2",
+  "fields": {
+    "0xCA4BA271": {
+      "offset": "0x00",
+      "name": "boneId",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "hash_resolver vocab; values are joaat bone names (aileron_l, rudder, tail ...)"
+    }
+  }
+}

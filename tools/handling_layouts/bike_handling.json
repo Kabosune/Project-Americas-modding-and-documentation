@@ -125,6 +125,41 @@
       "type": "FLOAT",
       "status": "confirmed",
       "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x673A38D2": {
+      "offset": "0x64",
+      "name": "fBurnoutTorque",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (joaat_lit match); pairs with fBurnoutSpeed"
+    },
+    "0x3DD313CC": {
+      "offset": "0x68",
+      "name": "fBurnoutSpeed",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (joaat_lit match); pairs with fBurnoutTorque"
+    },
+    "0xB63585DB": {
+      "offset": "0x88",
+      "name": "fMinBalanceLoss",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 3; accepted as a family with +0x8C/+0x90; non-zero only on bicycles"
+    },
+    "0xCB5B2CD0": {
+      "offset": "0x8C",
+      "name": "fMaxBalanceLoss",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 3; accepted as a family with +0x88/+0x90; Min <= Max on every record"
+    },
+    "0xD8C42009": {
+      "offset": "0x90",
+      "name": "fBalanceRecoveryRate",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 3; accepted as a family with +0x88/+0x8C"
     }
   }
 }

@@ -1,0 +1,35 @@
+# Extra probe words for BikeHandling / FlyingHandling and the flying containers (T055).
+# Use: handling_inspect.py probe --words <this file>
+# GTA V CFlyingHandlingData / CSpecialFlightHandlingData / CBikeHandlingData names, type prefix stripped
+InitialThrust InitialThrustFallOff InitialYawMult InitialRollMult InitialPitchMult
+GearDoorFrontOpen GearDoorRearOpen GearDoorRearOpen2 GearDoorRearMOpen
+TurublenceMagnitudeMax TurublenceForceMulti TurublenceRollTorqueMulti TurublencePitchTorqueMulti
+TurbulenceMagnitudeMax TurbulenceForceMulti TurbulenceRollTorqueMulti TurbulencePitchTorqueMulti
+InputSensitivityForDifficulty OnGroundYawBoostSpeedPeak OnGroundYawBoostSpeedCap EngineOffGlideMulti
+AfterburnerEffectRadius AfterburnerEffectDistance AfterburnerEffectForceMulti ExtraLiftWithRoll HandlingType
+AngularDamping AngularDampingMin LinearDamping LinearDampingMin LiftCoefficient CriticalLiftAngle
+InitialLiftAngle MaxLiftAngle DragCoefficient BrakingDrag MaxLiftVelocity MinLiftVelocity RollTorqueScale
+MaxTorqueVelocity MinTorqueVelocity YawTorqueScale SelfLevelingPitchTorqueScale InitalOverheadAssist
+MaxPitchTorque MaxSteeringRollTorque PitchTorqueScale SteeringTorqueScale MaxThrust TransitionDuration
+HoverVelocityScale StabilityAssist MinSpeedForThrustFalloff BrakingThrustScale
+LeanFwdCOMMult LeanBakCOMMult BikeWheelGroundSideFrictionMult COM Fwd Bak
+# bikes / bicycles
+Pedalling Pedaling Sprint Sprinting Tuck Crouch Bunny Hop BunnyHop Trick Flip Bail Kickstand Stand Upright
+Righting SelfRighting Fall Falling Topple KnockOff Knock Crash Ragdoll Lowside Highside Freewheel Coasting
+Stamina Fatigue Effort Pushing Momentum WeightShift Rake Trail Seat Fork Sidecar Passenger Moped Scooter
+Quad QuadBike Motorbike Motorcycle Cycle Cyclist Pedaller Leg Legs Foot Feet Arm Arms Hand Hands Head
+# aircraft
+Aileron Ailerons Elevator Elevators Rudder Rudders Flap Flaps Slat Slats SpeedBrake SpeedBrakes Airbrake AirBrake
+AirBrakes Spoilers Propeller Propellers Props Rotor Rotors MainRotor TailRotor Blade Blades Wings Tail Nose Canopy
+LandingGear Undercarriage Exhaust Nozzle Nozzles Afterburner Vtol VTOL Vertical Hovering Stalling Glide Gliding
+Turbulence Turublence Altitude Ceiling MaxHeight MaxAltitude Spool SpoolUp SpinUp WindDown Startup Shutdown
+Collective Cyclic Autorotation Autorotate AntiTorque Bank Banking Climb Dive Descent Ascent Takeoff TakeOff Taxi
+Taxiing Deflection Surfaces Fin Fins Stabilizer Horizontal Elevon Elevons Canard Trim Weapon Missile Bomb Bay
+BombBay Door Doors Hatch Cargo Hook Winch Rope Skids Float Floats Pontoon Submerge Underwater Sea Buoyancy
+Vectoring Nacelle Nacelles Transition Flight Flying Fly Plane Heli Helicopter Jet Blimp Drone Multi Dampen
+Engines Damaged Controls Gun Guns Turret Light Lights Searchlight Spotlight Pilot Seat Cockpit Window Glass
+Speed Brake Thrust Wind Lean Bone Bones Joint Joints Part Parts Group Groups Fx Effect Effects Audio Sound
+# second round: bone lists, jet blast, ground yaw boost, wing flex
+Blast Wash JetBlast JetWash Downwash Backwash Exhausts BoneId Id Tip Tips WingTip WingTips Flex Flexing Bend
+Bending Root YawBoost OnGround GroundYaw BoostSpeed SpeedPeak SpeedCap Peak Cap Inverted Invert Mirrored Frag
+Fragment Child Name Collision Detach Break Breakable Health Parts PlaneParts Turbine Turbines Tilt Tilting

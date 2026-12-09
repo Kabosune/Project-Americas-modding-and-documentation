@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find live clock and weather state in title memory snapshots (offline).
+"""Find live clock, weather and vehicle state in title memory snapshots (offline).
 
 Input: a folder of snapshots written by Fireball-Core's `state_scan` plugin
 (`snap_<n>.bin` + `snap_<n>.json`), each a copy of the same RVA ranges of the
@@ -23,6 +23,18 @@ Subcommands:
     clock    time-of-day candidates: h/m/s fields side by side, or one
              minutes/seconds-of-day counter, advancing with wall time;
              derives ms per game minute from the slope
+
+    vehicle  (different input, see below) rank vehicle fields for the wheel/FFB
+             study: steer input/angle, throttle, brake, handbrake, gear,
+             RPM, speed, per-wheel slip/load/compression, airborne, collision
+
+Vehicle mode input: a session folder from the wheelprobe mod
+(mods/wheelprobe, docs/wheel-ffb/phase0-capture-session.md), `snap_<seq>.bin`
++ `snap_<seq>.json` (format `wheelprobe_vehicle/1`): named heap regions
+(`veh`, `c0C` = vehicle component 0x0C, `veh+1A8>` = object the pointer at
+veh+0x1A8 points at), each sample labelled with the scripted action. Fields
+are ranked by how well their per-action values match what each target must
+do (e.g. steer: -1 / 0 / +1 for full left / centre / right).
 
 Hints narrow both searches when you know the in-game state at a snapshot:
     --clock 3=14:05     clock read off the game at snapshot 3
@@ -450,6 +462,672 @@ def group_candidates(cands: Sequence[ClockCandidate]) -> List[List[ClockCandidat
 
 
 # ---------------------------------------------------------------------------
+# Vehicle (wheelprobe snapshots, docs/wheel-ffb/phase0-capture-session.md)
+# ---------------------------------------------------------------------------
+
+VEHICLE_FORMAT = "wheelprobe_vehicle/1"
+
+# Labels the capture script uses (mods/wheelprobe/src/actions.rs).
+STOPPED = ("idle_stopped", "steer_left_stopped", "steer_centre_stopped", "steer_right_stopped", "handbrake_stopped")
+MOVING = (
+    "cruise_straight",
+    "full_throttle",
+    "coast",
+    "brake_moving",
+    "handbrake_moving",
+    "steer_left_moving",
+    "steer_right_moving",
+)
+HOLDS = STOPPED + MOVING + ("reverse_slow",)
+EVENTS = ("accelerate_from_stop", "kerb", "jump", "crash")
+
+STEER_PATTERN = {
+    "steer_left_stopped": -1.0,
+    "steer_centre_stopped": 0.0,
+    "steer_right_stopped": 1.0,
+    "idle_stopped": 0.0,
+    "cruise_straight": 0.0,
+    "steer_left_moving": -1.0,
+    "steer_right_moving": 1.0,
+}
+THROTTLE_PATTERN = {
+    "full_throttle": 1.0,
+    "coast": 0.0,
+    "idle_stopped": 0.0,
+    "brake_moving": 0.0,
+    "steer_left_stopped": 0.0,
+    "steer_right_stopped": 0.0,
+    "handbrake_stopped": 0.0,
+}
+BRAKE_PATTERN = {
+    "brake_moving": 1.0,
+    "coast": 0.0,
+    "full_throttle": 0.0,
+    "cruise_straight": 0.0,
+    "idle_stopped": 0.0,
+    "steer_left_moving": 0.0,
+    "steer_right_moving": 0.0,
+}
+HANDBRAKE_PATTERN = {
+    "handbrake_stopped": 1.0,
+    "handbrake_moving": 1.0,
+    "idle_stopped": 0.0,
+    "coast": 0.0,
+    "cruise_straight": 0.0,
+    "brake_moving": 0.0,
+    "full_throttle": 0.0,
+    "steer_left_stopped": 0.0,
+    "steer_right_stopped": 0.0,
+}
+SLIP_ANGLE_PATTERN = {
+    "steer_left_moving": -1.0,
+    "steer_right_moving": 1.0,
+    "cruise_straight": 0.0,
+    "coast": 0.0,
+    "idle_stopped": 0.0,
+}
+
+TARGETS = (
+    "steer_input",
+    "steer_angle",
+    "throttle",
+    "brake",
+    "handbrake",
+    "gear",
+    "rpm",
+    "speed",
+    "wheel_slip_angle",
+    "wheel_slip_ratio",
+    "wheel_load",
+    "wheel_compression",
+    "airborne",
+    "collision",
+)
+PER_WHEEL = {"wheel_slip_angle", "wheel_slip_ratio", "wheel_load", "wheel_compression"}
+
+SHORT = {
+    "idle_stopped": "idle",
+    "steer_left_stopped": "L_stop",
+    "steer_centre_stopped": "C_stop",
+    "steer_right_stopped": "R_stop",
+    "handbrake_stopped": "hbrk_stop",
+    "reverse_slow": "reverse",
+    "cruise_straight": "cruise",
+    "full_throttle": "full_thr",
+    "coast": "coast",
+    "brake_moving": "brake",
+    "handbrake_moving": "hbrk_move",
+    "steer_left_moving": "L_move",
+    "steer_right_moving": "R_move",
+}
+
+# Label means shown next to each candidate (column headers: SHORT).
+SHOW = {
+    "steer_input": ("steer_left_stopped", "steer_centre_stopped", "steer_right_stopped", "steer_left_moving", "steer_right_moving"),
+    "steer_angle": ("steer_left_stopped", "steer_centre_stopped", "steer_right_stopped", "steer_left_moving", "steer_right_moving"),
+    "throttle": ("idle_stopped", "cruise_straight", "full_throttle", "coast", "brake_moving"),
+    "brake": ("idle_stopped", "full_throttle", "coast", "brake_moving", "handbrake_moving"),
+    "handbrake": ("idle_stopped", "handbrake_stopped", "handbrake_moving", "brake_moving"),
+    "gear": ("reverse_slow", "idle_stopped", "cruise_straight", "full_throttle"),
+    "rpm": ("idle_stopped", "cruise_straight", "full_throttle", "coast"),
+    "speed": ("idle_stopped", "reverse_slow", "cruise_straight", "full_throttle", "coast"),
+    "wheel_slip_angle": ("steer_left_stopped", "cruise_straight", "steer_left_moving", "steer_right_moving"),
+    "wheel_slip_ratio": ("idle_stopped", "cruise_straight", "full_throttle", "brake_moving", "handbrake_moving"),
+    "wheel_load": ("idle_stopped", "cruise_straight"),
+    "wheel_compression": ("idle_stopped", "cruise_straight"),
+    "airborne": ("idle_stopped", "cruise_straight"),
+    "collision": ("idle_stopped", "cruise_straight"),
+}
+
+
+@dataclass
+class VehSnap:
+    seq: int
+    step: int
+    label: str
+    sample: int
+    t: float
+    vehicle: int
+    bin_path: str
+    regions: Dict[str, Tuple[int, int, bool]]  # name -> (offset in .bin, size, fault)
+
+
+@dataclass
+class Take:
+    """One burst: the samples of one key press, in time order."""
+
+    step: int
+    label: str
+    snaps: List[VehSnap]
+
+
+def load_vehicle_snaps(folder: str) -> Tuple[List[VehSnap], List[str]]:
+    """Snapshots of the most common vehicle in the folder, and warnings."""
+    snaps: List[VehSnap] = []
+    warnings: List[str] = []
+    for js in sorted(glob.glob(os.path.join(folder, "snap_*.json"))):
+        with open(js, encoding="utf-8") as f:
+            meta = json.load(f)
+        if meta.get("format") != VEHICLE_FORMAT:
+            raise ValueError(f"{js}: format {meta.get('format')!r}, expected {VEHICLE_FORMAT!r}")
+        bin_path = js[:-5] + ".bin"
+        want = sum(int(r["size"]) for r in meta["regions"])
+        if not os.path.exists(bin_path) or os.path.getsize(bin_path) != want:
+            warnings.append(f"{os.path.basename(bin_path)}: missing or not {want} bytes, skipped")
+            continue
+        regions = {r["name"]: (int(r["offset"]), int(r["size"]), bool(r.get("fault"))) for r in meta["regions"]}
+        snaps.append(
+            VehSnap(int(meta["seq"]), int(meta["step"]), str(meta["label"]), int(meta["sample"]), float(meta["t"]), int(meta["vehicle"]), bin_path, regions)
+        )
+    snaps.sort(key=lambda s: s.seq)
+    if snaps:
+        counts: Dict[int, int] = {}
+        for s in snaps:
+            counts[s.vehicle] = counts.get(s.vehicle, 0) + 1
+        main = max(counts, key=lambda v: counts[v])
+        if len(counts) > 1:
+            dropped = sorted({s.label for s in snaps if s.vehicle != main})
+            warnings.append(f"{len(counts)} different vehicles; using {main:#x}, dropped takes of: {', '.join(dropped)}")
+        snaps = [s for s in snaps if s.vehicle == main]
+    return snaps, warnings
+
+
+def vehicle_takes(snaps: Sequence[VehSnap]) -> List[Take]:
+    """Bursts, keeping only the last take of each step (F9 + F7 redoes a step)."""
+    takes: List[Take] = []
+    for s in snaps:
+        if s.sample == 0 or not takes or takes[-1].step != s.step:
+            takes.append(Take(s.step, s.label, []))
+        takes[-1].snaps.append(s)
+    last: Dict[int, Take] = {}
+    for tk in takes:
+        last[tk.step] = tk
+    return sorted(last.values(), key=lambda tk: tk.snaps[0].seq)
+
+
+def common_regions(snaps: Sequence[VehSnap]) -> Tuple[Dict[str, int], List[str]]:
+    """Regions in every snapshot, never faulted: name -> smallest size. Plus the names left out."""
+    names = set(snaps[0].regions)
+    for s in snaps[1:]:
+        names &= set(s.regions)
+    all_names = set().union(*(s.regions for s in snaps))
+    keep: Dict[str, int] = {}
+    for n in sorted(names):
+        if any(s.regions[n][2] for s in snaps):
+            continue
+        keep[n] = min(s.regions[n][1] for s in snaps)
+    return keep, sorted(all_names - set(keep))
+
+
+def _mean(xs: Sequence[float]) -> float:
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+def _std(xs: Sequence[float]) -> float:
+    if len(xs) < 2:
+        return 0.0
+    m = _mean(xs)
+    return math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs))
+
+
+def _pearson(a: Sequence[float], b: Sequence[float]) -> Optional[float]:
+    ma, mb = _mean(a), _mean(b)
+    va = sum((x - ma) ** 2 for x in a)
+    vb = sum((y - mb) ** 2 for y in b)
+    if va <= 0 or vb <= 0:
+        return None
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / math.sqrt(va * vb)
+
+
+def _spearman_time(xs: Sequence[float]) -> float:
+    """Rank correlation of a series with time (1 = only ever rises)."""
+    n = len(xs)
+    if n < 3:
+        return 0.0
+    order = sorted(range(n), key=lambda i: xs[i])
+    ranks = [0.0] * n
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and xs[order[j + 1]] == xs[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2.0
+        i = j + 1
+    r = _pearson(ranks, list(range(n)))
+    return r if r is not None else 0.0
+
+
+@dataclass
+class Series:
+    """One field's values across the session, split by label and take."""
+
+    holds: Dict[str, List[List[float]]]  # hold label -> takes -> values
+    events: Dict[str, List[float]]  # event label -> values in time order (last take)
+
+    def mean(self, label: str) -> Optional[float]:
+        takes = self.holds.get(label)
+        if not takes:
+            return None
+        return _mean([_mean(t) for t in takes])
+
+    def noise(self, label: str) -> float:
+        takes = self.holds.get(label) or []
+        return _mean([_std(t) for t in takes]) if takes else 0.0
+
+    def means(self) -> Dict[str, float]:
+        return {l: self.mean(l) for l in self.holds}  # type: ignore[misc]
+
+    def all_hold_values(self) -> List[float]:
+        return [v for takes in self.holds.values() for t in takes for v in t]
+
+
+def _pattern(s: Series, pattern: Dict[str, float]) -> Optional[Tuple[float, float, Dict[str, float]]]:
+    """(correlation with the pattern, noise / spread, label means) over the labels present."""
+    m = {l: s.mean(l) for l in pattern if s.mean(l) is not None}
+    if len(m) < 3:
+        return None
+    labels = list(m)
+    r = _pearson([m[l] for l in labels], [pattern[l] for l in labels])
+    if r is None:
+        return None
+    spread = max(m.values()) - min(m.values())
+    noise = _mean([s.noise(l) for l in labels]) / spread if spread > 0 else 1.0
+    return r, min(noise, 1.0), m  # type: ignore[return-value]
+
+
+def _finite(xs: Sequence[float], limit: float = 1e6) -> bool:
+    return all(not math.isnan(x) and abs(x) < limit for x in xs)
+
+
+def _integral(xs: Sequence[float]) -> bool:
+    return all(abs(x - round(x)) < 1e-4 for x in xs)
+
+
+def _pulse(xs: Sequence[float], base: float) -> Tuple[int, bool]:
+    """Longest run of values != base, and whether the series starts and ends at base."""
+    best = run = 0
+    for x in xs:
+        run = run + 1 if x != base else 0
+        best = max(best, run)
+    return best, bool(xs) and xs[0] == base and xs[-1] == base
+
+
+def _transient(xs: Sequence[float]) -> Tuple[float, float]:
+    """(largest move from the starting level, how far the end is from the start)."""
+    if len(xs) < 4:
+        return 0.0, 0.0
+    head = sorted(xs[: max(2, len(xs) // 8)])
+    start = head[len(head) // 2]
+    tail = sorted(xs[-max(2, len(xs) // 8) :])
+    end = tail[len(tail) // 2]
+    return max(abs(x - start) for x in xs), abs(end - start)
+
+
+def score_field(s: Series, kind: str) -> Dict[str, Tuple[float, str]]:
+    """Score one field for every target. kind: f32, i32, u8 or bit.
+    Returns {target: (score, note)}; targets the field cannot be are absent."""
+    out: Dict[str, Tuple[float, str]] = {}
+    vals = s.all_hold_values() + [v for e in s.events.values() for v in e]
+    if not vals or not _finite(vals):
+        return out
+    if kind == "f32" and any(0 < abs(v) < 1e-30 for v in vals):
+        return out  # denormals: an integer read as a float; the i32 reading covers it
+    m = s.means()
+    integral = kind in ("i32", "u8", "bit") or _integral(vals)
+
+    def mean(l: str) -> Optional[float]:
+        return m.get(l)
+
+    # Steering: sign flips left/right, ~0 at centre.
+    if kind in ("f32",):
+        p = _pattern(s, STEER_PATTERN)
+        mL, mR = mean("steer_left_stopped"), mean("steer_right_stopped")
+        if p and abs(p[0]) > 0.8 and mL is not None and mR is not None and mL * mR < 0:
+            r, noise, _ = p
+            mag = (abs(mL) + abs(mR)) / 2
+            base = abs(r) - noise
+            out["steer_input"] = (base + 1.0 - min(abs(mag - 1.0), 1.0), f"|full|={mag:.3f}")
+            bonus = 1.0 if 0.2 <= mag <= 0.97 else 0.0
+            mLm = mean("steer_left_moving")
+            if mLm is not None and abs(mLm) < abs(mL) * 0.95:
+                bonus += 0.5  # less lock at speed
+            out["steer_angle"] = (base + bonus, f"|full|={mag:.3f} rad?")
+
+    # Pedals and handbrake: 0..1 levels.
+    for target, pattern, key in (
+        ("throttle", THROTTLE_PATTERN, "full_throttle"),
+        ("brake", BRAKE_PATTERN, "brake_moving"),
+        ("handbrake", HANDBRAKE_PATTERN, "handbrake_stopped" if "handbrake_stopped" in m else "handbrake_moving"),
+    ):
+        if target != "handbrake" and kind != "f32":
+            continue
+        p = _pattern(s, pattern)
+        if not p or p[0] < 0.8:
+            continue
+        r, noise, pm = p
+        hi = pm.get(key)
+        sc = r - noise
+        in_range = all(-0.01 <= v <= 1.05 for v in pm.values())
+        if in_range and hi is not None and 0.9 <= hi <= 1.05:
+            sc += 1.0
+        if all(abs(pm[l]) < 0.02 for l in pm if pattern[l] == 0.0):
+            sc += 0.5  # released pedal / lever reads ~0
+        if kind in ("bit", "u8") and all(v in (0.0, 1.0) for v in vals):
+            sc += 0.5
+        out[target] = (sc, f"on={hi:.3f}" if hi is not None else "")
+
+    # Gear: small integers stepping up by one while accelerating.
+    acc = s.events.get("accelerate_from_stop")
+    if integral and acc and all(-2 <= v <= 12 for v in vals):
+        diffs = [b - a for a, b in zip(acc, acc[1:]) if b != a]
+        ups = sum(1 for d in diffs if d == 1)
+        downs = sum(1 for d in diffs if d < 0)
+        distinct = len(set(acc))
+        cruise = mean("cruise_straight")
+        static_ok = all(s.noise(l) == 0 for l in STOPPED if l in s.holds)
+        if distinct >= 2 and ups >= 1 and downs <= 1 and ups >= len(diffs) - 1 and static_ok and (cruise is None or cruise >= 1):
+            sc = min(distinct, 6) / 2.0 + (1.0 if downs == 0 else 0.0)
+            rev, idle = mean("reverse_slow"), mean("idle_stopped")
+            if rev is not None and cruise is not None and rev < cruise:
+                sc += 1.0
+            if idle is not None and idle in (0.0, 1.0):
+                sc += 0.5
+            out["gear"] = (sc, f"accel gears {sorted(set(int(v) for v in acc))}")
+
+    # RPM: idles above zero, rises with throttle, drops at each upshift.
+    if kind == "f32" and acc:
+        idle, full = mean("idle_stopped"), mean("full_throttle")
+        if idle is not None and full is not None and idle > 0 and full > idle * 1.2:
+            plausible = (0.05 < idle < 1.5 and max(acc) < 2.0) or (300 < idle < 3000 and max(acc) < 20000)
+            rng = max(acc) - min(acc)
+            drops = sum(1 for a, b in zip(acc, acc[1:]) if rng > 0 and a - b > 0.15 * rng)
+            if plausible and drops >= 1:
+                sc = 1.0 + min(drops, 4) / 2.0 + (1.0 if s.noise("idle_stopped") < 0.1 * idle else 0.0)
+                out["rpm"] = (sc, f"idle={idle:.3f} drops={drops}")
+
+    # Speed: ~0 stopped, clearly non-zero moving, rising while accelerating.
+    if kind == "f32":
+        st = [abs(mean(l)) for l in STOPPED if mean(l) is not None]  # type: ignore[arg-type]
+        mv = [abs(mean(l)) for l in MOVING if mean(l) is not None]  # type: ignore[arg-type]
+        if st and mv and max(st) < max(0.3, 0.02 * max(mv)) and min(mv) > 1.0 and max(mv) < 400:
+            rho = _spearman_time([abs(v) for v in acc]) if acc else 0.0
+            sc = 2.0 + 2.0 * max(rho, 0.0)
+            rev, cr = mean("reverse_slow"), mean("cruise_straight")
+            if rev is not None and cr is not None and rev * cr < 0:
+                sc += 0.5
+            out["speed"] = (sc, f"cruise={cr if cr is not None else float('nan'):.2f} rho={rho:.2f}")
+
+    # Per-wheel slip angle: flips sign between left and right turns at speed,
+    # small when the wheel is steered but the car is stopped.
+    if kind == "f32":
+        p = _pattern(s, SLIP_ANGLE_PATTERN)
+        lm, rm, ls = mean("steer_left_moving"), mean("steer_right_moving"), mean("steer_left_stopped")
+        if p and abs(p[0]) > 0.8 and lm is not None and rm is not None and lm * rm < 0 and max(abs(lm), abs(rm)) < 1.6:
+            r, noise, _ = p
+            stopped_small = ls is not None and abs(ls) < 0.3 * abs(lm)
+            if stopped_small:
+                out["wheel_slip_angle"] = (abs(r) - noise + 1.0, f"turn={lm:.3f}/{rm:.3f}")
+
+    # Per-wheel slip ratio: ~0 stopped and cruising, large braking / spinning.
+    if kind == "f32":
+        st = [abs(mean(l)) for l in STOPPED if mean(l) is not None]  # type: ignore[arg-type]
+        cr = mean("cruise_straight")
+        peaks = [abs(mean(l)) for l in ("brake_moving", "full_throttle", "handbrake_moving") if mean(l) is not None]  # type: ignore[arg-type]
+        if st and cr is not None and peaks:
+            peak = max(peaks)
+            if peak > 3 * abs(cr) + 1e-3 and max(st) < 0.1 * peak and peak < 50:
+                ratio = min(peak / (abs(cr) + 0.01), 10.0)
+                lm, rm = mean("steer_left_moving"), mean("steer_right_moving")
+                flips = lm is not None and rm is not None and lm * rm < 0 and min(abs(lm), abs(rm)) > 0.3 * peak
+                if not flips:  # that is a slip angle
+                    out["wheel_slip_ratio"] = (ratio / 5.0 + 1.0, f"peak={peak:.3f} cruise={cr:.3f}")
+
+    # Suspension: steady at rest, a transient over the kerb / jump that settles.
+    jump, kerb = s.events.get("jump"), s.events.get("kerb")
+    if kind == "f32" and (jump or kerb):
+        idle = mean("idle_stopped")
+        quiet = max([s.noise(l) for l in STOPPED if l in s.holds] or [0.0])
+        st_means = [mean(l) for l in STOPPED if mean(l) is not None]
+        if idle is not None and st_means:
+            amp_k, drift_k = _transient(kerb or [])
+            amp_j, drift_j = _transient(jump or [])
+            amp = max(amp_k, amp_j)
+            spread_st = max(st_means) - min(st_means)  # type: ignore[type-var]
+            if amp > 0 and spread_st < 0.3 * amp and max(drift_k, drift_j) < 0.5 * amp and amp > 5 * (quiet + 1e-9):
+                cr = mean("cruise_straight")
+                flat = cr is None or abs(cr - idle) < 0.3 * amp
+                if flat:
+                    sc = 1.0 + (1.0 if amp_k > 0 else 0.0) + (1.0 if amp_j > 0 else 0.0)
+                    # Magnitude separates the two: compression is metres (or a
+                    # 0..1 fraction), load is newtons (hundreds to thousands).
+                    small = max(abs(v) for v in vals) < 2.0
+                    out["wheel_compression"] = (sc + (1.0 if small else 0.0), f"rest={idle:.3f} amp={amp:.3f}")
+                    if idle > 0 and jump and min(jump) < 0.25 * idle and jump[-1] > 0.5 * idle:
+                        out["wheel_load"] = (sc + 1.0 + (0.0 if small else 1.0), f"rest={idle:.3f} min_in_jump={min(jump):.3f}")
+
+    # Airborne: one value at every hold, another for a stretch of the jump.
+    if jump and kind in ("bit", "u8", "i32", "f32") and integral:
+        hold_vals = set(s.all_hold_values())
+        if len(hold_vals) == 1:
+            base = next(iter(hold_vals))
+            run, settles = _pulse(jump, base)
+            if 2 <= run <= 0.9 * len(jump) and settles:
+                sc = 3.0 + (1.0 if kind == "bit" else 0.5 if kind == "u8" else 0.0)
+                for other in ("accelerate_from_stop", "crash"):
+                    if any(v != base for v in s.events.get(other, [])):
+                        sc -= 1.0
+                out["airborne"] = (sc, f"{run} samples in the air")
+
+    # Collision: constant in every hold take, changes only in the crash.
+    crash = s.events.get("crash")
+    if crash and len(set(crash)) > 1:
+        takes_const = all(len(set(t)) == 1 for takes in s.holds.values() for t in takes)
+        quiet_events = [e for e in ("accelerate_from_stop",) if e in s.events]
+        if takes_const and all(len(set(s.events[e])) == 1 for e in quiet_events):
+            sc = 2.0 + (0.5 if len(set(s.events.get("jump", [0.0]))) == 1 else 0.0)
+            sc += 0.5 if kind != "f32" else 0.0
+            out["collision"] = (sc, f"crash range {min(crash):.3g}..{max(crash):.3g}")
+    return out
+
+
+@dataclass
+class VehCandidate:
+    target: str
+    region: str
+    offset: int
+    kind: str
+    score: float
+    note: str
+    means: Dict[str, float]
+    replicas: List[str] = field(default_factory=list)
+
+    @property
+    def where(self) -> str:
+        if self.kind == "bit":
+            byte, bit = divmod(self.offset, 8)
+            return f"{self.region}+{byte:X}.b{bit}"
+        return f"{self.region}+{self.offset:X}"
+
+
+def _series_for(takes: Sequence[Take], values: Dict[int, List[float]]) -> Series:
+    """values: take index -> values (one per sample)."""
+    holds: Dict[str, List[List[float]]] = {}
+    events: Dict[str, List[float]] = {}
+    for i, tk in enumerate(takes):
+        v = values[i]
+        if tk.label in EVENTS:
+            events[tk.label] = v
+        else:
+            holds.setdefault(tk.label, []).append(v)
+    return Series(holds, events)
+
+
+def scan_vehicle(
+    takes: Sequence[Take], regions: Dict[str, int], targets: Sequence[str] = TARGETS
+) -> Dict[str, List[VehCandidate]]:
+    """Rank candidate fields for every target over all regions."""
+    want = set(targets)
+    found: Dict[str, List[VehCandidate]] = {t: [] for t in targets}
+    flat = [(ti, s) for ti, tk in enumerate(takes) for s in tk.snaps]
+    for name, size in regions.items():
+        blobs: List[bytes] = []
+        for _, s in flat:
+            off = s.regions[name][0]
+            with open(s.bin_path, "rb") as f:
+                f.seek(off)
+                blobs.append(f.read(size))
+        ref = blobs[0]
+        changing = set()
+        for b in blobs[1:]:
+            if b == ref:
+                continue
+            for c in range(0, size, 64):
+                if b[c : c + 64] != ref[c : c + 64]:
+                    for k in range(c, min(c + 64, size)):
+                        if b[k] != ref[k]:
+                            changing.add(k)
+        if not changing:
+            continue
+        slots = sorted({k & ~3 for k in changing if (k & ~3) + 4 <= size})
+        f32s = [array.array("f", b[: size & ~3]) for b in blobs]
+        i32s = [array.array("i", b[: size & ~3]) for b in blobs]
+        if sys.byteorder != "little":
+            for a in f32s + i32s:
+                a.byteswap()
+
+        def per_take(get) -> Dict[int, List[float]]:
+            vals: Dict[int, List[float]] = {}
+            for (ti, _), x in zip(flat, get):
+                vals.setdefault(ti, []).append(x)
+            return vals
+
+        # 4-byte words with many distinct values hold a number, so their single
+        # bytes and bits are rarely flags (e.g. the top byte of a float load).
+        busy = {off for off in slots if len({a[off // 4] for a in i32s}) > 32}
+
+        def add(kind: str, offset: int, series_vals: Sequence[float]) -> None:
+            sr = _series_for(takes, per_take(series_vals))
+            byte = offset // 8 if kind == "bit" else offset
+            penalty = 2.0 if kind in ("u8", "bit") and (byte & ~3) in busy else 0.0
+            for target, (sc, note) in score_field(sr, kind).items():
+                sc -= penalty
+                if target in want:
+                    shown = {l: sr.mean(l) for l in SHOW[target] if sr.mean(l) is not None}
+                    found[target].append(VehCandidate(target, name, offset, kind, sc, note, shown))  # type: ignore[arg-type]
+
+        for off in slots:
+            i = off // 4
+            add("f32", off, [a[i] for a in f32s])
+            iv = [a[i] for a in i32s]
+            if all(-4 <= v <= 64 for v in iv):
+                add("i32", off, iv)
+        for k in sorted(changing):
+            bv = [b[k] for b in blobs]
+            distinct = len(set(bv))
+            if distinct <= 16:
+                add("u8", k, bv)
+            if distinct <= 4:
+                for bit in range(8):
+                    col = [(v >> bit) & 1 for v in bv]
+                    if len(set(col)) > 1:
+                        add("bit", k * 8 + bit, col)
+    for target, cands in found.items():
+        best: Dict[Tuple[str, int], VehCandidate] = {}
+        for c in cands:
+            key = (c.region, c.offset // 8 if c.kind == "bit" else c.offset)
+            if key not in best or c.score > best[key].score:
+                best[key] = c
+        ranked = sorted(best.values(), key=lambda c: (-c.score, c.region, c.offset))
+        if target in PER_WHEEL:
+            _group_wheels(ranked)
+            ranked.sort(key=lambda c: (-c.score, c.region, c.offset))
+        found[target] = ranked
+    return found
+
+
+def _region_stem(name: str) -> Tuple[str, Optional[int]]:
+    """'veh+3A8>' -> ('veh+', 0x3A8): followed pointers in one array share a stem."""
+    if name.endswith(">") and "+" in name:
+        stem, _, off = name[:-1].rpartition("+")
+        try:
+            return stem + "+", int(off, 16)
+        except ValueError:
+            pass
+    return name, None
+
+
+def _group_wheels(cands: List[VehCandidate]) -> None:
+    """Boost candidates that repeat per wheel: the same field in sibling
+    objects (pointers 8 bytes apart), or at a fixed stride in one region."""
+    by_key = {(c.region, c.offset): c for c in cands}
+    for c in cands:
+        reps: List[str] = []
+        stem, ptr_off = _region_stem(c.region)
+        if ptr_off is not None:
+            for d in (-24, -16, -8, 8, 16, 24):
+                other = by_key.get((f"{stem}{ptr_off + d:X}>", c.offset))
+                if other is not None:
+                    reps.append(other.where)
+        for stride in range(4, 0x401, 4):
+            row = [by_key.get((c.region, c.offset + k * stride)) for k in (-3, -2, -1, 1, 2, 3)]
+            near = [o for o in row if o is not None]
+            if len(near) >= 3:
+                reps.extend(o.where for o in near)
+                break
+        c.replicas = sorted(set(reps))
+        c.score += 0.25 * min(len(c.replicas), 3)
+
+
+def cmd_vehicle(args) -> int:
+    snaps, warnings = load_vehicle_snaps(args.snapshots)
+    for w in warnings:
+        print(f"WARNING: {w}")
+    if not snaps:
+        raise SystemExit(f"ERROR: no {VEHICLE_FORMAT} snapshots in {args.snapshots}")
+    takes = vehicle_takes(snaps)
+    regions, left_out = common_regions([s for tk in takes for s in tk.snaps])
+    have = {tk.label for tk in takes}
+    missing = [l for l in HOLDS + EVENTS if l not in have]
+    print(
+        f"{sum(len(tk.snaps) for tk in takes)} snapshots in {len(takes)} takes, vehicle {snaps[0].vehicle:#x}; "
+        f"{len(regions)} regions ({sum(regions.values())} B) in every snapshot, {len(left_out)} left out"
+    )
+    if args.list:
+        for tk in takes:
+            print(f"  step {tk.step:2d} {tk.label:<22s} {len(tk.snaps):3d} samples")
+        for n, sz in regions.items():
+            print(f"  region {n:<24s} {sz:#x}")
+    if missing:
+        print(f"  labels not captured (their targets rank weaker or not at all): {', '.join(missing)}")
+    targets = args.target or list(TARGETS)
+    found = scan_vehicle(takes, regions, targets)
+    for target in targets:
+        cands = found[target]
+        print(f"\n== {target}: {len(cands)} candidates")
+        if not cands:
+            continue
+        cols = SHOW[target]
+        print(f"  {'score':>5s} {'field':<28s} {'type':<4s} " + " ".join(f"{SHORT[c]:>10s}" for c in cols) + "  note")
+        for c in cands[: args.limit]:
+            vals = " ".join(f"{c.means[l]:10.4g}" if l in c.means else f"{'-':>10s}" for l in cols)
+            rep = f"  x{len(c.replicas) + 1}: {', '.join(c.replicas[:3])}" if c.replicas else ""
+            print(f"  {c.score:5.2f} {c.where:<28s} {c.kind:<4s} {vals}  {c.note}{rep}")
+    _write_json(
+        args,
+        "vehicle_candidates.json",
+        {
+            t: [
+                {"field": c.where, "region": c.region, "offset": c.offset, "type": c.kind, "score": round(c.score, 4), "note": c.note, "label_means": c.means, "replicas": c.replicas}
+                for c in found[t][: args.limit]
+            ]
+            for t in targets
+        },
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -602,6 +1280,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-ms", type=float, default=120000.0, help="Max ms per game minute (default: %(default)s; real time is 60000)")
     p.add_argument("--hint-tolerance", type=int, default=120, help="Seconds of game time a hint may be off (default: %(default)s)")
     p.set_defaults(func=cmd_clock)
+
+    p = sub.add_parser("vehicle", help="Rank vehicle fields (wheelprobe snapshots) for the wheel/FFB study")
+    common(p)
+    p.add_argument("--target", action="append", choices=TARGETS, help="Only this target (repeatable; default: all)")
+    p.add_argument("--list", action="store_true", help="Also list the takes and regions used")
+    p.set_defaults(func=cmd_vehicle, limit=12)
     return ap
 
 

@@ -2,3 +2,7 @@
 [build]
 target-dir = "D:/GTA6-work/wheel-ffb/wheelprobe-target"
 target = "x86_64-pc-windows-msvc"
+
+# Static CRT: the DLL needs no VC++ redistributable on the player's machine.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

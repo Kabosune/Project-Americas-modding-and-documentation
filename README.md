@@ -45,6 +45,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [docs/first_person_and_ads.md](docs/first_person_and_ads.md) | **In-vehicle FPV vs. on-foot ADS vs. on-foot FPV** — view-mode enum `0x4BFBE561`, scope/aim camera PSO conditions (42 `HasScope` PSOs), optics strings, `FirstPersonCameraWeight` curve audit (`0/680` non-zero in sample), gating flags | Documented & inspectable |
 | [docs/weather_and_time.md](docs/weather_and_time.md) | **Weather, Time-of-Day Clock & Timecycle Systems** — `<time_data>` (13 keyframe slices), `visualsettings.dat` Leonida lat/lon ephemeris, 168 compositional `WeatherTypes` (`25` base + 8 modifier axes), `CustomClouds` (`630`), `FogVolumeProfileList` (`43`), `27` v2.0 keyframes & `49` v1.0 modifier packs (`4,593` modifiers) | Fully decoded & inspectable |
 
+| [docs/wheel-ffb/00-study.md](docs/wheel-ffb/00-study.md) | **Steering Wheel + Force Feedback on PC (study, on hold)** — wheel input via larp's virtual Xbox pad, FFB hook points (game-side recon `01`, larp I/O `02`, prior art & host APIs `03`), Phase 0 capture session, and the `mods/wheelprobe` diagnostic DLL | **Untested in-game** (built & unit-tested offline only); on hold since 2026-12-09 |
 ---
 
 ## Tools
@@ -90,7 +91,7 @@ Technical documentation and standalone Python inspection/extraction tools for th
 | [tools/camera_inspect.py](tools/camera_inspect.py) | Scan and inspect RAGE 9 camera PSOs (`0x71D3ED59`), `common:/data/camera.meta`, `.rdata` camera strings, native FPV/PhotoMode hooks, and decoded free-cam/director parameters (`scan-psos`, `inspect-pso`, `rdata-cams`, `fpv-audit`, `dump-params`). |
 | [tools/fpv_ads_inspect.py](tools/fpv_ads_inspect.py) | FPV/ADS comparison: `cam-fpv`, `weapons-ads`, `anim-fpv`, `text-settings`, `gating-audit` (read-only, prints only). |
 | [tools/weather_time_inspect.py](tools/weather_time_inspect.py) | Inspect RAGE 9 weather, time-of-day clock, volumetric clouds/fog, `visualsettings.dat`, and timecycle v2.0/v1.0 XML payloads in `common.rpf` and `.rdata` (`scan-xmls`, `weather-types`, `time-samples`, `timecycle-summary`, `rdata-weather`, `hashes`: joaat/joaat_lower anchor table of weather names + `weather_types.txt` for the Fireball time/weather plugin). |
-| [tools/state_scan_diff.py](tools/state_scan_diff.py) | Find live clock and weather state in VIctory `VICTORY_SNAPSHOT` title-memory snapshots by value: weather-hash slots with prev/next/interp neighbours, time-of-day fields advancing with wall time, ms per game minute (`info`, `weather`, `clock`). |
+| [tools/state_scan_diff.py](tools/state_scan_diff.py) | Find live clock and weather state in VIctory `VICTORY_SNAPSHOT` title-memory snapshots by value: weather-hash slots with prev/next/interp neighbours, time-of-day fields advancing with wall time, ms per game minute; `vehicle` diffs wheelprobe vehicle snapshots for the wheel-FFB study (untested on real captures) (`info`, `weather`, `clock`, `vehicle`). |
 
 ---
 

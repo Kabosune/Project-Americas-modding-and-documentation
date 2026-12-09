@@ -37,3 +37,6 @@ out/
 .idea/
 .claude/settings.local.json
 .claude/worktrees/
+
+# Rust build output (mods/* redirect target-dir to D:\GTA6-work; this is a safety net)
+target/

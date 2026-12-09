@@ -1,5 +1,7 @@
 # Steering wheel + force feedback for GTA VI on PC: study
 
+> **Status: untested in-game.** Built and unit-tested offline only; nothing here has been run against the game yet. Project on hold as of 2026-12-09.
+
 Read this first. It combines three research notes in this folder:
 
 - [01-game-side-recon.md](01-game-side-recon.md): what the game exposes. Gives addresses for the Xbox `1.0.2.1` build.

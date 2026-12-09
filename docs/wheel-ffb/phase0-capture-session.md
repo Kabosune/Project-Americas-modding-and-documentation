@@ -1,5 +1,7 @@
 # Wheel + FFB, Phase 0: the capture session
 
+> **Status: untested in-game.** Built and unit-tested offline only; nothing here has been run against the game yet. Project on hold as of 2026-12-09.
+
 ## Overview
 
 This is the script for one session at the keyboard, about an hour, that gives the data needed to find the car's steering, pedal, gear, RPM, speed and per-wheel fields in memory. It is Phase 0 of [00-study.md](00-study.md) §3.

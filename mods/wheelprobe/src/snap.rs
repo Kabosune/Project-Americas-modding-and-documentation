@@ -96,3 +96,37 @@ pub fn write(dir: &Path, seq: u32, json: &str, bytes: &[u8]) -> std::io::Result<
     // The sidecar last: a .json means its .bin is complete.
     std::fs::File::create(stem.with_extension("json"))?.write_all(json.as_bytes())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chain::Component;
+
+    /// Writes one sample to `$WHEELPROBE_SIDECAR_DIR` (or the temp dir) so the
+    /// Python loader can be pointed at it; checks the file pair here.
+    #[test]
+    fn writes_a_sample_pair() {
+        let dir = std::env::var_os("WHEELPROBE_SIDECAR_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("wheelprobe_sidecar_test"));
+        let v = Vehicle {
+            player: 0x2000_0000,
+            ped_handle: 0x6_0005,
+            ped_vehicle_comp: None,
+            veh: 0x2100_0000,
+            veh_handle: 0x4_0003,
+            driver: true,
+            components: vec![Component { id: 12, addr: 0x3102_0000, size: 0x80 }],
+        };
+        let regions = vec![
+            Region { name: "veh".into(), addr: 0x2100_0000, size: 16 },
+            Region { name: "veh+100>".into(), addr: 0x3200_0000, size: 8 },
+        ];
+        let s = Sample { t: 1.5, wall: 1.8e9, in_play: true, bytes: (0..24).collect(), faults: vec![false, true] };
+        let m = Meta { session: "session-1", seq: 1, step: 2, label: "steer_left_stopped", sample: 0, samples: 6, interval_ms: 100, image_base: 0x7FF6_0000_0000, build: "b99f876b74d4a77f" };
+        let json = sidecar(&m, &v, &regions, &s);
+        assert!(json.contains("\"regions\":[{\"name\":\"veh\",\"addr\":553648128,\"size\":16,\"offset\":0,\"fault\":false},{\"name\":\"veh+100>\",\"addr\":838860800,\"size\":8,\"offset\":16,\"fault\":true}]"));
+        write(&dir, 1, &json, &s.bytes).unwrap();
+        assert_eq!(std::fs::read(dir.join("snap_00001.bin")).unwrap().len(), 24);
+    }
+}

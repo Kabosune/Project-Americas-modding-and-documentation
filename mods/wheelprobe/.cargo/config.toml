@@ -1,0 +1,4 @@
+# Build output stays out of the repo (AGENTS.md: exports go under D:\GTA6-work).
+[build]
+target-dir = "D:/GTA6-work/wheel-ffb/wheelprobe-target"
+target = "x86_64-pc-windows-msvc"

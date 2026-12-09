@@ -1,0 +1,22 @@
+# Mission IDs found by tools/mission-replay/id_bruteforce.py and accepted by hand
+# (suffix reads as an abbreviation of the title; the rest of the brute-force hits
+# were 32-bit collisions with shop/vehicle/location labels and were discarded).
+AIR_PLAN
+AIR_TRSTP
+COA_RAID
+INT_CRED
+COM_SMGLR_RP
+CSC_ECO_MOINT
+CSC_ECO_WHINT
+CSC_SRS_MEET
+CSC_STU_FSTNT
+CSS_MISP
+CSS_MISSP
+CSS_MISCV
+CSS_MISJV
+CSS_MISTV
+HO_PAR_DTOWK
+CMP_FC
+CMP_GB
+CMP_KA
+CMP_LPN

@@ -42,7 +42,7 @@ def scan_chunk(chunk, info, rx, a, n0):
             break
         pos = zi + 2
         try:
-            full, end_pos = pi.reassemble_paged_zlib(chunk, zi, max_read=524288)
+            full, end_pos = pi.reassemble_paged_zlib(chunk, zi, max_read=16 * 1024 * 1024)
             meta = pi.parse_prd0_text_table(full) if full else None
         except Exception:
             continue

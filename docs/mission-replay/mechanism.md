@@ -23,8 +23,8 @@ It was done by static analysis only. The game was not launched, and nothing unde
 | :-: | :--- | :--- | :--- |
 | 1 | Who launches missions? | Scripts. The engine side is a script-program store (`ScriptStore`), a script-thread class family and one bytecode VM. All of them are located (§2). The launching script(s) and the start native are not identified. | Engine: Confirmed. Scripts and natives: Assumed |
 | 2 | Where is story progress? | In the save's **ScriptSaveBlocks** (script globals serialised next to the engine's CodeSaveBlocks, §3.2). The save header also carries plain, readable progress fields: mission display name, completion %, a progress word and the slot (§3.1). The save body is encrypted. | Header: Confirmed. Globals: Assumed |
-| 3 | Checkpoints? | No engine-side checkpoint state was found. Retry-from-checkpoint is a script feature. The English text has only minigame "Retry" / "Checkpoint" / "Restart" strings, no story fail screen (§4). | Assumed |
-| 4 | Built-in replay? | No "Replay Mission" string was found in the scanned text. The Xbox activity deep links only offer `Current`, `Story000` and `NEWGAME` modes, with no per-mission parameter (§5). A script-side replay or repeat controller may still exist. | Partly Confirmed (negative). Rest Assumed |
+| 3 | Checkpoints? | No engine-side checkpoint state was found, so retry-from-checkpoint is a script feature. The English text **does** carry a story fail screen: "Failed", "Retry Checkpoint", "Skip Checkpoint", "Restart Mission", "Quit Mission", "Retry or continue to the game." (§4). | Fail-screen text: Confirmed. Mechanism: Assumed |
+| 4 | Built-in replay? | Yes, the text carries a **"Mission Replay"** screen ("Replay", "Replay Task?") and 110 per-mission replay descriptions (catalog study). It is driven by scripts. The Xbox activity deep links only offer `Current`, `Story000` and `NEWGAME` modes, with no per-mission parameter (§5). | Text: Confirmed. How it is triggered: Assumed |
 | 5 | Recommended approach | First a **save-library replay**: snapshot and restore of save containers at larp's XGameSave layer. It needs no RE and gives mission starts but no checkpoints. Then a **script-global replay**, which needs the runtime discovery in §6 and gives checkpoints. Ranked in §7. | Design |
 
 ## 2. Mission launch: the engine side (Q1)
@@ -143,13 +143,15 @@ Consequences for avoiding save corruption:
 
 ## 4. Checkpoints and fail/retry (Q3)
 
-**Confirmed (negative):** No engine-side checkpoint state or fail screen was located.
+**Correction (2026-12-09).** The first version of this page said no story fail screen or "Replay Mission" text exists. That was wrong. `text_grep.py` read at most 512 KiB of each table and so skipped the one large global UI table (index 898 in the catalog study, `data.rpf` @ `0x019BE010`, > 1 MB). With the limit raised to 16 MiB the scan covers 1,114 tables and 323,915 strings, and the strings are there (§8 V7).
 
-- **The text search:**
-  - The scan covered the 1,112 English text tables in `data.rpf` (269,797 strings) and all 141 localisation archives of `pack\story000\story000.rpf` (§8 V7).
-  - The only UI strings for retry or checkpoints belong to races, stunts and minigames: `Retry`, `Retry (~1$~)`, `Checkpoint`, `Checkpoint Missed`, `Restart Race`, `Restart Lap`, `Restart Attempt`, `Retry Stunt`, `Skip`, `Skip Journey`. They are in tables `0x01954010`–`0x019AC2E0`.
-  - There is no "Mission Failed", "Retry from checkpoint", "Skip section" or "Replay Mission" string.
-- **What the absence means:** The story fail screen's text lives somewhere this scan did not cover, such as a frontend/UI movie or another text set. Or the fail screen uses labels with different wording. That is unresolved (§9).
+**Confirmed:**
+
+- **No engine-side checkpoint state** was located in the executable.
+- **The story fail screen text exists** in table `0x019BE010`: `Failed` (`0x8E5FACA9`), `Passed` (`0x9D806FAF`), `Retry Checkpoint` (`0x236C406C`, `0x91CDE568`), `Skip Checkpoint` (`0xBDB47948`, `0xBE66DC9A`), `Restart Mission` (`0xED9DBA61`, `0xAC16272E`), `Quit Mission` (`0xCD6BAAE0`, `0xFD66A724`) and `Retry or continue to the game.` (`0xF19917B1`). The catalog study resolved some keys by name: `FAIL_RETRY`, `FAIL_SKIP`, `FAIL_RESTART`, `FAIL_QUIT`, `MISSION_FAIL`.
+- Separately, races, stunts and minigames have their own `Retry` / `Checkpoint` / `Restart Race` strings (tables `0x01954010`–`0x019AC2E0`).
+
+So the game has a GTA V-style fail screen with **retry from checkpoint, skip checkpoint and restart mission**. That makes the model below much more likely, but the screen's logic is in the encrypted scripts, so how it stores the checkpoint is still Assumed.
 
 **Assumed (GTA V model) for how story checkpoints work:**
 
@@ -168,8 +170,8 @@ Consequences for avoiding save corruption:
   - `SpStoryId` / `PlaythroughId` (`0x01C39B30`, `0x03DD1CD0`).
 
   They report progress *out* to the platform. They are not a way in.
-- **Replay in the text (Confirmed, negative):** No "Replay Mission" or "Replay" UI string exists in the scanned text (§4).
-- **Assumed:** A script-side replay controller exists, because a fail/retry flow must exist. A pause-menu "replay a past mission" feature is unconfirmed either way. If it exists, its UI strings are outside the scanned tables.
+- **Replay in the text (Confirmed):** table `0x019BE010` has `Mission Replay` (`0x47AB6A68`), `Replay` (`0x524883F8`), `Replay Task` / `Replay Task?` (`0x8EBD195D`, `0x87B4A950`). The catalog study found 110 `PROG_<ID>_DESC_REPLAY` descriptions, the per-mission entries of a replay list, plus `FIN_CONT`, a post-finale "return to the game pre-finale" option.
+- **Assumed:** these belong to a script-driven "Mission Replay" screen like GTA V's pause-menu replay, which runs a past mission without keeping its result. Where it is opened from (pause menu, phone, after the finale only) is not known.
 
 ## 6. What must be found at runtime
 
@@ -201,6 +203,8 @@ This is ordered by how much it unlocks. Each item names the static anchor that m
 **Effort and risk.** Effort: low. It is file operations in larp's Rust, with no game RE, and the header parsing is in `save_headers.py`. Risk: low. The only failure modes are a hot-swap while the game is mid-write, which is avoided by doing it from a menu screen, and an untested assumption about how the save list is enumerated.
 
 ### B. Script-global replay: the path to checkpoints
+
+**Update after the catalog study.** The game ships its own "Mission Replay" screen and a fail screen with "Retry Checkpoint" / "Skip Checkpoint" (§4, §5). The best form of B is therefore to **open or drive those native screens** (find the script state or event that opens them, R1/R3/R4) rather than writing mission and stage globals by hand. The game then does its own clean-up, launch and story-state protection, and steps 2–4 and 7 below shrink to "request replay of mission X" plus "request retry at checkpoint N". Writing the globals directly stays the fallback.
 
 **What it is.** Drive the game's own replay controller by setting its globals. This needs R1–R4.
 
@@ -244,7 +248,7 @@ All commands are read-only and run from the repo root with Python 3.13.
 | V4 | Other switch tables are not the script VM | `python tools/mission-replay/jumptables.py --min 60 --limit 30` | 30 int32 jump tables ≥ 60 entries. The largest are `0x05CC3120` (479), `0x01127FB0` (306), `0x00040EC0` (264). The ones inspected (`0x05CC3120`, `0x01127FB0`, `0x00040EC0`, `0x0061D090`, `0x045E4960`, `0x01055E90`) are ordinary switches or other small VMs, not an obfuscated threaded loop like §2.1. `0x01055E90` is a 97-opcode byte VM that is not linked to scripts |
 | V5 | Command registry (negative result) | `python tools/mission-replay/cmd_registry.py --list 5 --name START_NEW_SCRIPT --name WAIT --name GET_HASH_KEY --name PLAYER_ID --name DO_SCREEN_FADE_OUT --name REQUEST_SCRIPT --name HAS_SCRIPT_LOADED --name TERMINATE_THIS_THREAD` | 892 registration calls (566 to `0x01BB1C30`, 326 to `0x01BB1CF0`), 481 distinct hashes, 0/8 name hits |
 | V6 | Save headers | `python tools/mission-replay/save_headers.py` (add `--all` to include the backup folders) | 16 containers. Names, slots 0–15, autosave flag only on slot 15. Completion 7.92–9.90. 0 blob-0/blob-1 mismatches. With `--all`, completion values are 2.97, 3.96, 4.95, 5.94, 6.93, 7.92, 8.91, 9.90 against progress words `00021004` … `00093410` |
-| V7 | UI text search | `python tools/mission-replay/text_grep.py "fail\|passed\|^skip\|restart\|replay\|^retry\|checkpoint\|^load\|autosave\|mission\|story\|progress\|complet" --max-len 45 --limit 300` and `python tools/mission-replay/text_grep.py --rpf D:\Games\GTA6\pack\story000\story000.rpf --all-nested "^(mission )?(failed\|passed)\|^skip\|^replay\|replay mission\|^retry\|checkpoint\|restart\|story mission" --max-len 60` (set `PYTHONIOENCODING=utf-8`) | 1,112 tables and 269,797 strings in `data.rpf` American. UI hits only in the minigame tables quoted in §4. `story000.rpf` gives dialogue lines only. |
+| V7 | UI text search | `python tools/mission-replay/text_grep.py "fail\|passed\|^skip\|restart\|replay\|^retry\|checkpoint\|^load\|autosave\|mission\|story\|progress\|complet" --max-len 45 --limit 300` and `python tools/mission-replay/text_grep.py --rpf D:\Games\GTA6\pack\story000\story000.rpf --all-nested "^(mission )?(failed\|passed)\|^skip\|^replay\|replay mission\|^retry\|checkpoint\|restart\|story mission" --max-len 60` (set `PYTHONIOENCODING=utf-8`) 1,114 tables and 323,915 strings in `data.rpf` American (after the 16 MiB fix; the first run read 1,112 / 269,797 and missed table `0x019BE010`). Fail-screen and replay strings as quoted in §4/§5. `story000.rpf` gives dialogue lines only. Quick check: `python tools/mission-replay/text_grep.py "^(Retry Checkpoint\|Skip Checkpoint\|Restart Mission\|Quit Mission\|Mission Replay\|Replay\|Replay Task\??\|Retry or continue to the game\.)$"` → 13 matches, all in `0x019BE010`. |
 | V8 | Deep-link modes | `python tools/exe_addrmap.py xref --out %TEMP%\mrm --regex "^americas://Story000/.*$"` | 4 strings, all in `0x02930890` |
 | V9 | Exe identity | `certutil -hashfile D:\Games\GTA6\game_scarlett_master.exe SHA256` | `e95020b2…08993` |
 
@@ -255,7 +259,7 @@ Every address in §2 that is not in this table, such as frame size `0x38`, the s
 - **Which script is which.** The flow controller, mission triggerers, replay controller and mission scripts cannot be named. The programs are encrypted and the executable carries no script names.
 - **Native hashes and handlers.** These include script start, terminate, fade, the mission flag and request/has-loaded. The registry at `0x01BB1C30` does not match joaat names. The real native table is built at runtime (R3).
 - **Global indices.** No global for story progress, the current mission, the replay-in-progress flag or the checkpoint stage is known. The VM's global arenas are only candidates (`0x0ABCE1E8`, `0x0ABCE178`, `0x0ABC3CB0`).
-- **Where the story fail screen text lives,** and whether any "Replay Mission" UI exists (§4, §5).
+- **How the fail screen and the Mission Replay screen are opened and what state they write** (§4, §5). Their text is confirmed; their logic is in the scripts.
 - **Save header semantics.** The meaning of the progress word bytes and of `+0x18`/`+0x1C`/`+0x160`. The 0.99-per-mission completion step is inferred from 8 data points.
 - **Save list enumeration.** Whether the title re-reads the save list on every Load menu open under larp (§7 A step 3).
 - **PS5 build.** Its executable is not readable yet, so nothing here is cross-checked against it.

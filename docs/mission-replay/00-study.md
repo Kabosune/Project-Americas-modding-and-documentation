@@ -7,8 +7,9 @@ This page sums up three studies and turns them into a plan for you to approve:
 | Study | File | What it covers |
 | :--- | :--- | :--- |
 | Mission catalog | [catalog.md](catalog.md), [missions.csv](missions.csv), [checkpoints.csv](checkpoints.csv) | Which missions exist and what we know about their stages |
-| Game mechanism | [mechanism.md](mechanism.md) | How the game starts missions, stores progress and restarts checkpoints |
+| Game mechanism | [mechanism.md](mechanism.md) | Static analysis of how the game starts missions, stores progress and restarts checkpoints |
 | Larp side | [larp-menu.md](larp-menu.md) (copy of `docs/mission-replay/larp-menu.md` at larp commit `60e93d3`) | What Larp's menu, hooks and save store can do |
+| **Retail `1.0.2.1` live findings** | **[01-retail-1.0.2.1-findings.md](01-retail-1.0.2.1-findings.md)**, **[content-ids.tsv](content-ids.tsv)** | **Supersedes *Assumed* sections below:** runtime `ContentDef`/`ScriptStore` tables (`138/145` `<CMissions>` mapped), `ContentManager`/`story000` lifecycle, proof that `PROGRESS_MENU` replay is unwired, and live-verified `08d17348:T17881::Jump` + `SARC0015` save-safety findings |
 
 **Labels used below.**
 - **Confirmed**: checked in the game files, Larp's source or your saves, with the evidence in the linked study.

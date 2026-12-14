@@ -10,6 +10,9 @@ import gta6_paths
 
 TOOL = "ttpf_inspect"
 DEFAULT_REL = os.path.join("data", "ttdb", "ui", "platform.ttpf")
+# Resolved ETPF texture names (names and atHash64 keys only; see docs/ttpf_rds5_etpf.md "Texture names").
+NAMES_TSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ttdb_texture_names.tsv")
+NAMES_HEADER = ("hash64", "name", "ttpf_file", "index", "folder")
 
 # Standard DXGI_FORMAT values -> (name, bytes_per_element, is_block_compressed)
 DXGI_INFO = {
@@ -638,32 +641,27 @@ def cmd_etpf(game_dir: str, roots: list, names_tsv: str, limit: int):
     print("E/N by folder: " + ", ".join(f"{k} {e / n:.1f}" for k, (n, e) in sorted(by.items()) if n))
     if not names_tsv:
         return
-    # name list check (rows: atHash64 <tab> file <tab> index <tab> name ...); the list is not in the repo
+    # name list check: every row's name must hash to its key, and the key must sit at the stated file/index
     from hash_resolver import at_hash64
     ok = bad_hash = bad_pos = 0
     keys = set()
     per_folder = Counter()
     per_kind = Counter()
     named = {}
-    with open(names_tsv, encoding="utf-8") as f:
-        for line in f:
-            c = line.rstrip("\n").split("\t")
-            if len(c) < 4 or not re.fullmatch(r"[0-9A-Fa-f]{16}", c[0]):
-                continue
-            k, rel, i, nm = int(c[0], 16), c[1], int(c[2]), c[3]
-            if at_hash64(nm) != k:
-                bad_hash += 1
-                continue
-            r = dirs.get(rel)
-            if r is None or i >= r[1]["N"] or r[1]["h1"][i] != k:
-                bad_pos += 1
-                continue
-            ok += 1
-            if k not in keys:
-                per_folder[ttpf_folder(rel)] += 1
-                per_kind[name_kind(nm)] += 1
-            keys.add(k)
-            named.setdefault(rel, {})[i] = nm
+    for k, rel, i, nm in read_name_rows(names_tsv):
+        if at_hash64(nm) != k:
+            bad_hash += 1
+            continue
+        r = dirs.get(rel)
+        if r is None or i is None or i >= r[1]["N"] or r[1]["h1"][i] != k:
+            bad_pos += 1
+            continue
+        ok += 1
+        if k not in keys:
+            per_folder[ttpf_folder(rel)] += 1
+            per_kind[name_kind(nm)] += 1
+        keys.add(k)
+        named.setdefault(rel, {})[i] = nm
     print(f"Names: rows confirmed {ok:,} (hash and position); distinct keys {len(keys):,} "
           f"({100.0 * len(keys) / len(h1_at):.1f}% of unique keys); wrong hash {bad_hash}; key not at file/index {bad_pos}")
     print("  distinct keys by folder: " + ", ".join(f"{k} {v:,}" for k, v in per_folder.most_common()))
@@ -683,7 +681,108 @@ def cmd_etpf(game_dir: str, roots: list, names_tsv: str, limit: int):
 
 
 
-SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds", "survey", "etpf")
+def read_name_rows(path: str):
+    """Yield (key, ttpf_file, index or None, name) from a name TSV.
+
+    Accepts the repo list (header hash64/name/ttpf_file/index/folder), the T068 research list
+    (header atHash64/file/index/name/...) and headerless rows hash<TAB>file<TAB>index<TAB>name."""
+    with open(path, encoding="utf-8") as f:
+        cols = None
+        for line in f:
+            c = line.rstrip("\r\n").split("\t")
+            if cols is None and c and c[0].lower() in ("hash64", "athash64"):
+                cols = {n.lower(): j for j, n in enumerate(c)}
+                continue
+            if cols is None:
+                cols = {"athash64": 0, "file": 1, "index": 2, "name": 3}
+            jk = cols.get("hash64", cols.get("athash64"))
+            jf = cols.get("ttpf_file", cols.get("file"))
+            jn, ji = cols.get("name"), cols.get("index")
+            if len(c) <= max(jk, jf, jn) or not re.fullmatch(r"(0x)?[0-9A-Fa-f]{16}", c[jk]):
+                continue
+            idx = int(c[ji]) if ji is not None and ji < len(c) and c[ji].isdigit() else None
+            yield int(c[jk], 16), c[jf], idx, c[jn]
+
+
+def load_names(path: str = NAMES_TSV) -> dict:
+    """{atHash64: name} from a name TSV (default: the repo list). Empty if the file is missing."""
+    if not os.path.isfile(path):
+        return {}
+    return {k: nm for k, _rel, _i, nm in read_name_rows(path)}
+
+
+def build_name_rows(dirs: dict, names) -> tuple:
+    """Place names in ETPF directories. dirs: {ttpf_file: etpf_dir() result}.
+
+    Returns (rows, unplaced, collisions): one row (hash64, name, ttpf_file, index, folder) per directory entry
+    whose key equals at_hash64(name), sorted by key, file and index; the number of names whose key is in no
+    file; and the number of extra names that reach an already named key (the first name in sort order is kept)."""
+    from hash_resolver import at_hash64
+    pos = {}
+    for rel, r in dirs.items():
+        for i, v in enumerate(r["h1"]):
+            pos.setdefault(v, []).append((rel, i))
+    chosen = {}
+    unplaced = collisions = 0
+    for nm in sorted(set(names)):
+        k = at_hash64(nm)
+        if k not in pos:
+            unplaced += 1
+        elif k in chosen:
+            collisions += 1
+        else:
+            chosen[k] = nm
+    rows = sorted((k, nm, rel, i, ttpf_folder(rel)) for k, nm in chosen.items() for rel, i in pos[k])
+    return rows, unplaced, collisions
+
+
+def write_name_rows(rows, out: str) -> None:
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\t".join(NAMES_HEADER) + "\n")
+        for k, nm, rel, i, folder in rows:
+            f.write(f"{k:016X}\t{nm}\t{rel}\t{i}\t{folder}\n")
+
+
+def cmd_names(game_dir: str, roots: list, sources: list, candidates: list, out: str) -> int:
+    """Verify name rows against the ETPF directories, add candidate names, and write the sorted list."""
+    from hash_resolver import at_hash64
+    dirs = {}
+    for root in roots:
+        for path in sorted(iter_ttpf(root)):
+            dirs[os.path.relpath(path, game_dir).replace("\\", "/")] = etpf_dir(path)
+    print(f"Files: {len(dirs)}; directory entries: {sum(r['N'] for r in dirs.values()):,}")
+    names = set()
+    for src in sources:
+        rows = ok = bad_hash = bad_pos = 0
+        for k, rel, i, nm in read_name_rows(src):
+            rows += 1
+            if at_hash64(nm) != k:
+                bad_hash += 1
+                continue
+            r = dirs.get(rel)
+            if r is None or i is None or i >= r["N"] or r["h1"][i] != k:
+                bad_pos += 1
+                continue
+            ok += 1
+            names.add(nm)
+        print(f"{src}: rows {rows:,}; passed {ok:,}; failed {bad_hash + bad_pos} "
+              f"(wrong hash {bad_hash}, key not at file/index {bad_pos})")
+    for src in candidates:
+        with open(src, encoding="utf-8", errors="replace") as f:
+            cand = {ln.strip() for ln in f if ln.strip()}
+        print(f"{src}: candidate names {len(cand):,}")
+        names |= cand
+    rows, unplaced, collisions = build_name_rows(dirs, names)
+    print(f"Names in: {len(names):,}; placed rows {len(rows):,}; distinct keys {len({r[0] for r in rows}):,}; "
+          f"names with no key in any file {unplaced:,}; extra names for an already named key {collisions}")
+    if out:
+        gta6_paths.ensure_parent_dir(out, game_dir)
+        write_name_rows(rows, out)
+        print(f"Wrote {out}")
+    return 0
+
+
+SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds", "survey", "etpf", "names")
 
 
 def _normalize_argv(argv):
@@ -755,12 +854,31 @@ def main():
     p_et = sub.add_parser("etpf", help="ETPF directory checks over many .ttpf (secondary hashes, duplicate keys, "
                                        "extra_blob, padding, optional name list)")
     p_et.add_argument("dirs", nargs="*", help="Folders to walk (default: <game-dir>\\data\\ttdb and <game-dir>\\pack)")
-    p_et.add_argument("--names", metavar="TSV", help="Check a name list: rows atHash64<TAB>file<TAB>index<TAB>name "
-                                                    "(file relative to --game-dir, forward slashes)")
+    p_et.add_argument("--names", metavar="TSV", nargs="?", const=NAMES_TSV,
+                      help="Check a name list (no value: tools/data/ttdb_texture_names.tsv). Rows "
+                           "hash64/name/ttpf_file/index/folder under that header, or atHash64<TAB>file<TAB>index<TAB>name "
+                           "(file relative to --game-dir, forward slashes)")
     p_et.add_argument("--limit", type=int, default=8, help="Files shown in the extra_blob bound table (0 = all)")
     gta6_paths.add_game_dir_arg(p_et, suppress=True)
 
+    p_nm = sub.add_parser("names", help="Verify resolved texture names against the ETPF directories, add candidate "
+                                         "names, and write the sorted name list (names and keys only)")
+    p_nm.add_argument("dirs", nargs="*", help="Folders to walk (default: <game-dir>\\data\\ttdb and <game-dir>\\pack)")
+    p_nm.add_argument("--from", dest="sources", action="append", default=[], metavar="TSV",
+                      help="Name rows to re-verify (repeatable; default: tools/data/ttdb_texture_names.tsv). "
+                           "Rows that fail the hash or position check are dropped")
+    p_nm.add_argument("--candidates", action="append", default=[], metavar="TXT",
+                      help="Plain text, one candidate name per line (repeatable); kept when at_hash64(name) is a key")
+    p_nm.add_argument("--out", default=None, metavar="TSV",
+                      help="Write the sorted list here (default: print counts only). To update the repo list, "
+                           "pass tools/data/ttdb_texture_names.tsv")
+    gta6_paths.add_game_dir_arg(p_nm, suppress=True)
+
     args = ap.parse_args(_normalize_argv(sys.argv[1:]))
+    if args.cmd == "names":
+        roots = args.dirs or [os.path.join(args.game_dir, "data", "ttdb"), os.path.join(args.game_dir, "pack")]
+        cmd_names(args.game_dir, roots, args.sources or [NAMES_TSV], args.candidates, args.out)
+        return
     if args.cmd == "etpf":
         roots = args.dirs or [os.path.join(args.game_dir, "data", "ttdb"), os.path.join(args.game_dir, "pack")]
         cmd_etpf(args.game_dir, roots, args.names, args.limit)

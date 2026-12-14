@@ -1,6 +1,7 @@
 # TTDB / `.ttpf` (`RDS5` + `ETPF`) Tiled Texture Database Format
 
-> **Tool:** [`tools/ttpf_inspect.py`](../tools/ttpf_inspect.py) (`summary`, `survey`, `etpf`, `decompress`, `extract-dds`)
+> **Tool:** [`tools/ttpf_inspect.py`](../tools/ttpf_inspect.py) (`summary`, `survey`, `etpf`, `names`, `decompress`, `extract-dds`)
+> **Data:** [`tools/data/ttdb_texture_names.tsv`](../tools/data/ttdb_texture_names.tsv): resolved texture names (names and `atHash64` keys only, no texture data)
 > **Scope:** the `RDS5` chunk container and the `ETPF` texture directory of all `.ttpf` files. BCPack decoding is out of scope.
 
 ## Overview
@@ -34,6 +35,12 @@ They consist of two layers:
 | `extra_blob`: "metadata/hash blob". | Size behaves like a packed name table. **Hypothesis:** NUL-terminated texture names, padded to 16 B, obfuscated or encrypted. | V7: bounds from the resolved names. |
 | Directory "zero-padded to 4 KB before chunk 0". | Padded to whole 4 KB pages **counted from the `ETPF` start** (55/57), not from file offset 0 (chunk 0 is 4 KB-aligned in the file in only 5/57). | V6. |
 | 673 texture names known (research note 04). | 17,414 keys have a hash-checked name (4.9% of unique keys). The list is kept outside the repo; naming patterns and counts are in [Names](#texture-names-t068). | V7. |
+
+### Changes in T070 (what changed and why)
+
+| Old claim | New claim | Why |
+| :--- | :--- | :--- |
+| The 17,414-name list stays in the research folder, outside the repo. | The list is in the repo as `tools/data/ttdb_texture_names.tsv` (17,420 rows, 17,414 keys). `hash_resolver.py` loads it for reverse `atHash64` lookups, `ttpf_inspect.py etpf --names` checks it by default, and `ttpf_inspect.py names` rebuilds and extends it. | The owner approved committing the hash-to-name list. Every row was re-verified before the commit: 0 of 17,420 failed (V8). |
 
 ---
 
@@ -212,7 +219,29 @@ Other per-texture distributions (V4):
   | Other | 582 | |
 
 - **Hypothesis:** `_ma` / `_mb` are packed material maps (albedo plus extra channels, and roughness / metal / AO). Confirming it needs one decoded texture per suffix.
-- **The name list itself is not in the repo.** `hash_resolver.py` keeps only short, hand-confirmed vocabulary lists and caches harvested strings outside the repo (`D:\GTA6-work\hash_resolver`). The 17,414-name list stays in the research folder (`D:\GTA6-work\research-2026-12-14\work-ttdb2\ttdb_names_resolved.tsv`); `ttpf_inspect.py etpf --names` checks any such list.
+- **The name list is in the repo (T070):** [`tools/data/ttdb_texture_names.tsv`](../tools/data/ttdb_texture_names.tsv). It holds names and keys only, no texture data.
+
+#### The name list file (T070)
+
+UTF-8, LF line ends, tab-separated, one header line, then one row per `ETPF` directory entry that has a name. Rows are sorted by key, then file, then index.
+
+| Column | Meaning |
+| :--- | :--- |
+| `hash64` | the entry's `atHash64` key (`textures_hashes[N]`), 16 upper-case hex digits |
+| `name` | the texture name; `hash_resolver.at_hash64(name)` equals `hash64` |
+| `ttpf_file` | the `.ttpf` file, relative to the game folder, forward slashes |
+| `index` | the entry's index in that file's `ETPF` directory |
+| `folder` | `ttdb` sub-folder (`props`, `maps`, …), or `pack/<pack>` for pack files (`ttpf_inspect.ttpf_folder`) |
+
+17,420 rows and 17,414 distinct keys: 6 keys sit in two files and get one row per file. No two names share a key.
+
+**How it was built.** T068 hashed about 600 M candidate names from a 2.51 M-string dictionary (exe string tables, the hash-resolver cache, pack XMLs, the PS5 package lists, community tool sources, repo docs) and from naming patterns: model name × material suffix (`_nm`, `_ma`, `_mb`, …), terrain grid tiles, area atlases, mutations and suffix swaps. A name was kept when its `atHash64` equalled a key in one of the 57 `ETPF` directories. With 357k keys the expected number of false 64-bit matches is about 10⁻⁵. T070 re-verified every row with `ttpf_inspect.py names` and wrote the sorted file (V8).
+
+**Regenerate or extend.** `ttpf_inspect.py names` reads only `.ttpf` headers, chunk tables and `ETPF` directories (no texture data). It re-checks every row of the `--from` lists (default: the repo file): the name must hash to the key, and the key must be at that file and index. It drops rows that fail and prints the count. Then it hashes the `--candidates` names (plain text, one per line) and keeps those whose key is in any file. Each kept name gets one row per directory entry that holds its key. The command writes the sorted list to `--out`:
+```
+python -B tools/ttpf_inspect.py names --candidates my_names.txt --out tools/data/ttdb_texture_names.tsv
+```
+Without `--out` it only prints the counts. Review the diff before committing: rows are only added for names whose key is in the game files.
 
 ---
 
@@ -244,11 +273,20 @@ Output summary:
 - `Directory padding: chunk0 - etpf_off == align4K(16 + 32*N + E) in 55/57; chunk0 4 KiB-aligned in the file in 5/57; padding all zero in 57/57; padding bytes 176..4032`; the 2 others are `maps\ttdb_maps_0_7.ttpf` and `vfx\ttdb_vfx.ttpf`.
 - `E/N: min 16.00 (data/ttdb/ui/platform.ttpf), max 57.84 (data/ttdb/props/octa_imposters.ttpf)` and the per-folder `E/N` line.
 
-**V7. Name list check** (the list is outside the repo):
+**V7. Name list check** (T068 ran it on the research list; T070 gives the same output on the repo list with `--names` alone):
 ```
 python -B tools/ttpf_inspect.py etpf --names D:\GTA6-work\research-2026-12-14\work-ttdb2\ttdb_names_resolved.tsv --limit 0
 ```
 Output summary: `Names: rows confirmed 17,420 (hash and position); distinct keys 17,414 (4.9% of unique keys); wrong hash 0; key not at file/index 0`, the folder and naming-pattern lines above, and one bound line per named file (41 files, all `packed names fit ... True`). For `ttdb_graphics.ttpf`: `N 912, named 773, E 17,040; sum(len+1) known 14,394; ... 16 B/texture + names fit: False; avg bytes left per unknown 19.04 vs known avg 18.62`. Spot check: `python -B tools/hash_resolver.py lookup controller` gives `0xA55E8BE9366FB118`, the only key of `ui\platform.ttpf`.
+
+**V8. Repo name list re-verification and rebuild** (T070, about 10 s):
+```
+python -B tools/ttpf_inspect.py names --from D:\GTA6-work\research-2026-12-14\work-ttdb2\ttdb_names_resolved.tsv --out D:\GTA6-work\T070\from_research.tsv
+python -B tools/ttpf_inspect.py names --out D:\GTA6-work\T070\ttdb_texture_names.tsv
+fc /b tools\data\ttdb_texture_names.tsv D:\GTA6-work\T070\ttdb_texture_names.tsv
+python -B tools/ttpf_inspect.py etpf --names --limit 0
+```
+Output summary: both `names` runs print `Files: 57; directory entries: 357,115`, `rows 17,420; passed 17,420; failed 0 (wrong hash 0, key not at file/index 0)` and `Names in: 17,414; placed rows 17,420; distinct keys 17,414; names with no key in any file 0; extra names for an already named key 0`. The first run builds the repo file from the T068 research list; the second rebuilds it from the repo file, and `fc` reports no differences. `etpf --names` (default: the repo list) prints the same `Names:` line as V7. The offline test `python -B -m unittest tests.test_t070_texture_names` checks, without the game, that every row's name hashes to its key, that the rows are sorted, and that each entry and each key appears only once.
 
 **V5. One file:**
 ```

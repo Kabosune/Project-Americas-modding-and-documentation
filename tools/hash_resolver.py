@@ -393,6 +393,25 @@ class HashDatabase:
                 expanded.add(w.replace("::", "__"))
         return self.add_strings(expanded, "standard_rage_vocab")
 
+    def load_name_tsv(self, path: str, source_name: str = "ttdb_texture_names") -> int:
+        """Add atHash64 -> name rows from a name TSV whose header has `hash64` and `name` columns
+        (tools/data/ttdb_texture_names.tsv). Rows are taken as listed (that file is verified by
+        `ttpf_inspect.py names`); only the 64-bit table is filled. Returns rows added."""
+        added = 0
+        with open(path, "r", encoding="utf-8") as f:
+            head = f.readline().rstrip("\r\n").split("\t")
+            jk, jn = head.index("hash64"), head.index("name")
+            for line in f:
+                c = line.rstrip("\r\n").split("\t")
+                if len(c) <= max(jk, jn):
+                    continue
+                k = int(c[jk], 16)
+                if k not in self.hash64:
+                    self.hash64[k] = c[jn]
+                    added += 1
+        self.sources[source_name] = self.sources.get(source_name, 0) + added
+        return added
+
     def resolve_lit32(self, h: int) -> Optional[str]:
         return self.lit32.get(h)
 
@@ -426,6 +445,10 @@ class HashDatabase:
             payload = json.load(f)
         self.sources.update(payload.get("sources", {}))
         return self.add_strings(payload.get("strings", []), "cache", index_64=index_64)
+
+
+# Resolved ETPF (.ttpf) texture names: names and keys only, verified against the game (docs/ttpf_rds5_etpf.md).
+TEXTURE_NAMES_TSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ttdb_texture_names.tsv")
 
 
 def default_cache_path() -> str:
@@ -679,8 +702,10 @@ def load_or_harvest_db(game_dir: str, cache_path: Optional[str], use_cache: bool
     if use_cache and os.path.isfile(cpath):
         db.load_standard_vocab()
         db.load_cache(cpath, index_64=True)
-        return db
-    harvest_game_dir(game_dir, db, index_64=True, fast=fast)
+    else:
+        harvest_game_dir(game_dir, db, index_64=True, fast=fast)
+    if os.path.isfile(TEXTURE_NAMES_TSV):
+        db.load_name_tsv(TEXTURE_NAMES_TSV)
     return db
 
 

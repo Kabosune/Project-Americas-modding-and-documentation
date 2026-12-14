@@ -6,6 +6,15 @@ Hex-backed binary analysis of GTA 6's two script RPF9 containers in `d:\Games\GT
 
 All findings below are derived strictly from archive metadata and asset payloads (zero executable analysis).
 
+### Changes in T067 (what changed and why)
+
+| Old claim | New claim | Why |
+| :--- | :--- | :--- |
+| `script.rpf` Nested #1 spans `0xC4000..0x428330` (to EOF). | It ends at `0x4282B0`. The last `0x80` bytes (`0x4282B0..0x428330`) are the root archive's EOF trailer (root `u3 = 0x80`). | Each RPF9 archive ends with a `u3`-byte trailer (see [rpf9.md](rpf9.md), EOF trailer); Nested #1's own trailer is `0x422000..0x4282B0` (V2). |
+| `story000_script.rpf` Nested #1 holds 741 encrypted `.ysc` resources. | It holds **745**: 741 start at 4 KB boundaries and **4 are packed at 16-byte alignment** (`0x605D0`, `0xFBE0D0`, `0x22965E0`, `0x2BDC120`). 745 = the nested `entry_count`. | `script_inspect.py encrypted` now also counts zero-headed resources that start at 16-byte (not 4 KB) offsets (V1). |
+| `0x3123000` is an unexplained "high-entropy non-zero-header page". | It is Nested #1's EOF trailer, `0x3123000..0x3126E30` = `u3 = 0x3E30` bytes. | V2. |
+| Nested #3's file at `0x4A38000` is `199,728` B. | That span runs to EOF and includes Nested #3's trailer (`0x4A68B00..0x4A68B50`) and the root trailer (`0x4A68B50..0x4A68C30`), so the file is at most `199,424` B. | V2 trailer offsets. |
+
 ---
 
 ## 1. Archive Hierarchy & Nested RPF9 Layout
@@ -18,7 +27,9 @@ Both top-level script archives use root RPF9 `key_id = 0xC0A92754` (`KEY_D`, sha
 | :--- | :--- | ---: | :--- | ---: | :--- | :--- | :--- |
 | **Root** | `0x00000000` | `4,358,960` | `0x260` / `0x240` / `0x80` | `2` | `0xC0A92754` | `0x90F01` | Container for Nested #0 & #1 |
 | **Nested #0** | `0x00001000..0x000C4000` | `798,720` | `0x480` / `0x460` / `0x40` | `2` | `0x5A5B4C6F` | `0x90F01` | 1 encrypted RSC (`0x2000`) + 1 unencrypted 2.70 MB RAGE 9 Binary Object Graph (`0x53000`) |
-| **Nested #1** | `0x000C4000..0x00428330` | `3,556,144` | `0x11F10` / `0xEF90` / `0x62B0` | `1,012` | `0xDA72573E` | `0x90F02` | **1,012 unencrypted RAGE 9 PSOs (`PSIN`)**, all root `LSCH = 0xDE396FE2` (`1,012/1,012` `CHKS` verified) |
+| **Nested #1** | `0x000C4000..0x004282B0` | `3,556,016` | `0x11F10` / `0xEF90` / `0x62B0` | `1,012` | `0xDA72573E` | `0x90F02` | **1,012 unencrypted RAGE 9 PSOs (`PSIN`)**, all root `LSCH = 0xDE396FE2` (`1,012/1,012` `CHKS` verified) |
+
+> **Root trailer:** `0x004282B0..0x00428330` (`0x80` B = root `u3`).
 
 > **Note on `key_id = 0x5A5B4C6F`:** Nested #0 of `script.rpf` introduces a 5th RPF9 `key_id` not seen among the 22 top-level `.rpf` headers.
 
@@ -28,9 +39,9 @@ Both top-level script archives use root RPF9 `key_id = 0xC0A92754` (`KEY_D`, sha
 | :--- | :--- | ---: | :--- | ---: | :--- | :--- | :--- |
 | **Root** | `0x00000000` | `78,023,728` | `0x2B0` / `0x280` / `0xE0` | `4` | `0xC0A92754` | `0x90F01` | Container for Nested #0–#3 |
 | **Nested #0** | `0x00001000..0x00018000` | `94,208` | `0x8A0` / `0x810` / `0x140` | `13` | `0xDA72573E` | `0x90F01` | **12 encrypted non-RSC files** (+1 root dir = 13), 22 × 4 KB payload pages (`0x2000..0x17FFF`), no 16-byte zeroed RSC header |
-| **Nested #1** | `0x00018000..0x03127000` | `51,441,664` | `0xE5F0` / `0xBB70` / `0x3E30` | `745` | `0xDA72573E` | `0x90F02` | **741 encrypted compiled `.ysc` RSC resources** (`0x27000..0x3126FFF`, 49.87 MB) + 2 non-`00*16` pages (`0x0716000`, `0x3123000`) + dirs |
+| **Nested #1** | `0x00018000..0x03127000` | `51,441,664` | `0xE5F0` / `0xBB70` / `0x3E30` | `745` | `0xDA72573E` | `0x90F02` | **745 encrypted compiled script (`zscript`) resources**: 741 at 4 KB boundaries + 4 packed at 16 B (`0x27000..0x3122FFF`) + 1 non-`00*16` page (`0x0716000`); EOF trailer `0x3123000..0x3126E30` |
 | **Nested #2** | `0x03127000..0x04A37000` | `26,279,936` | `0x28500` / `0x22AC0` / `0x199F0` | `2,309` | `0xDA72573E` | `0x90F02` | **2,309 unencrypted RAGE 9 PSOs (`PSIN`)**, all root `LSCH = 0xF4FC446B` (`2,309/2,309` `CHKS` verified, `75.67 MB` decompressed) |
-| **Nested #3** | `0x04A37000..0x04A68C30` | `203,824` | `0x330` / `0x320` / `0x50` | `1` | `0xDA72573E` | `0x90F01` | **1 encrypted non-RSC file** @ `0x4A38000` (`199,728` B, prefix `1f f8 39 11`) |
+| **Nested #3** | `0x04A37000..0x04A68B50` | `203,600` | `0x330` / `0x320` / `0x50` | `1` | `0xDA72573E` | `0x90F01` | **1 encrypted non-RSC file** @ `0x4A38000` (≤ `199,424` B, prefix `1f f8 39 11`); trailer `0x4A68B00..0x4A68B50`. Root trailer `0x4A68B50..0x4A68C30` (`0xE0`). |
 
 > **Payload start rule:** In all nested RPF9s, the payload region begins at `nested_start + align4096(hdr.u1)` (e.g., `0x18000 + align4096(0xE5F0) = 0x27000` in `story000_script.rpf` Nested #1).
 
@@ -53,9 +64,9 @@ Unencrypted payloads inside RPF9 (both binary resources and PSOs) are split into
 
 ### 3.1 On-Disk Layout (`story000_script.rpf` Nested #1 & `script.rpf` Nested #0)
 
-Compiled RAGE 9 script resources (`.ysc`) are stored in **`story000_script.rpf` Nested #1 (`741` entries, `49.87 MB`)** and **`script.rpf` Nested #0 (`1` entry @ `0x2000`, `331,760` bytes)**:
+Compiled RAGE 9 script resources (`.ysc`) are stored in **`story000_script.rpf` Nested #1 (`745` entries: `741` 4 KB-aligned, `49.87 MB`, plus 4 small ones packed at 16 B)** and **`script.rpf` Nested #0 (`1` entry @ `0x2000`, `331,760` bytes)**:
 
-- **Alignment:** Every entry starts on a **4 KB (`0x1000`)** boundary.
+- **Alignment:** 741/745 entries start on a **4 KB (`0x1000`)** boundary. The other 4 are packed at 16-byte alignment behind a preceding entry. The statistics below cover the 741 4 KB-aligned entries.
 - **16-byte Zeroed RSC Placeholder (`+0x00..+0x0F`):** All 16 bytes are `0x00`, matching the zeroed RSC header placeholder used for RAGE 9 binary resources across RPF9.
 - **Encrypted Payload (`+0x10..`):** Immediately follows the 16 zero bytes. Every entry's encrypted payload length is padded to a **16-byte multiple** (`740/741` end on `mod 16 == 0`; the 1 entry ending on `mod 16 == 15` has `0x00` as its final ciphertext byte).
 
@@ -90,11 +101,11 @@ Without inspecting any executable, statistical analysis of the `+0x10` headers a
    ```
    A block cipher in ECB/CBC mode would exhibit full avalanche across all 16 bytes from any 1-bit plaintext difference. The observed 1–2 bit differences in bytes `2..7` prove that:
    - The underlying plaintext begins with a **zlib `78 DA` header** compressing a RAGE 9 `scrProgram` header (whose leading zero fields produce nearly identical initial deflate Huffman headers), and
-   - The encryption is a **32-slot byte/bit-preserving stream-cipher or XOR keystream transform** (analogous in role to GTA V / RDR2's multi-key NG script encryption, but using 32 slots instead of 101).
+   - The encryption is a **32-slot byte/bit-preserving stream-cipher or XOR keystream transform** (**Hypothesis:** a counter-mode cipher where entries sharing a slot share a key/IV, so ≤ 32 distinct key/IV pairs are in use) (analogous in role to GTA V / RDR2's multi-key NG script encryption, but using 32 slots instead of 101).
 3. **Same cipher on non-RSC entries:** `story000_script.rpf` Nested #0 (`0x02000`, `1f f8 11 5b...`) and Nested #3 (`0x4A38000`, `1f f8 39 11...`) share the prefix `1f f8`, and Nested #0 `0x07000` (`5a 7a c4 7b...`) and `0x13000` (`5a 7a c5 79...`) share `5a 7a`.
 4. **Two non-`00*16` pages in `story000_script.rpf` Nested #1:**
    - `0x0716000` (`5,296` B): preceded by a non-zero 16-byte header (`00 fe 9f fc 0b f4 85 01 5e 00 00 00 00 00 00 00`) followed by `78 da dc 59 ...` which inflates `5,796` structured bytes (`0x800000xx` flags and `-1` sentinels) before hitting `invalid distance too far back` at relative offset `0x59F`.
-   - `0x3123000`: high-entropy non-zero-header page.
+   - `0x3123000`: not a resource. It is Nested #1's EOF trailer (`u3 = 0x3E30`, `0x3123000..0x3126E30`).
 
 ### 3.3 Comparison with GTA V / RDR2 `scrProgram` (`.ysc`)
 
@@ -182,3 +193,30 @@ python tools/script_inspect.py psos "d:\Games\GTA6\pack\story000\story000_script
 # Summarize the 741 encrypted .ysc script resources and 32-key-slot distribution
 python tools/script_inspect.py encrypted "d:\Games\GTA6\pack\story000\story000_script.rpf" --limit 10
 ```
+
+---
+
+## 7. Verification
+
+All commands are read-only. Run them from the repo root.
+
+**V1. 745 script resources** (under 1 s):
+```
+python -B tools/script_inspect.py encrypted "D:\Games\GTA6\pack\story000\story000_script.rpf" --limit 3
+```
+Output summary: `Nested #1 @ 0x00018000, RPF9 count=745`; `Entries (16B zeroed RSC @ 4KB): 741`; `Distinct 2-byte prefixes : 32 (key-slot distribution: min=15, max=33)`; `16B-packed starts (not @ 4KB) : 4 (file offsets 0x605D0, 0xFBE0D0, 0x22965E0, 0x2BDC120); 4KB + packed = 745`.
+
+**V2. Nested and root trailers:**
+```
+python -B tools/doc_verify_rpf9.py trailer script.rpf pack/story000/story000_script.rpf
+python -B tools/doc_verify_rpf9.py trailer --nested --limit 12 script.rpf pack/story000/story000_script.rpf
+```
+Output summary: root rows `script.rpf 80 4282B0 16 ...` and `story000_script.rpf E0 4A68B50 16 ...`; nested rows `script.rpf +0xC4000: u3=0x62B0 trailer 0x422000..0x4282B0`, `story000_script.rpf +0x18000: u3=0x3E30 trailer 0x3123000..0x3126E30`, `story000_script.rpf +0x4A37000: u3=0x50 trailer 0x4A68B00..0x4A68B50`.
+
+**V3. `script.rpf` layout:**
+```
+python -B tools/script_inspect.py summary "D:\Games\GTA6\script.rpf"
+```
+Output summary: `Nested #0 ... key=0x5A5B4C6F`, `1 encrypted RSC resource(s) before 0x00053000 (prefix2=['daeb'])`, `42 x 64KB zlib chunks -> 2,702,384 B`; `Nested #1 ... count=1012 ... 1,012/1,012 CHKS verified`. (The tool still prints Nested #1's end as `0x00428330`, the file end.)
+
+**Hypothesis (research note 05, from an external tool, not reproduced here):** the 2,702,384-byte "binary object graph" in Nested #0 is a single `.zasd` (`AnimScriptDataStore`) file rather than compiled-script metadata, and the 1,012 PSOs in `script.rpf` Nested #1 are placement files.

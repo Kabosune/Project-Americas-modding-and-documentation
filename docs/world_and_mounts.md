@@ -13,7 +13,15 @@ Companion tools:
 - [`tools/doc_verify_rpf9.py`](../tools/doc_verify_rpf9.py): `zlib-scan` and `gdk`.
 - [`tools/vfs_map.py`](../tools/vfs_map.py): `dlc-tree` and `mounts`.
 
-All counts below cover those three archives unless a row says otherwise (see [Verification](#verification)).
+All counts below cover those three archives unless a row says otherwise (see [Verification](#verification)). The manifests of all 9 packs are in [pack_manifests.md](pack_manifests.md); the GDK files are described in more depth in [platform_metadata.md](platform_metadata.md).
+
+### Changes in T067 (what changed and why)
+
+| Old claim | New claim | Why |
+| :--- | :--- | :--- |
+| **Hypothesis:** `microsoft_gameconfig.bin` is a compiled registry-hive form of `MicrosoftGame.Config`. | **Confirmed.** The hive's values repeat the config: `TitleId 0x7952987A`, `StoreId 9NL3WWNZLZZN`, `Version 1.0.2.1`, `Executable\00000000\Name game_scarlett_master.exe`, `TargetDeviceFamily Scarlett`, `PersistentLocalStorage\SizeMB 2048`, `VirtualMachine` memory modes and `SMTEnabled 1`, plus the `ShellVisuals` logo names. | V4 (`platform_meta.py regf` parses the hive). |
+| Chunk `3009` holds only `Update.alignmentchunk`; **Hypothesis:** padding for title updates. | Chunk `3009` is the only chunk with an attribute: `Marker="Launch"`. `Update.alignmentchunk` is 1 byte (`0x30`). | V4 (`platform_meta.py layout`). |
+| **Hypothesis:** `$(target)/` and `$(common)/` expand to `platform:/` and `common:/`. | The manifests use three macros: `$(root)` (the pack's own `changesets/` and `include/` files), `$(target)` (registered data files) and `$(common)` (shared movies). All three are `.rdata` strings in the exe, next to the mount templates `%s:/%s/` and `%sCRC:/%s/`. How they expand is still a hypothesis. | [pack_manifests.md](pack_manifests.md) V3. |
 
 ---
 
@@ -102,7 +110,7 @@ File counts exclude directory entries.
 | `3006` | 1 | `core_bvh4.rpf` |
 | `3007` | 6 | `core_restofworld.rpf` + 5 `.ttpf` (`textures_loose`, `ttdb_peds`, `ttdb_props`, `ttdb_ui`, `ttdb_vfx`) |
 | `3008` | 2 | `core_restofworld001.rpf`, `ttdb_ui.ttpf` |
-| `3009` | 1 | `Update.alignmentchunk` |
+| `3009` | 1 | `Update.alignmentchunk` (1 byte, `0x30`); the chunk carries `Marker="Launch"` |
 
 ---
 
@@ -110,8 +118,9 @@ File counts exclude directory entries.
 
 - The `fileType` "Purpose" column and the "Content" column in section 1 are read off the enum names and file paths. **Hypothesis:** they have not been checked against how the engine consumes each type.
 - **Hypothesis:** `PERMANENT_ITYP_FILE` archetypes load at startup and stay resident. The name suggests this; it has not been verified.
-- **Hypothesis:** `microsoft_gameconfig.bin` is a compiled registry-hive form of `MicrosoftGame.Config`. Only its `regf` magic and the `GameConfigRegRWVersion` value name have been verified.
-- **Hypothesis:** the `$(target)/` and `$(common)/` prefixes are macro roots that expand to the `platform:/` and `common:/` mounts.
+- `microsoft_gameconfig.bin` is a registry-hive form of `MicrosoftGame.Config`: its values repeat the config's (V4).
+- **Hypothesis:** the `$(target)/` and `$(common)/` prefixes are macro roots that expand to the `platform:/` and `common:/` mounts of the pack (`%s:/%s/`). `$(root)` is the pack's own root.
+- **Hypothesis:** the `Marker="Launch"` on chunk `3009`, the last chunk, is the GDK launch marker: the title can start once the chunks up to the marker are installed, so here the whole package must be installed first.
 - `gameos.xvd` is the GameOS runtime image named by the `Microsoft.GameOs` package dependency. Its contents are not inspected here.
 
 ---
@@ -158,10 +167,17 @@ python -B tools/vfs_map.py mounts
 ```
 Output summary: `EXE VFS paths (game_scarlett_master.exe): 65`; prefixes `common:/` 36, `platform:/` 17, `americas:/` 7, `%s_common:/` 1, `%s_platform:/` 1, `commoncrc:/` 1, `extra:/` 1, `ms-windows-store:/` 1. These are plain `.rdata` string counts; nothing is disassembled.
 
+**V4. GDK hive and layout marker (T067):**
+```
+python -B tools/platform_meta.py regf
+python -B tools/platform_meta.py layout
+```
+Output summary: `microsoft_gameconfig.bin: 8,192 bytes; regf seq=4/4 version=1.3`; key `[{01fb2601-56ee-eb12-c6de-5bcb95a5bc32}]` with `GameConfigRegRWVersion (DWORD) = 1`, `Version (SZ) = 1.0.2.1`, `StoreId (SZ) = 9NL3WWNZLZZN`, `TitleId (DWORD) = 2035456122 (0x7952987A)`, subkeys `Executable\00000000` (`Name = game_scarlett_master.exe`, `TargetDeviceFamily = Scarlett`), `PersistentLocalStorage` (`SizeMB = 2048`), `ShellVisuals`, `VirtualMachine` (`XboxAnacondaTitleMemory = Advanced`, `SMTEnabled = 1`, `XboxLockhartTitleMemory = Advanced`). `layout`: `25 chunks; chunks with a Marker attribute: [('3009', 'Marker="Launch"')]`; `Update.alignmentchunk: 1 byte(s): 30`.
+
 ---
 
 ## Open questions
 
-- More pack archives probably carry their own content XMLs. A quick scan finds them in `core_restofworld001.rpf` and `shared_minigame000_bvh4.rpf` (`python -B tools/doc_verify_rpf9.py zlib-scan pack/core_restofworld001/core_restofworld001.rpf pack/shared_minigame000_bvh4/shared_minigame000_bvh4.rpf -v`), but they are outside this doc's three-archive scope. A full `zlib-scan --all` (150 GB) has not been run.
+- ~~More pack archives probably carry their own content XMLs.~~ Answered in [pack_manifests.md](pack_manifests.md): every pack has its manifests in plaintext (`story000`'s are mid-archive at `0x3E30E2000`).
 - How `$(target)/` and `$(common)/` map to concrete mounts per pack (see Field semantics).
-- Why chunk `3009` holds only `Update.alignmentchunk` (**Hypothesis:** it is a padding/alignment chunk used for title updates).
+- Why the launch-marker chunk `3009` holds only a 1-byte `Update.alignmentchunk`.

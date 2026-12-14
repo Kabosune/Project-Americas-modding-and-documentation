@@ -271,50 +271,285 @@ def iter_find(path: str, needle: bytes, max_bytes: int = 0) -> Iterator[int]:
             base += len(blk)
 
 
+def header_variant(h: Dict[str, object]) -> int:
+    """Header layout variant: bits 16..19 of const_a (+0x18): 4, 5 or 6 on this dump."""
+    return (int(h["const_a"]) >> 16) & 0xF
+
+
+def is_rpf9_header(h: Dict[str, object], v4_only: bool = False) -> bool:
+    """Plausible RPF9 header: magic + const_a == 0x000?7A00 (variants v4/v5/v6).
+
+    v4_only reproduces the pre-T067 filter (const_a == 0x47A00 and const_b == 0x150),
+    which misses every v5/v6 nested header.
+    """
+    if h["magic"] != RPF9_MAGIC:
+        return False
+    if v4_only:
+        return h["const_a"] == 0x00047A00 and h["const_b"] == 0x150
+    return (int(h["const_a"]) & 0xFFF0FFFF) == 0x7A00 and int(h["entry_count"]) > 0
+
+
+def scan_nested(path: str, max_bytes: int = 0, v4_only: bool = False) -> List[Tuple[int, Dict[str, object]]]:
+    """All nested RPF9 headers in an archive (offset != 0), streamed."""
+    out: List[Tuple[int, Dict[str, object]]] = []
+    with open(path, "rb") as f:
+        for o in iter_find(path, RPF9_MAGIC, max_bytes):
+            if o == 0:
+                continue
+            f.seek(o)
+            buf = f.read(0x60)
+            if len(buf) < 0x60:
+                continue
+            h = parse_header(buf)
+            if is_rpf9_header(h, v4_only):
+                out.append((o, h))
+    return out
+
+
+TSV_FIELDS = ("archive", "offset", "variant", "u1", "u2", "u3", "const_a", "const_b", "sub_flags",
+              "entry_count", "key_id", "version_flags", "r30")
+
+
+def header_row(rel: str, off: int, h: Dict[str, object]) -> Dict[str, object]:
+    return {"archive": rel, "offset": off, "variant": header_variant(h), "u1": h["u1"], "u2": h["u2"],
+            "u3": h["u3"], "const_a": h["const_a"], "const_b": h["const_b"], "sub_flags": h["sub_flags"],
+            "entry_count": h["entry_count"], "key_id": h["key_id"], "version_flags": h["version_flags"],
+            "r30": struct.unpack_from("<I", h["reserved"], 0)[0]}
+
+
+def write_tsv(path: str, rows: List[Dict[str, object]], game_dir: str) -> None:
+    from gta6_paths import ensure_parent_dir
+    ensure_parent_dir(path, game_dir)
+    with open(path, "w", encoding="utf-8", newline="\n") as t:
+        t.write("\t".join(TSV_FIELDS) + "\n")
+        for r in rows:
+            t.write("\t".join(str(r[k]) if k in ("archive", "offset", "variant", "entry_count") else f"0x{int(r[k]):X}"
+                              for k in TSV_FIELDS) + "\n")
+
+
+def read_tsv(path: str) -> List[Dict[str, object]]:
+    rows: List[Dict[str, object]] = []
+    with open(path, encoding="utf-8") as t:
+        cols = t.readline().rstrip("\n").split("\t")
+        for line in t:
+            vals = line.rstrip("\n").split("\t")
+            r: Dict[str, object] = {}
+            for k, v in zip(cols, vals):
+                r[k] = v if k == "archive" else int(v, 0)
+            rows.append(r)
+    return rows
+
+
 def cmd_nested(args: argparse.Namespace) -> int:
     rels = args.rpf or list_archives(args.game_dir)
     max_bytes = args.max_mb * 1024 * 1024
     total_nested = total_aligned = n_with = 0
     all_valid: List[Dict[str, object]] = []
+    rows: List[Dict[str, object]] = []
     top_prefix = read_header(os.path.join(args.game_dir, "common.rpf"))["toc32"] if os.path.isfile(
         os.path.join(args.game_dir, "common.rpf")) else None
     for rel in rels:
         path = rel if os.path.isabs(rel) else os.path.join(args.game_dir, rel)
-        hits = [o for o in iter_find(path, RPF9_MAGIC, max_bytes) if o != 0]
-        valid: List[Tuple[int, Dict[str, object]]] = []
-        with open(path, "rb") as f:
-            for o in hits:
-                f.seek(o)
-                buf = f.read(0x60)
-                if len(buf) < 0x60:
-                    continue
-                h = parse_header(buf)
-                # A real nested header carries the same constants as top-level ones.
-                if h["const_a"] == 0x00047A00 and h["const_b"] == 0x150:
-                    valid.append((o, h))
+        valid = scan_nested(path, max_bytes, args.v4_only)
         aligned = sum(1 for o, _ in valid if o % 0x1000 == 0)
         total_nested += len(valid)
         total_aligned += aligned
         n_with += bool(valid)
         all_valid.extend(h for _, h in valid)
+        rows.extend(header_row(rel, o, h) for o, h in valid)
         scanned = min(os.path.getsize(path), max_bytes) if max_bytes else os.path.getsize(path)
-        print(f"{os.path.basename(path)}: scanned {scanned/1024/1024:.2f} MB, raw '9FPR' hits (excl. +0)={len(hits)}, "
-              f"nested headers={len(valid)} (0x1000-aligned {aligned}/{len(valid)})")
+        var = Counter(header_variant(h) for _, h in valid)
+        print(f"{os.path.basename(path)}: scanned {scanned/1024/1024:.2f} MB, "
+              f"nested headers={len(valid)} (0x1000-aligned {aligned}/{len(valid)}; variants "
+              + ", ".join(f"v{k} x{v}" for k, v in sorted(var.items())) + ")")
         for o, h in valid[: args.limit]:
-            print(f"    +0x{o:X}  entries={h['entry_count']}  key_id=0x{h['key_id']:08X}  "
+            print(f"    +0x{o:X}  v{header_variant(h)}  entries={h['entry_count']}  key_id=0x{h['key_id']:08X}  "
                   f"ver=0x{h['version_flags']:08X}  sub=0x{h['sub_flags']:08X}")
-    print(f"Total nested RPF9 headers: {total_nested} "
+    filt = "v4 only (const_a 0x47A00, const_b 0x150)" if args.v4_only else "const_a & 0xFFF0FFFF == 0x7A00"
+    print(f"Total nested RPF9 headers [{filt}]: {total_nested} "
           f"(0x1000-aligned absolute offset: {total_aligned}/{total_nested}; "
           f"archives containing any: {n_with}/{len(rels)})")
     if all_valid:
-        for field in ("key_id", "sub_flags", "version_flags"):
+        for field in ("const_a", "key_id", "sub_flags", "version_flags"):
             d = Counter(h[field] for h in all_valid)
             print(f"  nested {field:13s}: " + ", ".join(f"0x{k:08X} x{v}" for k, v in sorted(d.items())))
         ok = sum(1 for h in all_valid if h["reserved"] == struct.pack("<I", 0x10) + b"\x00" * 12)
         print(f"  nested +0x30 == 10 00 00 00 + 12x 00: {ok}/{len(all_valid)}")
+        diff = Counter((header_variant(h), int(h["const_b"]) - struct.unpack_from("<I", h["reserved"], 0)[0])
+                       for h in all_valid)
+        print("  const_b - (+0x30) by variant: " + ", ".join(f"v{v}:0x{d:X} x{c}" for (v, d), c in sorted(diff.items())))
         if top_prefix is not None:
             same = sum(1 for h in all_valid if h["toc32"] == top_prefix)
-            print(f"  nested +0x40..+0x5F identical to top-level prefix: {same}/{len(all_valid)}")
+            same16 = sum(1 for h in all_valid if h["toc32"][:16] == top_prefix[:16])
+            print(f"  nested +0x40..+0x5F identical to top-level prefix: {same}/{len(all_valid)} "
+                  f"(first 16 bytes: {same16}/{len(all_valid)})")
+            blk2 = Counter((header_variant(h), h["toc32"][16:20].hex()) for h in all_valid)
+            print("  2nd cipher block (+0x50, first 4 bytes) by variant: "
+                  + ", ".join(f"v{v}:{b} x{c}" for (v, b), c in sorted(blk2.items())))
+    if args.tsv:
+        write_tsv(args.tsv, rows, args.game_dir)
+        print(f"Header rows written to {args.tsv}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# trailer (u3 = size of an opaque block that ends at EOF)
+# ---------------------------------------------------------------------------
+
+def _entropy(b: bytes) -> float:
+    import math
+    if not b:
+        return 0.0
+    c = Counter(b)
+    n = len(b)
+    return -sum(v / n * math.log2(v / n) for v in c.values())
+
+
+def trailer_report(f, end: int, u3: int) -> Dict[str, object]:
+    """Describe [end - u3, end) and the bytes in front of it (up to 4 KiB)."""
+    ts = end - u3
+    pre = min(ts, 0x1000)
+    f.seek(ts - pre)
+    blk = f.read(pre + u3)
+    before, tr = blk[:pre], blk[pre:]
+    z16 = sum(1 for i in range(0, len(tr) - 15, 16) if tr[i:i + 16] == bytes(16))
+    gap = pre - len(before.rstrip(b"\0"))
+    align_cls = "4K" if ts % 0x1000 == 0 else ("16" if ts % 16 == 0 else "odd")
+    return {"start": ts, "align": align_cls, "entropy": _entropy(tr), "zero16": z16, "blocks": len(tr) // 16,
+            "gap": gap, "first4": tr[:4].hex()}
+
+
+def last_nonzero_end(f, lo: int, hi: int) -> int:
+    """Offset just past the last non-zero byte in [lo, hi) (reads backwards in 64 KiB steps)."""
+    pos = hi
+    while pos > lo:
+        a = max(lo, pos - 0x10000)
+        f.seek(a)
+        b = f.read(pos - a)
+        s = b.rstrip(b"\0")
+        if s:
+            return a + len(s)
+        pos = a
+    return lo
+
+
+def cmd_trailer(args: argparse.Namespace) -> int:
+    rels = args.rpf or list_archives(args.game_dir)
+    n = ok = 0
+    al = Counter()
+    print(f"{'archive':52s} {'u3':>8s} {'trailer_start':>14s} align  H(trailer) zero16 gap_before first4")
+    root_ts: Dict[str, int] = {}
+    for rel in rels:
+        path = rel if os.path.isabs(rel) else os.path.join(args.game_dir, rel)
+        h = read_header(path)
+        with open(path, "rb") as f:
+            r = trailer_report(f, int(h["size"]), int(h["u3"]))
+        root_ts[rel] = int(r["start"])
+        n += 1
+        ok += r["zero16"] == 0
+        al[r["align"]] += 1
+        print(f"{rel:52s} {int(h['u3']):8X} {int(r['start']):14X} {r['align']:>5s}  {r['entropy']:9.3f} "
+              f"{r['zero16']:>3d}/{r['blocks']:<5d} {r['gap']:5d} {r['first4']}")
+    print(f"Top-level: trailer [size-u3, size) has no all-zero 16-byte block: {ok}/{n}; "
+          f"trailer start alignment: " + ", ".join(f"{k} x{v}" for k, v in sorted(al.items())))
+    if not args.nested:
+        return 0
+    # Nested archives: each one's trailer should end at its last non-zero byte before the next
+    # nested header (or before the root trailer for the last one).
+    max_bytes = args.max_mb * 1024 * 1024
+    tot = z_ok = 0
+    nal = Counter()
+    for rel in rels:
+        path = rel if os.path.isabs(rel) else os.path.join(args.game_dir, rel)
+        size = os.path.getsize(path)
+        found = scan_nested(path, max_bytes)
+        bounded = bool(max_bytes) and max_bytes < size
+        offs = [o for o, _ in found]
+        with open(path, "rb") as f:
+            for i, (o, h) in enumerate(found):
+                if i + 1 < len(offs):
+                    bound = offs[i + 1]
+                elif not bounded:
+                    bound = root_ts.get(rel, size)
+                else:
+                    continue
+                u3 = int(h["u3"])
+                end = last_nonzero_end(f, o, bound)
+                if end - u3 < o + int(h["u1"]):
+                    continue  # next header lies inside this archive (nested-in-nested); skip
+                r = trailer_report(f, end, u3)
+                tot += 1
+                z_ok += r["zero16"] == 0
+                nal[r["align"]] += 1
+                if args.limit and tot <= args.limit:
+                    print(f"  {os.path.basename(path)} +0x{o:X}: u3=0x{u3:X} trailer 0x{int(r['start']):X}..0x{end:X} "
+                          f"align={r['align']} H={r['entropy']:.2f} zero16={r['zero16']}")
+    print(f"Nested: archives tested {tot}; trailer has no zero 16-byte block: {z_ok}/{tot}; "
+          f"trailer start alignment: " + ", ".join(f"{k} x{v}" for k, v in sorted(nal.items())))
+    print("  (a 4K-aligned start is expected at random for ~1/256 of 16-aligned ends)")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# entry-table: u1 - u2 == align16(entry_count * k)
+# ---------------------------------------------------------------------------
+
+def width_by_count(n: int) -> int:
+    return 1 if n <= 0xFF else (2 if n <= 0xFFFF else 4)
+
+
+def cmd_entry_table(args: argparse.Namespace) -> int:
+    rows: List[Dict[str, object]] = []
+    rels = args.rpf or list_archives(args.game_dir)
+    for rel in rels:
+        path = rel if os.path.isabs(rel) else os.path.join(args.game_dir, rel)
+        rows.append(header_row(rel, 0, read_header(path)))
+    if args.tsv:
+        rows.extend(r for r in read_tsv(args.tsv) if int(r["offset"]) != 0)
+    elif args.nested:
+        for rel in rels:
+            path = rel if os.path.isabs(rel) else os.path.join(args.game_dir, rel)
+            rows.extend(header_row(rel, o, h) for o, h in scan_nested(path, args.max_mb * 1024 * 1024))
+    tot = Counter()
+    fit_ver = Counter()
+    fit_cnt = Counter()
+    byte_eq_cnt = Counter()
+    disagree: List[str] = []
+    other_k = Counter()
+    for r in rows:
+        n = int(r["entry_count"])
+        tail = int(r["u1"]) - int(r["u2"])
+        vb = int(r["version_flags"]) & 0xFF
+        w = width_by_count(n)
+        cls = (int(r["sub_flags"]) >> 16, int(r["variant"]))
+        tot[cls] += 1
+        a = tail == align(n * (8 + vb), 16)
+        b = tail == align(n * (8 + w), 16)
+        fit_ver[cls] += a
+        fit_cnt[cls] += b
+        byte_eq_cnt[cls] += vb == w
+        if vb != w:
+            disagree.append(f"{r['archive']} +0x{int(r['offset']):X} n={n} ver_byte={vb} width_by_count={w} "
+                            f"tail={tail} fits ver-rule={a} count-rule={b}")
+        if not a:
+            ks = tuple(k for k in range(1, 64) if align(n * k, 16) == tail)
+            other_k[(cls[0], ks[:3] if ks else ("none", round(tail / max(1, n), 2)))] += 1
+    print(f"Headers tested: {len(rows)} (top-level {len(rels)}, nested {len(rows) - len(rels)})")
+    print("Rule V (02): k = 8 + low byte of version_flags (+0x2C)   Rule C (03): k = 8 + (1 if n<=255 else 2)")
+    print(f"{'class(sub>>16)':>14s} {'variant':>7s} {'headers':>7s} {'V fits':>7s} {'C fits':>7s} {'+0x2C==w(n)':>12s}")
+    for cls in sorted(tot):
+        print(f"{'0x%04X' % cls[0]:>14s} {('v%d' % cls[1]):>7s} {tot[cls]:7d} {fit_ver[cls]:7d} {fit_cnt[cls]:7d} "
+              f"{byte_eq_cnt[cls]:12d}")
+    T = sum(tot.values())
+    print(f"All: V fits {sum(fit_ver.values())}/{T}, C fits {sum(fit_cnt.values())}/{T}, "
+          f"+0x2C == width_by_count(n) {sum(byte_eq_cnt.values())}/{T}")
+    print(f"Headers where the two rules predict different widths: {len(disagree)}")
+    for d in disagree[: args.limit]:
+        print("  " + d)
+    if other_k:
+        print("Headers that fit neither rule (class, candidate k or tail/n): ")
+        for (c, ks), cnt in sorted(other_k.items(), key=lambda kv: -kv[1])[: args.limit]:
+            print(f"  class 0x{c:04X}: {ks} x{cnt}")
     return 0
 
 
@@ -635,7 +870,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("rpf", nargs="*")
     p.add_argument("--max-mb", type=int, default=0, help="Scan at most this many MB per archive (0 = all)")
     p.add_argument("--limit", type=int, default=20, help="Nested headers to print per archive")
+    p.add_argument("--v4-only", action="store_true",
+                   help="Old filter (const_a 0x47A00 and const_b 0x150); misses v5/v6 headers")
+    p.add_argument("--tsv", default="", help=r"Write one row per nested header (e.g. D:\GTA6-work\T067\nested.tsv)")
     p.set_defaults(func=cmd_nested)
+
+    p = sub.add_parser("trailer", help="Check that u3 (+0x0C) sizes an opaque block ending at EOF.")
+    p.add_argument("rpf", nargs="*", help="Archive path(s) (none = all 22)")
+    p.add_argument("--nested", action="store_true", help="Also test nested archives (streamed scan)")
+    p.add_argument("--max-mb", type=int, default=0, help="With --nested: scan at most this many MB per archive")
+    p.add_argument("--limit", type=int, default=0, help="With --nested: print this many nested rows")
+    p.set_defaults(func=cmd_trailer)
+
+    p = sub.add_parser("entry-table", help="Test u1-u2 == align16(entry_count * k): version-byte vs entry-count rule.")
+    p.add_argument("rpf", nargs="*", help="Archive path(s) (none = all 22)")
+    p.add_argument("--nested", action="store_true", help="Also scan nested headers (streamed)")
+    p.add_argument("--max-mb", type=int, default=0, help="With --nested: scan at most this many MB per archive")
+    p.add_argument("--tsv", default="", help="Read nested header rows from a `nested --tsv` file instead of scanning")
+    p.add_argument("--limit", type=int, default=20)
+    p.set_defaults(func=cmd_entry_table)
 
     p = sub.add_parser("zlib-scan", help="Count intact zlib streams / XML roots / fileTypes (streamed).")
     p.add_argument("rpf", nargs="*")

@@ -1,93 +1,122 @@
 # RAGE 9 Shader & Material Pipeline (`shaders.rpf` × `game_scarlett_master.exe` × `grmShader`)
 
-Empirical cross-link of the **4,872 DXBC/DXIL SM 6.6 shaders** in `d:\Games\GTA6\shaders.rpf`, the shader technique families in `d:\Games\GTA6\game_scarlett_master.exe` (`.rdata`), and `grmShader` material parameter blocks across `.ydr`/`.ydd`/`.yft` drawables in `levels.rpf` and `packs.rpf`.
-
-> **Companion CLI:** [`tools/shader_link.py`](../tools/shader_link.py) (`scan-sgd5`, `dxil-bindings`, `cross-link`, `material-layers`) — standalone, zero-dependency Python 3 (`python -B`).  
+> **Tool:** [`tools/shader_link.py`](../tools/shader_link.py) (`scan-sgd5`, `dxil-bindings`, `cross-link`, `material-layers`), [`tools/rpf9_shaders.py`](../tools/rpf9_shaders.py) (`xdat`)
 > **Scope:** Read-only asset, DXBC/PSV0 metadata, and material pipeline analysis. No DRM/encryption key extraction, disassembly, or bulk copyrighted dumps.
+
+## Overview
+
+Empirical cross-link of the **26,503 DXBC/DXIL SM 6.6 shaders** in `D:\Games\GTA6\shaders.rpf`, the shader technique families in `game_scarlett_master.exe` (`.rdata`), and `grmShader` material parameter blocks across `.ydr`/`.ydd`/`.yft` drawables in `levels.rpf` and `packs.rpf`. Record framing and the `XDAT`/`FSSM` layout are in [shaders_sgd5.md](shaders_sgd5.md).
+
+### Changes in T067 (what changed and why)
+
+The earlier version of this doc was measured on a copy of `shaders.rpf` in which 303.69 MB were zero-filled, so only 4,872 shaders were readable. The current dump (same size, 411,695,600 B, dated 2026-12-06) has 0 zero-filled bytes and 26,503 shaders (V1). Every count in §1–§3 was re-run on the full file.
+
+| Old claim | New claim | Why |
+| :--- | :--- | :--- |
+| 4,872 shaders; no `gs`. | 26,503 shaders: ps 12,101, ms 9,282, cs 2,689, vs 2,236, **gs 195**; flag `0x42` (4 cs) is new. | V1. |
+| `PRIV` = "Scarlett AMD RDNA2 compiled ISA". | `PRIV` is 8–560 B (median 380) and always starts `dc e2`: too small for ISA. The native GPU programs are in the `DXIL` part's `XDAT` body (`XBCH` → `FSSM`). | V4 (`rpf9_shaders.py xdat`). |
+| cs is "Wave32 (`32×1×1`)". | Wave mode is per program: CS wave32 1,535 / wave64 1,154; PS wave32 1,127 / wave64 10,974; VS, MS, ES, GS always wave64. | V4. **Hypothesis:** the bit meaning comes from an external tool's `FSSM` layout. |
+| 265 effect namespaces (1,276 shaders), 3,596 global; 75/265 in `.rdata`. | **573** namespaces (2,633 shaders), 23,870 global; **130/573** in `.rdata`. | V3. |
+| "Alphabetical truncation boundary": `terrain_*`, `tiled_*`, `vfx_*`, `water_*`, `weapon_*` sit in a zero-filled tail. | No truncation. Those families are in `shaders.rpf` (`water_` 13 effects/142 shaders, `terrain_` 10/26, `vfx_` 7/63, `weapon_` 10/30, `tiled_` 1/11). The last effect alphabetically is `weathering`. | V3. `shader_link.py cross-link` no longer prints the "zero-filled tail" remark. |
 
 ---
 
 ## 1. `SGD5` DXBC / DXIL SM 6.6 Container Architecture (`shaders.rpf`)
 
-All **4,872 verified intact `DXBC` containers** in `shaders.rpf` (`392.62 MB`, `88.94 MB` intact / `303.69 MB` zero-filled) share an identical 7-chunk layout compiled for **Shader Model 6.6** on Xbox Series X|S (AMD RDNA2):
+All **26,503 `DXBC` containers** in `shaders.rpf` (`392.62 MB`, 0 MB zero-filled) share an identical 7-chunk layout compiled for **Shader Model 6.6** on Xbox Series X|S (V1):
 
-| Chunk | Count | Role in RAGE 9 / Scarlett Shipping Builds |
+| Chunk | Count | Role |
 | :--- | ---: | :--- |
-| `SFI0` | 4,872 | 64-bit `D3D_SHADER_FEATURE_*` bitmask (SM 6.6 bindless, FP16, Wave32/64) |
-| `ISG1` | 4,872 | Input signature elements (e.g., `TEXCOORD0`: 1,273, `COLOR0`: 1,070, `POSITION0`: 571, `SV_Position0`: 381) |
-| `OSG1` | 4,872 | Output signature elements (`SV_Position0`: 2,420, `TEXCOORD0`: 1,977, `SV_Target0`: 1,150) |
-| `PSV0` | 4,872 | **`PSVRuntimeInfo2` (52 B header)** + `PSVResourceBindInfo1` (24 B/entry) resource binding table |
-| `HASH` | 4,872 | DXBC shader digest |
-| `DXIL` | 4,872 | **`NOBC` (100% = 4,872/4,872)** — LLVM 3.7 bitcode stripped by Xbox `dxc_xs`; holds `XDAT`/`XBCH` precompiled headers |
-| `PRIV` | 4,872 | Scarlett AMD RDNA2 compiled ISA & private hardware metadata (`dc e2 ..`) |
+| `SFI0` | 26,503 | 64-bit `D3D_SHADER_FEATURE_*` bitmask |
+| `ISG1` | 26,503 | Input signature elements |
+| `OSG1` | 26,503 | Output signature elements |
+| `PSV0` | 26,503 | **`PSVRuntimeInfo2` (52 B header)** + `PSVResourceBindInfo1` (24 B/entry) resource binding table |
+| `HASH` | 26,503 | DXBC shader digest |
+| `DXIL` | 26,503 | **`NOBC` stub (26,503/26,503)**: no LLVM bitcode. The body is `XDAT`, whose kind-`0x0D` entry is an `XBCH` v3 header + zlib stream that inflates to an `FSSM` v`0x101` native-program table (26,698 tables; 195 containers carry 2) |
+| `PRIV` | 26,503 | Small private block, 8–560 B, always starting `dc e2` |
 
 > [!NOTE]
-> `RDEF` and `STAT` reflection chunks are **100% stripped** in `master` builds (`0 / 4,872`). All runtime resource-binding metadata is carried in **`PSV0` (`PSVRuntimeInfo2` + `PSVResourceBindInfo1`)**, while material-level shader/sampler/constant names are stored as 32-bit `atStringHash` (JOAAT) hashes inside drawable `grmShader` parameter descriptors.
+> `RDEF` and `STAT` reflection chunks are absent (only the 7 FourCCs above occur, V1). All runtime resource-binding metadata is in **`PSV0`**, while material-level shader/sampler/constant names are stored as 32-bit `atStringHash` (JOAAT) hashes inside drawable `grmShader` parameter descriptors.
 
 ### 1.1 Stage Distribution & `SGD5` Flag Matrix
 
-| DXIL Stage | `prog_type` | Total | `flag=0x41` | `flag=0x32` | `flag=0x3C` | `flag=0x40` | Primary Pipeline Role |
-| :--- | :-: | ---: | ---: | ---: | ---: | ---: | :--- |
-| **`ms_6_6`** (Mesh) | `13` | **1,608** (33.0%) | 1,608 | — | — | — | Meshlet geometry & PN-triangle tessellation (`threads=(128,1,1)`) |
-| **`cs_6_6`** (Compute) | `5` | **1,295** (26.6%) | 657 | 441 | 197 | — | Raytracing material resolve (`CS_RaytracingResolve_*`), BVH skinning, culling, lighting, post-FX (`threads=(32,1,1)` Wave32) |
-| **`ps_6_6`** (Pixel) | `0` | **1,157** (23.7%) | — | 1,157 | — | — | G-buffer / visibility / composite / transparency passes |
-| **`vs_6_6`** (Vertex) | `1` | **812** (16.7%) | — | 796 | — | 16 | Fullscreen triangles, shadows (`0x40`: `VS_ShadowRender_*`), legacy/non-meshlet draws |
-| `as_6_6` / `lib_6_6` / `gs` / `hs` / `ds` | — | **0** | — | — | — | — | Not present in intact `shaders.rpf` region |
+| DXIL Stage | `prog_type` | Total | `0x41` | `0x32` | `0x3C` | `0x40` | `0x42` | Examples |
+| :--- | :-: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **`ps_6_6`** (Pixel) | `0` | **12,101** | 3 | 11,962 | — | 136 | — | `PS_ClearCube_*`, `PS_ShadowRender_CSM_*` (`0x40`) |
+| **`ms_6_6`** (Mesh) | `13` | **9,282** | 9,282 | — | — | — | — | `MSNC_VS_Cable_*`, `MST_DS_PNTri_*` |
+| **`cs_6_6`** (Compute) | `5` | **2,689** | 1,186 | 1,055 | 444 | — | 4 | `*:CS_RaytracingResolve_*`, `cable:MSTS_VS_PNTri_*` (`0x3C`), `*:CS_WavePerSplineConstraint_*` (`0x42`) |
+| **`vs_6_6`** (Vertex) | `1` | **2,236** | — | 2,220 | — | 16 | — | `VS_AlphaTransmissionFullScreenTri_*`, `VS_ShadowRender_*` (`0x40`) |
+| **`gs_6_6`** (Geometry) | `2` | **195** | — | 195 | — | — | — | `GS_VoxelizeGeneric_*` |
+| `as` / `lib` / `hs` / `ds` | — | **0** | — | — | — | — | — | Not present |
+
+`FSSM` slots used per container (V4): PS 12,101; MS 9,282; CS 2,689; VS 2,041; ES+VS 195; GS 195. The 2,236 `vs` containers = 2,041 with a VS program + 195 with two native programs (VS and ES). **Hypothesis:** the ES copy is the same vertex shader compiled for use in front of the 195 `GS_VoxelizeGeneric_*` geometry shaders.
 
 ### 1.2 SM 6.6 Hardware Feature Usage (`SFI0`)
 
-| `SFI0` Bit | D3D12 Feature Flag | Shaders | % of 4,872 | Architectural Significance |
-| :-: | :--- | ---: | ---: | :--- |
-| 25 | `RESOURCE_DESCRIPTOR_HEAP_INDEXING` | **2,132** | 43.8% | SM 6.6 bindless `ResourceDescriptorHeap[]` for material textures & buffers |
-| 26 | `SAMPLER_DESCRIPTOR_HEAP_INDEXING` | **1,624** | 33.3% | SM 6.6 bindless `SamplerDescriptorHeap[]` |
-| 18 | `NATIVE_16BIT_OPS` | **1,363** | 28.0% | RDNA2 packed FP16/INT16 ALU (`float16_t` / `min16float`) |
-| 14 | `WAVE_OPS` | **790** | 16.2% | RDNA2 Wave32/Wave64 ballot/shuffle/reduction intrinsics |
-| 2 | `UAVS_AT_EVERY_STAGE` | **84** | 1.7% | UAV writes from non-compute stages |
-| 11 | `TYPED_UAV_LOAD_ADDITIONAL_FORMATS` | **59** | 1.2% | Extended typed UAV loads |
-| 15 | `INT64_OPS` | **35** | 0.7% | 64-bit integer / atomic operations |
-| 3 | `64_UAVS` | **26** | 0.5% | >8 simultaneous UAV slots |
+| D3D12 Feature Flag | Shaders | % of 26,503 |
+| :--- | ---: | ---: |
+| `RESOURCE_DESCRIPTOR_HEAP_INDEXING` | **18,227** | 68.8% |
+| `NATIVE_16BIT_OPS` | **11,451** | 43.2% |
+| `SAMPLER_DESCRIPTOR_HEAP_INDEXING` | **10,584** | 39.9% |
+| `WAVE_OPS` | **6,603** | 24.9% |
+| `INT64_OPS` | **989** | 3.7% |
+| `UAVS_AT_EVERY_STAGE` | **912** | 3.4% |
+| `ATOMIC_INT64_TYPED` | **685** | 2.6% |
+| `TYPED_UAV_LOAD_ADDITIONAL_FORMATS` | **341** | 1.3% |
+| `64_UAVS` | **85** | 0.3% |
+| `TILED_RESOURCES` | **30** | 0.1% |
+| `ROVS` | **10** | 0.0% |
+| `DOUBLES` | **5** | 0.0% |
 
 ---
 
 ## 2. DXIL `PSV0` Resource Bindings & D3D12 Register-Space Architecture
 
-Across **4,652 shaders with `PSV0` bindings**, `shader_link.py dxil-bindings` extracts **84,067 total resource bindings** (`SRVTyped`: 30,510, `SRVStructured`: 26,196, `CBV`: 12,011, `Sampler`: 6,210, `SRVRaw`: 5,511, `UAVTyped`: 3,195, `UAVStructured`: 292, `UAVRaw`: 142) including **45 `RTAccelerationStructure`** (TLAS/BVH) bindings.
+Across **25,868 shaders with `PSV0` bindings** (of 26,503), `shader_link.py dxil-bindings` extracts **445,394 resource bindings**: `SRVStructured` 170,204, `SRVTyped` 119,715, `CBV` 73,547, `SRVRaw` 36,841, `Sampler` 31,926, `UAVTyped` 11,256, `UAVStructured` 1,435, `UAVRaw` 470. Resource kinds include **113 `RTAccelerationStructure`** bindings (V2).
 
-RAGE 9 partitions its D3D12 root signature cleanly across **4 register spaces (`space0`..`space3`)**:
+The bindings fall into **4 register spaces (`space0`..`space3`)**:
 
-| Space | Total Bindings | Resource Types Observed | Top Register Slots (`count`) | Pipeline Role |
+| Space | Total Bindings | Resource Types (count) | Top Register Slots (`count`) | **Hypothesis:** role |
 | :---: | ---: | :--- | :--- | :--- |
-| **`space0`** | **46,877** | `SRVTyped` (21,540), `SRVStructured` (18,040), `CBV` (4,987), `SRVRaw` (1,987), `UAV*` (323) — **0 Samplers** | `b500`(1,953), `b13`(424), `b503`(338), `b502`(264), `t7`(793), `t13`(668) | **Per-effect / Local pass & material bindings** (`b500`..`b503` = local/root constants & material cbufs; `t*` = local SRVs) |
-| **`space1`** | **34,686** | `SRVTyped` (8,970), `SRVStructured` (8,156), `CBV` (6,218), **`Sampler` (6,210 — 100% of all samplers)**, `UAVTyped` (3,030), `SRVRaw` (1,826), `UAV*` (276) | `b0`(2,648), `b4`(551), `s0`(1,181), `s1`(692), `s3`(612), `t2`(773), `u32`(251) | **Global engine & shared sampler table** (`b0` = global frame/scene cbuf; `s*` = shared static/dynamic sampler table; global G-buffer, lighting, BVH, UAV targets) |
-| **`space2`** | **806** | **`CBV` only (100%)** | `b7`(430), `b4`(349), `b10`(24), `b20`(3) | **Per-draw / Per-instance / Skinning constant buffers** |
-| **`space3`** | **1,698** | **`SRVRaw` only (100%)** | `t0`(645), `t4`(503), `t2`(277), `t1`(269), `t5`(4) | **Raw geometry / meshlet / vertex / index `ByteAddressBuffer` streams** |
+| **`space0`** | **254,349** | `SRVStructured` 103,757, `SRVTyped` 100,218, `CBV` 28,523, `SRVRaw` 16,781, `UAVTyped` 3,902, `UAVStructured` 964, `UAVRaw` 204 — **0 Samplers** | `b500` (14,330), `b11` (2,167), `b501` (1,930), `t12` (6,935), `t24` (4,921) | Per-effect / per-pass bindings |
+| **`space1`** | **168,780** | `SRVStructured` 66,447, `CBV` 33,046, **`Sampler` 31,926 (all samplers)**, `SRVTyped` 19,497, `SRVRaw` 9,773, `UAVTyped` 7,354, `UAVStructured` 471, `UAVRaw` 266 | `b0` (16,508), `s0` (4,059), `s3` (3,679), `t14` (6,490), `u32` (504) | Global engine tables and the shared sampler table |
+| **`space2`** | **11,978** | **`CBV` only** | `b4` (9,181), `b7` (2,020), `b5` (467), `b10` (274) | Per-draw / per-instance constant buffers |
+| **`space3`** | **10,287** | **`SRVRaw` only** | `t5` (3,190), `t4` (1,738), `t0` (1,706), `t2` (1,126) | Raw geometry / meshlet `ByteAddressBuffer` streams |
 
 ---
 
 ## 3. Cross-Link: `shaders.rpf` (`SGD5`) × `game_scarlett_master.exe` (`.rdata`)
 
-`shaders.rpf` contains **265 unique colon-prefixed effect namespaces** (`<effect>:<entry>_<hash>_Wrapped`, totaling **1,276 shaders**) plus **3,596 `<global>` shaders**.
-- **Exact `.rdata` overlap:** **75 / 265 (28.3%)** `SGD5` effect names appear verbatim in `game_scarlett_master.exe` `.rdata`.
-- **Alphabetical truncation boundary:** The last intact effect in `shaders.rpf` is **`standard_vehicle_2lyr_emissive_brakedisc_inst`**. All families sorting alphabetically after `standard_vehicle_2lyr_*` (`terrain_*`, `tiled_*`, `vfx_*`, `water_*`, `weapon_*`) reside in the zero-filled 77.3% tail of `shaders.rpf`, while their technique names survive in `game_scarlett_master.exe` `.rdata`.
+`shaders.rpf` contains **573 unique colon-prefixed effect namespaces** (`<effect>:<entry>_<hash>_Wrapped`, **2,633 shaders**) plus **23,870 `<global>` shaders** (V3). The largest namespaces are `scattering_transmittance_system` 129, `indirect_light_probes` 72, `indirect_diffuse_lighting` 71, `compute_graph_ops` 65, `im` 42, `ShallowWaterSim` 41, `water_underwater_mask` 41, `bvh_skinning` 39.
+- **Exact `.rdata` overlap:** **130 / 573 (22.7%)** `SGD5` effect names appear verbatim in `game_scarlett_master.exe` `.rdata`.
+- The last effect alphabetically is `weathering`; there is no truncation boundary.
 
-| Technique Family | `.rdata` Names | `SGD5` Effects | Exact Overlap | `SGD5` Shaders | Observed `SGD5` Stages | Representative Effects |
-| :--- | ---: | ---: | ---: | ---: | :--- | :--- |
-| **`ped_*`** | 42 | **51** | **31** | 170 | `cs_6_6`: 170 | `ped_skinning_cs`, `ped_standard_head_cs`, `ped_standard_garment_2lyr`, `ped_standard_muv_anisotropy_sheen_secmo` |
-| **`standard_*`** | 14 | **116** | **3** | 352 | `cs_6_6`: 352 | `standard_vehicle_2lyr`, `standard_vehicle_2lyr_clearcoat`, `standard_uber_4lyr_dpm_dfm_dm_hbb`, `standard_uber_8lyr_pxm_hbb` |
-| **`deferred_*`** | 8 | **6** | **6** | 26 | `cs_6_6`: 26 | `deferred_tiled`, `deferred_lighting` |
-| **`bvh_*`** | 2 | **2** | **2** | 41 | `cs_6_6`: 41 | `bvh_skinning` (`CSComputeSkinningDefault`, `CSComputeSkinningSecMotion`), `bvh_skinning_smh` |
-| **`postfx_*`** | 6 | **3** | **3** | 30 | `cs_6_6`: 30 | `postfx_aces`, `postfx_lut`, `postfx_splines` |
-| **`cascadeshadows_*`** | 3 | **3** | **3** | 37 | `cs_6_6`: 37 | `cascadeshadows_rendering`, `cascadeshadows_classify`, `cascadeshadows_processing` |
-| `water_*` / `weapon_*` / `deepsurface_*` / `vfx_*` / `tiled_*` / `terrain_*` / `road_*` / `river_*` / `sky_*` / `scaleform_*` / `minimap_*` | 81 | 0 | 0 | 0 | — | Preserved in `.rdata` (located in zero-filled tail of `shaders.rpf` or non-colon global kernels) |
+| Technique Family | `.rdata` Names | `SGD5` Effects | Exact Overlap | `SGD5` Shaders | Observed `SGD5` Stages |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **`ped_*`** | 42 | 51 | 31 | 170 | `cs_6_6`: 170 |
+| **`standard_*`** | 14 | 194 | 3 | 588 | `cs_6_6`: 588 |
+| **`water_*`** | 22 | 13 | 10 | 142 | `cs_6_6`: 142 |
+| **`weapon_*`** | 8 | 10 | 6 | 30 | `cs_6_6`: 30 |
+| **`vfx_*`** | 6 | 7 | 4 | 63 | `cs_6_6`: 63 |
+| **`deferred_*`** | 8 | 6 | 6 | 26 | `cs_6_6`: 26 |
+| **`tiled_*`** | 5 | 1 | 1 | 11 | `cs_6_6`: 11 |
+| **`bvh_*`** | 2 | 2 | 2 | 41 | `cs_6_6`: 41 |
+| **`postfx_*`** | 6 | 3 | 3 | 30 | `cs_6_6`: 30 |
+| **`cascadeshadows_*`** | 3 | 3 | 3 | 37 | `cs_6_6`: 37 |
+| **`terrain_*`** | 3 | 10 | 3 | 26 | `cs_6_6`: 26 |
+| **`sky_*`** | 3 | 3 | 3 | 9 | `cs_6_6`: 9 |
+| `deepsurface_*` / `road_*` / `river_*` / `scaleform_*` / `minimap_*` | 7 / 5 / 5 / 14 / 3 | 0 | 0 | 0 | — |
+
+**Hypothesis:** the families with `.rdata` names but no `SGD5` effects use un-namespaced (`<global>`) kernels, or live in another shader store.
 
 > [!IMPORTANT]
-> Every colon-prefixed material shader in `standard_*` (352) and `ped_*` (170) is a **`cs_6_6` Wave32 (`32×1×1`) compute kernel** (`CS_RaytracingResolve_*`) with `RESOURCE_DESCRIPTOR_HEAP_INDEXING` + `SAMPLER_DESCRIPTOR_HEAP_INDEXING`, confirming RAGE 9's bindless compute-based raytracing/visibility material resolve pipeline.
+> Every colon-prefixed material shader in the families above is a **`cs_6_6`** compute kernel (mostly `CS_RaytracingResolve_*`). **Hypothesis:** this is a bindless, compute-based raytracing/visibility material resolve pipeline.
 
 ---
 
 ## 4. `grmShader` Material Layers & JOAAT Hash-Resolution Rates
 
-Combining the **265 `shaders.rpf` effect names**, **98,870 `.rdata` identifier tokens**, and **RAGE 9 shader/PBR grammar** raises shader-preset resolution from 1 known name (`standard`) to **91.7% of all material occurrences** across a 677-asset / 3,153-material multi-category corpus in `levels.rpf` and `packs.rpf`:
+Combining the **265 `shaders.rpf` effect names** (the count from the earlier partial copy; §4 was not re-run in T067), **98,870 `.rdata` identifier tokens**, and **RAGE 9 shader/PBR grammar** raises shader-preset resolution from 1 known name (`standard`) to **91.7% of all material occurrences** across a 677-asset / 3,153-material multi-category corpus in `levels.rpf` and `packs.rpf`:
 
 ### 4.1 Empirical Hash-Resolution Rates (677 Assets, 3,153 Materials)
 
@@ -117,22 +146,45 @@ Combining the **265 `shaders.rpf` effect names**, **98,870 `.rdata` identifier t
 
 ---
 
-## 5. Verified CLI Usage (`tools/shader_link.py`)
+## 5. Verification (`tools/shader_link.py`, `tools/rpf9_shaders.py`)
 
-```powershell
-# 1. Scan all 4,872 SGD5 DXBC/DXIL shaders, SM 6.6 stages, SFI0 features, and effect namespaces
-python -B tools/shader_link.py scan-sgd5 --top 15
+All commands are read-only. They default to `D:\Games\GTA6\shaders.rpf`.
 
-# 2. Inspect PSV0 resource bindings & 4-space D3D12 register-space layout (or filter by effect/stage)
-python -B tools/shader_link.py dxil-bindings --limit 3
-python -B tools/shader_link.py dxil-bindings --effect standard_vehicle_2lyr --limit 6
-python -B tools/shader_link.py dxil-bindings --effect ped_standard_garment_2lyr --limit 4
-python -B tools/shader_link.py dxil-bindings --effect bvh_skinning --limit 4
-
-# 3. Cross-link shaders.rpf effects against game_scarlett_master.exe .rdata shader families
-python -B tools/shader_link.py cross-link
-
-# 4. Scan grmShader materials across levels.rpf/packs.rpf (or inspect a single drawable offset)
-python -B tools/shader_link.py material-layers --top 20
-python -B tools/shader_link.py material-layers --rpf d:\Games\GTA6\levels.rpf --offset 0x10D84D6000
+**V1. Stages, chunks, flags, `SFI0`:**
 ```
+python -B tools/shader_link.py scan-sgd5 --top 20
+python -B tools/rpf9_shaders.py summary
+```
+Output summary: `Verified DXBC Shaders: 26,503 (matched: 26,503, NOBC stripped: 26,503)`; `DXBC Chunks : SFI0=26,503, ISG1=26,503, OSG1=26,503, PSV0=26,503, HASH=26,503, DXIL=26,503, PRIV=26,503`; `DXIL Stages (SM 6.6) : ps_6_6=12,101, ms_6_6=9,282, cs_6_6=2,689, vs_6_6=2,236, gs_6_6=195`; the `SGD5 Flag x DXIL Stage` and `SFI0 Shader Feature Flags` blocks match §1.1 and §1.2. `rpf9_shaders.py summary`: `Data integrity: 392.62 MB intact, 0.00 MB zero-filled`.
+
+**V2. `PSV0` bindings:**
+```
+python -B tools/shader_link.py dxil-bindings --limit 0
+```
+Output summary: `Shaders Scanned : 26,503 (with PSV0 bindings: 25,868)`; `Total PSV0 Bindings : 445,394`; the `Resource Types`, `Resource Kinds` (`RTAccelerationStructure=113`) and per-space lines match §2.
+
+**V3. Cross-link:**
+```
+python -B tools/shader_link.py cross-link
+```
+Output summary: `SGD5 Colon-Prefixed Effects : 573 (2,633 shaders; 23,870 global)`; `Last Alphabetical Effect : weathering`; `Exact Matches in .rdata : 130 / 573 (22.7%)`; family table as in §3.
+
+**V4. `XDAT` / `FSSM` / `PRIV`:**
+```
+python -B tools/rpf9_shaders.py xdat
+```
+Output summary: `XBCH versions: {3: 26698}  FSSM versions: {'0x101': 26698}`; `FSSM slot sets per container: {'PS': 12101, 'MS': 9282, 'CS': 2689, 'VS': 2041, 'ES+VS': 195, 'GS': 195}`; `wave mode per slot (record +0x14 bit 5): {'CS/wave32': 1535, 'CS/wave64': 1154, ..., 'PS/wave32': 1127, 'PS/wave64': 10974, 'VS/wave64': 2236}`; `PRIV first 2 bytes: {'dce2': 26503} ; PRIV size min/median/max: 8 / 380 / 560`.
+
+Further examples:
+```powershell
+python -B tools/shader_link.py dxil-bindings --effect standard_vehicle_2lyr --limit 6
+python -B tools/shader_link.py dxil-bindings --effect bvh_skinning --limit 4
+python -B tools/shader_link.py material-layers --top 20
+python -B tools/shader_link.py material-layers --rpf D:\Games\GTA6\levels.rpf --offset 0x10D84D6000
+```
+
+## 6. Open questions
+
+- The `FSSM` record layout beyond magic, version and slot offsets (taken from an external tool, so the wave-mode bit and VGPR fields are **Hypothesis**).
+- Whether the §4 hash-resolution rates rise with the 573 namespaces now available (re-run `material-layers` with the full effect list).
+- Where the `.rdata` families with no `SGD5` effects (`scaleform_*`, `road_*`, `river_*`, `deepsurface_*`, `minimap_*`) get their shaders.

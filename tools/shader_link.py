@@ -894,7 +894,7 @@ def cmd_cross_link(args: argparse.Namespace) -> int:
         return 0
 
     print(f"SGD5 Colon-Prefixed Effects : {out['sgd5_unique_effects']:,} ({out['sgd5_effect_shaders']:,} shaders; {global_count:,} global)")
-    print(f"Last Alphabetical Effect    : {out['sgd5_last_alphabetical_effect']} (post-s* families fall in zero-filled tail)")
+    print(f"Last Alphabetical Effect    : {out['sgd5_last_alphabetical_effect']}")
     print(f"Exact Matches in .rdata     : {len(exact_overlap):,} / {len(effect_stages):,} ({100.0 * len(exact_overlap) / max(len(effect_stages), 1):.1f}%)")
     print("\nFamily               exe_.rdata  sgd5_effs  exact_ovl  sgd5_shds  stages")
     print("-" * 82)

@@ -306,6 +306,129 @@ def _verify(data, examples: int = 2):
         print(f"  flag=0x{flag:02X} prog_type={label:<18s} {v:5d}  {', '.join(cell_ex[(flag, pt)])}")
 
 
+# FSSM slot offsets in the payload (layout from the external larp project,
+# crates/larp-shader/src/native.rs; magic/version/slot hits are checked here).
+FSSM_SLOTS = {0x08: "LS", 0x10: "HS", 0x18: "ES", 0x20: "GS", 0x28: "VS", 0x30: "PS", 0x48: "MS", 0x60: "CS"}
+FSSM_UNUSED = 0xDEADBEEFDEADBEEF
+
+
+def dxbc_parts(blob: bytes) -> dict:
+    """FourCC -> part data (without the 8-byte part header)."""
+    count = struct.unpack_from("<I", blob, 0x1C)[0]
+    parts = {}
+    for i in range(count):
+        po = struct.unpack_from("<I", blob, 0x20 + 4 * i)[0]
+        sz = struct.unpack_from("<I", blob, po + 4)[0]
+        parts[blob[po:po + 4]] = blob[po + 8:po + 8 + sz]
+    return parts
+
+
+def cmd_xdat(rpf_path: str):
+    with stream_scan.FileView.open_path(rpf_path) as data:
+        _xdat(data)
+
+
+def _xdat(data):
+    """DXIL part -> XDAT index -> kind 0x0d XBCH (zlib) -> FSSM native-program table; PRIV sizes."""
+    st = Counter()
+    blocks = []
+    pos = 0
+    while (i := data.find(b"SGD5", pos)) != -1:
+        blocks.append(i)
+        pos = i + 1
+    per_block = Counter()
+    nxdat = Counter()
+    xdat_hdr = Counter()
+    kinds = Counter()
+    ksz = {}
+    xbch_ver = Counter()
+    fssm_ver = Counter()
+    slots = Counter()
+    slot_sets = Counter()
+    wave = Counter()
+    vgpr = {}
+    priv_head = Counter()
+    priv_sz = []
+    for idx, flag, name, csz, usz, coff in iter_shaders(data):
+        st["records"] += 1
+        per_block[sum(1 for b in blocks if b < idx)] += 1
+        try:
+            out = zlib.decompress(data[coff:coff + csz], -15)
+        except zlib.error:
+            st["inflate_fail"] += 1
+            continue
+        if len(out) != usz or out[:4] != b"DXBC":
+            st["bad_dxbc"] += 1
+            continue
+        parts = dxbc_parts(out)
+        priv = parts.get(b"PRIV")
+        if priv is not None:
+            priv_head[priv[:2].hex()] += 1
+            priv_sz.append(len(priv))
+        dxil = parts.get(b"DXIL")
+        if not dxil or dxil[0x18:0x1C] != b"XDAT":
+            st["no_xdat"] += 1
+            continue
+        st["xdat"] += 1
+        ne, hdr = struct.unpack_from("<II", dxil, 0x1C)
+        nxdat[ne] += 1
+        xdat_hdr[hdr] += 1
+        used = []
+        for e in range(ne):
+            k, off, sz = struct.unpack_from("<III", dxil, 0x24 + 12 * e)
+            kinds[k] += 1
+            ksz.setdefault(k, []).append(sz)
+            if k != 0x0D:
+                continue
+            blob = dxil[off:off + sz]
+            if blob[:4] != b"XBCH":
+                st["xbch_magic_bad"] += 1
+                continue
+            xbch_ver[struct.unpack_from("<I", blob, 4)[0]] += 1
+            psz, rsz = struct.unpack_from("<QQ", blob, 8)
+            try:
+                raw = zlib.decompress(blob[24:24 + psz])
+            except zlib.error:
+                st["xbch_inflate_fail"] += 1
+                continue
+            st["xbch_size_ok"] += len(raw) == rsz
+            if raw[:4] != b"FSSM":
+                st["fssm_magic_bad"] += 1
+                continue
+            fssm_ver[struct.unpack_from("<I", raw, 4)[0]] += 1
+            pay = raw[16:16 + struct.unpack_from("<Q", raw, 8)[0]]
+            for so, sn in FSSM_SLOTS.items():
+                r = struct.unpack_from("<Q", pay, so)[0]
+                if r == FSSM_UNUSED or r + 0x54 > len(pay):
+                    continue
+                used.append(sn)
+                slots[sn] += 1
+                fl = struct.unpack_from("<I", pay, r + 0x14)[0]
+                wave[(sn, "wave32" if fl & 0x20 else "wave64")] += 1
+                vgpr.setdefault(sn, []).append(struct.unpack_from("<I", pay, r + 0x50)[0] & 0x3FF)
+        slot_sets["+".join(sorted(used))] += 1
+    print(f"SGD5 blocks: {len(blocks)} @ " + ", ".join(f"0x{b:X}" for b in blocks))
+    print("records per SGD5 block: " + ", ".join(f"block{k}: {v}" for k, v in sorted(per_block.items())))
+    print("status:", dict(sorted(st.items())))
+    print("XDAT entry counts:", dict(sorted(nxdat.items())), "; XDAT header field +8:", dict(xdat_hdr))
+    print("XDAT kinds:", {f"0x{k:02X}": v for k, v in sorted(kinds.items())})
+    for k, v in sorted(ksz.items()):
+        v.sort()
+        print(f"  kind 0x{k:02X} size min/median/max: {v[0]} / {v[len(v) // 2]} / {v[-1]}")
+    print("XBCH versions:", dict(xbch_ver), " FSSM versions:", {f"0x{k:X}": v for k, v in fssm_ver.items()})
+    print("FSSM slots used (programs):", dict(slots.most_common()))
+    print("FSSM slot sets per container:", dict(slot_sets.most_common()))
+    print("wave mode per slot (record +0x14 bit 5):",
+          {f"{a}/{b}": v for (a, b), v in sorted(wave.items())})
+    for sn, v in sorted(vgpr.items()):
+        v.sort()
+        print(f"  {sn}: VGPR field (+0x50 bits 0-9) median {v[len(v) // 2]} max {v[-1]} (n={len(v)})")
+    priv_sz.sort()
+    if priv_sz:
+        print("PRIV first 2 bytes:", dict(priv_head.most_common(4)),
+              f"; PRIV size min/median/max: {priv_sz[0]} / {priv_sz[len(priv_sz) // 2]} / {priv_sz[-1]}")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Inspect and extract shaders from GTA6 Xbox shaders.rpf (RPF9/SGD5)")
     ap.add_argument("--rpf", default=None, help=gta6_paths.archive_help(DEFAULT_REL, "shaders.rpf"))
@@ -335,6 +458,9 @@ def main():
     p_ver.add_argument("--examples", type=int, default=2, help="Example names per flag x stage cell")
     _common(p_ver)
 
+    p_x = sub.add_parser("xdat", help="DXIL XDAT index -> XBCH -> FSSM native program table; PRIV sizes")
+    _common(p_x)
+
     args = ap.parse_args()
     rpf = gta6_paths.resolve_archive(args.rpf_pos or args.rpf, args.game_dir, DEFAULT_REL)
     if args.cmd == "summary":
@@ -343,6 +469,8 @@ def main():
         cmd_list(rpf, args.filter, args.limit)
     elif args.cmd == "verify":
         cmd_verify(rpf, args.examples)
+    elif args.cmd == "xdat":
+        cmd_xdat(rpf)
     elif args.cmd == "extract":
         gta6_paths.check_out_path(args.out, args.game_dir)
         cmd_extract(rpf, args.out, args.filter, args.limit)

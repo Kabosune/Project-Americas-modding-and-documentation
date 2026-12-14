@@ -9,6 +9,8 @@
 
 Every container holds a `DXIL` part that reports **Shader Model 6.6**. That part does **not** carry LLVM bitcode: its "bitcode" is a 4-byte `NOBC` stub, and the part's body is an `XDAT` index. `XDAT` entry kind `0x0D` is an `XBCH` header plus a zlib stream that inflates to an `FSSM` table of native per-stage programs (V6). `PRIV` is a small (8–560 B) block and does not hold code.
 
+**The archive has 3 entries, not 2 (T068).** `rpf9_blob_map.py map shaders.rpf` (`docs/rpf9.md` V10) matches `entry_count` 3 exactly: SGD5 container 1 (`0x9000`; its last framed record ends at `0xF9027D0`, then an uncompressed table runs to `0x10287000`), SGD5 container 2 (`0x10287000`; records end at `0x1054F500`, then a table to `0x10579000`), and **one 64 KiB-chunked zlib file** from `0x10579000` to the trailer: 4,205 pieces, 137,521,483 B stored, 275,540,780 B inflated. What the third file holds is not identified (open question). The record end offsets come from the walk's part rows (`blob_parts.tsv`, kind `sgd5` / `plain`).
+
 ### Changes in T067 (what changed and why)
 
 | Old claim | New claim | Why |
@@ -170,6 +172,8 @@ python -B -m unittest tests.test_rpf9_shaders tests.test_t067_tools
 ---
 
 ## Open questions
+
+- What the third `shaders.rpf` entry (the 275.5 MB inflated zlib file at `0x10579000`) holds, and what the uncompressed tables after each SGD5 container's last record are.
 
 - The `FSSM` record layout beyond the slot table (field meanings come from an external project and are not verified here), and the `XDAT` kinds `0x07` and `0x12`.
 - What the `flag` byte means exactly (`0x32` / `0x3C` / `0x40` / `0x41` / `0x42`). It does not map one-to-one onto a stage.

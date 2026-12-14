@@ -546,6 +546,24 @@ def ttpf_folder(rel: str) -> str:
     return "/".join(parts[:2]) if parts[0] == "pack" else (parts[-2] if len(parts) > 1 else parts[0])
 
 
+NAME_KINDS = (
+    ("terrain grid tile (nNN/sNN_wNN/eNN_*)", r"^[ns]\d\d_[we]\d\d"),
+    ("prop material map (prop_*)", r"^prop_"),
+    ("UI (REGION_/GRID_/CONTACT_/WEAPONSPEC_/...)", r"^(region|grid_|contact_|weaponspec|weapon_|weather_|save_game|shop_|blip|headshot|char_)"),
+    ("video / screen / billboard", r"^(sm_v_|ffx_|tj_|tl_|bfyb_|js_|st_|ad_|psa_|info_|show_|brnd_|promo_|news_|mus_|b_|r_|bill_)|bink|_video$"),
+    ("map / interior area atlas (AANN_TYPE_*)", r"^[a-z]{2,3}\d{1,2}[a-z]?_"),
+    ("map screen / decal (le_/lo_/ma_)", r"^(le_screen|lo_|ma_)"),
+)
+
+
+def name_kind(name: str) -> str:
+    low = name.lower()
+    for label, rx in NAME_KINDS:
+        if re.search(rx, low):
+            return label
+    return "other"
+
+
 def cmd_etpf(game_dir: str, roots: list, names_tsv: str, limit: int):
     """ETPF directory checks over many .ttpf: secondary hashes, duplicate keys, extra_blob, padding."""
     files = []
@@ -625,6 +643,7 @@ def cmd_etpf(game_dir: str, roots: list, names_tsv: str, limit: int):
     ok = bad_hash = bad_pos = 0
     keys = set()
     per_folder = Counter()
+    per_kind = Counter()
     named = {}
     with open(names_tsv, encoding="utf-8") as f:
         for line in f:
@@ -642,11 +661,13 @@ def cmd_etpf(game_dir: str, roots: list, names_tsv: str, limit: int):
             ok += 1
             if k not in keys:
                 per_folder[ttpf_folder(rel)] += 1
+                per_kind[name_kind(nm)] += 1
             keys.add(k)
             named.setdefault(rel, {})[i] = nm
     print(f"Names: rows confirmed {ok:,} (hash and position); distinct keys {len(keys):,} "
           f"({100.0 * len(keys) / len(h1_at):.1f}% of unique keys); wrong hash {bad_hash}; key not at file/index {bad_pos}")
     print("  distinct keys by folder: " + ", ".join(f"{k} {v:,}" for k, v in per_folder.most_common()))
+    print("  distinct keys by naming pattern: " + ", ".join(f"{k} {v:,}" for k, v in per_kind.most_common()))
     print("  extra_blob bounds per file with names (known = named entries, unk = the rest):")
     ok_packed = 0
     for rel, nm in sorted(named.items(), key=lambda kv: -len(kv[1]))[: max(limit, 0) or None]:

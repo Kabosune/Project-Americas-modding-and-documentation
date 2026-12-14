@@ -1,6 +1,6 @@
 # TTDB / `.ttpf` (`RDS5` + `ETPF`) Tiled Texture Database Format
 
-> **Tool:** [`tools/ttpf_inspect.py`](../tools/ttpf_inspect.py) (`summary`, `survey`, `decompress`, `extract-dds`)
+> **Tool:** [`tools/ttpf_inspect.py`](../tools/ttpf_inspect.py) (`summary`, `survey`, `etpf`, `decompress`, `extract-dds`)
 > **Scope:** the `RDS5` chunk container and the `ETPF` texture directory of all `.ttpf` files. BCPack decoding is out of scope.
 
 ## Overview
@@ -25,6 +25,15 @@ They consist of two layers:
 | 12 `DXGI_FORMAT`s game-wide (the old table summed to 356,423, not 357,115). | 20 formats; the table now sums to 357,115. | V4. |
 | `tile_mode` `1..3` (2D) and `9..12` (cube). | Also `16..19` on 133 textures. | V4. |
 | "57.94 GB" on disk. | 62,217,061,888 bytes = 57.94 **GiB**. | V1. Research note 04 gave 57,180,294,144 B for `data\ttdb`; the survey of that folder gives 61,010,246,912 B. |
+
+### Changes in T068 (what changed and why)
+
+| Old claim | New claim | Why |
+| :--- | :--- | :--- |
+| `secondary_hashes`: "secondary/content hashes", "0 duplicates across all 57 files". | **Not unique:** 357,113 distinct values for 357,115 entries. Two values occur twice, both at index 0 and 1 of `interiors\ttdb_interiors_0_3` and `ttdb_interiors_2_3`, on different textures. **Not a content hash** (and not a name hash). | V6. A texture with the same key in two files never has the same h2 (0/48), even when its descriptor and stored bytes are identical (45 pairs). |
+| `extra_blob`: "metadata/hash blob". | Size behaves like a packed name table. **Hypothesis:** NUL-terminated texture names, padded to 16 B, obfuscated or encrypted. | V7: bounds from the resolved names. |
+| Directory "zero-padded to 4 KB before chunk 0". | Padded to whole 4 KB pages **counted from the `ETPF` start** (55/57), not from file offset 0 (chunk 0 is 4 KB-aligned in the file in only 5/57). | V6. |
+| 673 texture names known (research note 04). | 17,414 keys have a hash-checked name (4.9% of unique keys). The list is kept outside the repo; naming patterns and counts are in [Names](#texture-names-t068). | V7. |
 
 ---
 
@@ -97,8 +106,8 @@ Located at file offset `index_block_count * 0x100`:
 | `+0x00` | `16` | `ETPFHeader` | `magic`, `version`, `N`, `E` |
 | `+0x10` | `16 * N` | `TextureDesc[N]` | 16-byte bit-packed texture descriptors (ordered monotonically by `page_offset`). |
 | `+0x10 + 16*N` | `8 * N` | `uint64 sorted_hashes[N]` | **Strictly ascending sorted 64-bit texture lookup hashes** (verified strictly sorted in **57 / 57** `.ttpf` files for binary search). |
-| `+0x10 + 24*N` | `8 * N` | `uint64 secondary_hashes[N]` | Parallel 64-bit secondary/content hashes (0 duplicates across all 57 files). |
-| `+0x10 + 32*N` | `E` | `uint8 extra_blob[E]` | Trailing high-entropy 16-byte-aligned metadata/hash blob (`nz_end == 16*N + E` after descriptors in **57 / 57** files, zero-padded to 4 KB before chunk 0). |
+| `+0x10 + 24*N` | `8 * N` | `uint64 secondary_hashes[N]` | Parallel 64-bit values ("h2"). Not a function of the name, the texel data or the descriptor (see [Secondary hashes](#secondary_hashes-h2-t068)). 357,113 distinct values over 357,115 entries (V6). |
+| `+0x10 + 32*N` | `E` | `uint8 extra_blob[E]` | Trailing high-entropy blob; `E % 16 == 0` and the blob starts 16-aligned in **57 / 57** files (V6). **Hypothesis:** an obfuscated packed name table ([extra_blob](#extra_blob-t068)). The directory (`16 + 32*N + E` bytes from the `ETPF` magic) is zero-padded to whole 4 KB pages counted from `ETPF`: `chunk0 − etpf_off == align4K(16 + 32*N + E)` in **55 / 57** (V6). |
 
 ### Texture Descriptor (`16 bytes` each, at `ETPF + 0x10`)
 
@@ -160,7 +169,50 @@ python tools/ttpf_inspect.py D:\Games\GTA6\data\ttdb\graphics\ttdb_graphics.ttpf
 Other per-texture distributions (V4):
 - `tile_mode`: 0 ×39,272; 1 ×70,480; 2 ×195,863; 3 ×50,800; 9 ×90; 10 ×75; 11 ×122; 12 ×280; 16 ×11; 17 ×17; 18 ×94; 19 ×11.
 - Dimension: 2D ×356,402; cube ×567; 2D array ×143; 3D ×3.
-- Keys: 357,115 textures, 357,067 unique `atHash64` keys; 48 keys appear in two files (mostly `interiors_k_3` ↔ `maps_k'_7` pairs, and `data\ttdb\vfx` ↔ `pack\core_restofworld\...\vfx`).
+- Keys: 357,115 textures, 357,067 unique `atHash64` keys; 48 keys appear in two files: interiors ↔ maps ×29, maps ↔ terrain ×13, `pack\core_restofworld` ↔ vfx ×4, maps ↔ vehicles ×1, peds ↔ peds ×1 (V6). 46 of the 48 have the same descriptor (`d0`, `d1`, `d3`) in both files, and 45 of those 46 have byte-identical stored chunks.
+
+---
+
+## `ETPF` secondary hashes, `extra_blob` and names (T068)
+
+### `secondary_hashes` (h2) (T068)
+
+- **Not a function of the name.** The 48 keys that appear in two files have a different h2 in each file: 0/48 equal (V6). Any function of the name alone would give the same value.
+- **Not a function of the texel data or descriptor.** 45 of those pairs have the same descriptor and byte-identical stored chunks, yet different h2 values (V6).
+- **Not unique.** Two h2 values occur twice (V6):
+  - `0x47580380A6715F38`: `interiors\ttdb_interiors_0_3.ttpf[0]` (h1 `0x0016B0320E9F015C`, 1024×1024) and `ttdb_interiors_2_3.ttpf[0]` (h1 `0x000F720FD2D027A2`, 1024×512);
+  - `0xE812595AFEFCB889`: index 1 of the same two files (1024×1024 and 1024×512).
+
+  Different keys, sizes and contents share the value, at the same index in both files. **Hypothesis:** h2 is a per-entry value from a per-file process that starts from the same state in these two shards (for example a chained IV or nonce tied to the encrypted names), not a lookup hash.
+- Research note 10 also reports brute-force hash searches (about 5.6 M comparisons across 64-bit and 32-bit name, content, parameter and `h1` hash families) with 0 hits. Those scripts were not ported, so the result is cited, not re-verified.
+
+### `extra_blob` (T068)
+
+- `E % 16 == 0` in 57/57 files; `E ≥ 16·N` in 57/57; `E/N` ranges from 16.00 (`ui\platform.ttpf`, N = 1) to 57.84 (`props\octa_imposters.ttpf`) (V6). By folder: graphics 18.7, terrain 21.3, maps 30.5, props 34.5, interiors 34.6, vehicles 43.5, peds 44.1 B per texture.
+- With the resolved names (V7), `E` fits a packed name table and not the two other layouts that were proposed:
+  - `ttdb_graphics.ttpf`: N 912, 773 names known, E 17,040. The known names take Σ(len+1) = 14,394 B, which leaves 19.04 B per unknown name against 18.62 B per known name. A "16 B record per texture + names" layout would need 16·912 + 14,394 > E, so it does not fit.
+  - `ui\platform.ttpf`: its single key resolves to `controller` (11 B with the NUL), and E = 16.
+  - All 41 files with at least one known name pass the packed bound (known names + 2 B per unknown ≤ E).
+- **Hypothesis (strong):** `extra_blob` is a NUL-terminated name table, padded to 16 B and encrypted or obfuscated (its bytes look random). The repo does not decrypt it.
+
+### Texture names (T068)
+
+- 17,414 keys have a name whose `atHash64` (`hash_resolver.at_hash64`: MurmurHash3 x64 h1, lower-case, seed 0) equals the key at the stated file and index: 17,420 rows, 0 wrong hashes, 0 position errors (V7). That is 4.9% of the 357,067 unique keys.
+- By folder: props 10,753, maps 3,116, terrain 1,384, graphics 773, interiors 709, ui 456, `pack\story000` 147, `pack\shared_minigame000` 21, vehicles 20, lighting 13, peds 10, weapons 4, vfx 4, `pack\core_restofworld` 4.
+- By naming pattern (V7; the pattern rules are `NAME_KINDS` in `ttpf_inspect.py`):
+
+  | Pattern | Keys | Shape |
+  | :--- | ---: | :--- |
+  | Prop material maps | 11,879 | `prop_<model>_nm` / `_ma` / `_mb` (almost no diffuse `_d`) |
+  | Map / interior area atlases | 2,202 | `<AREA><NN>_<TYPE>_<n>_<part>[_BESPOKE]_lod_{nm,ma}` |
+  | Terrain grid tiles | 1,541 | `{n,s}NN_{w,e}NN_{nm,tint}`, `…_lod_nm` (the terrain tile names of `docs/bvh_raytracing_packs.md`) |
+  | Video / screen / billboard | 576 | the `graphics` textures carry the basenames of the Bink videos registered in story000's `BINK_FILE` changesets |
+  | UI | 364 | `REGION_*_GLOW`, `CONTACT_*`, `WEAPONSPEC_*_DEFAULT`, … |
+  | Map screens / decals | 270 | `le_screen_*`, `LO_*`, `MA_*` |
+  | Other | 582 | |
+
+- **Hypothesis:** `_ma` / `_mb` are packed material maps (albedo plus extra channels, and roughness / metal / AO). Confirming it needs one decoded texture per suffix.
+- **The name list itself is not in the repo.** `hash_resolver.py` keeps only short, hand-confirmed vocabulary lists and caches harvested strings outside the repo (`D:\GTA6-work\hash_resolver`). The 17,414-name list stays in the research folder (`D:\GTA6-work\research-2026-12-14\work-ttdb2\ttdb_names_resolved.tsv`); `ttpf_inspect.py etpf --names` checks any such list.
 
 ---
 
@@ -180,6 +232,24 @@ Output summary:
 
 The default folder is `<game-dir>\data\ttdb` (46 files): `Files: 46; bytes on disk: 61,010,246,912`, `Textures: 352,461; unique atHash64 keys: 352,417; keys present in 2 files: 44`, trailing zero entry in 44/46.
 
+**V6. ETPF directory checks** (all 57 files, about 5 s):
+```
+python -B tools/ttpf_inspect.py etpf
+```
+Output summary:
+- `Files: 57; directory entries: 357,115`
+- `secondary_hashes: distinct 357,113 of 357,115; values occurring more than once: 2`, then the two values with their file, index, h1 and size.
+- `atHash64 keys: unique 357,067; keys in more than one file: 48 (occurrences 96)`; `same h2 in both files: 0/48; same descriptor (d0, d1, d3): 46/48; byte-identical compressed chunks (of those): 45/46`; `folder pairs: interiors<->maps x29, maps<->terrain x13, pack/core_restofworld<->vfx x4, maps<->vehicles x1, peds<->peds x1`
+- `extra_blob: E % 16 == 0 in 57/57; blob start 16-aligned in 57/57; E >= 16*N in 57/57`
+- `Directory padding: chunk0 - etpf_off == align4K(16 + 32*N + E) in 55/57; chunk0 4 KiB-aligned in the file in 5/57; padding all zero in 57/57; padding bytes 176..4032`; the 2 others are `maps\ttdb_maps_0_7.ttpf` and `vfx\ttdb_vfx.ttpf`.
+- `E/N: min 16.00 (data/ttdb/ui/platform.ttpf), max 57.84 (data/ttdb/props/octa_imposters.ttpf)` and the per-folder `E/N` line.
+
+**V7. Name list check** (the list is outside the repo):
+```
+python -B tools/ttpf_inspect.py etpf --names D:\GTA6-work\research-2026-12-14\work-ttdb2\ttdb_names_resolved.tsv --limit 0
+```
+Output summary: `Names: rows confirmed 17,420 (hash and position); distinct keys 17,414 (4.9% of unique keys); wrong hash 0; key not at file/index 0`, the folder and naming-pattern lines above, and one bound line per named file (41 files, all `packed names fit ... True`). For `ttdb_graphics.ttpf`: `N 912, named 773, E 17,040; sum(len+1) known 14,394; ... 16 B/texture + names fit: False; avg bytes left per unknown 19.04 vs known avg 18.62`. Spot check: `python -B tools/hash_resolver.py lookup controller` gives `0xA55E8BE9366FB118`, the only key of `ui\platform.ttpf`.
+
 **V5. One file:**
 ```
 python -B tools/ttpf_inspect.py D:\Games\GTA6\data\ttdb\graphics\ttdb_graphics.ttpf summary
@@ -191,5 +261,8 @@ Output summary: header, chunk count, codec counts by name (`ZLIB`, `BCPACK_BC7`,
 ## Open questions
 
 - BCPack bitstream format (`3x DE` / `3x DB` / ASCII-digit prefixes per BCn type). Without it, 108,607 chunks cannot be decoded with the stdlib.
-- What `secondary_hashes[N]` and `extra_blob[E]` hold. **Hypothesis (research note 04, not re-verified with a repo tool):** neither is a name hash or deflate data, and the engine's directory loader does not read them.
+- What `secondary_hashes[N]` is. It is per file and per entry (V6); which routine reads it, and why `interiors_0_3` and `interiors_2_3` share it at entries 0–1 only, is unknown.
+- Whether `extra_blob[E]` is the name table (V7 bounds fit it; the content is not readable). Its order (h1 order, page order or neither) cannot be checked without decryption, which is out of scope.
+- The 2/57 files that break the 4 KB-from-`ETPF` padding rule (`maps_0_7`, `vfx`).
+- More names: about 340,000 keys are still unknown. Likely sources: `.ytyp` / `.ymap` archetype names (props are about 25% covered), ped component names, vehicle model × livery names.
 - Research note 04 also reports engine-side behavior (RDS5 header read with a 40-bit size field, `ETPF` `version & 0x200` check, shard-name checks, per-file limits). These came from reading the executable and are not reproduced here.

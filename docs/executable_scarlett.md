@@ -11,6 +11,14 @@ Headline figures (all from §6 Verification): 120,181,760-byte (114.61 MiB) PE32
 
 Layout is §1. §2–§5 are field semantics (toolchain, imports, RTTI/stripping, subsystem strings). Sizes in MiB are bytes / 2^20 (the tools print them as "MB").
 
+### Changes in T067 (what changed and why)
+
+| Old text | New text | Why |
+| :--- | :--- | :--- |
+| `amd_fidelityfx_loader_xbox.dll`: "AMD FidelityFX Super Resolution (FSR) upscaling". | The upscaler the loader names is **FSR 4**: `amd_fidelityfx_upscaler_xbox.dll` (file version 3.1.5.0) has the internal name `amd_fidelityfx_upscaler_xbox_fsr4_full_720p1080p_input_sanitize_scarlett_opt2.dll` and the strings `4.1.1` and `FSR4-i8`. The exe imports only the loader; the upscaler's file name is not in the exe. | §6.7; details in [platform_metadata.md](platform_metadata.md). |
+| (none) | §1 now lists the SHA-256, the TLS callbacks, `GuardFlags`, and that the exe has no Authenticode directory, resources or version info. | §6.7 (`platform_meta.py pe`). |
+| (none) | Absent strings: no `PLAYER_PED_ID`, `scrThread`, `scrProgram`, `NativeRegistration`, `.ysc`, `ttdb`, `nointro`, `commandline.txt`, `update:/` or `XCurl.dll`. `zscript` is present (`.rdata 0x06779E0E`). | §6.7 (`platform_meta.py strings`). |
+
 ---
 
 ## 1. Layout: PE32+ Header & Section Table
@@ -28,6 +36,10 @@ Layout is §1. §2–§5 are field semantics (toolchain, imports, RTTI/stripping
 | **`.pdata` Exception Entries** | **`299,257`** (`3,591,084` B / 12; `3.42 MiB`). 515 of them are chained (`UNW_FLAG_CHAININFO`), 298,742 primary |
 | **Import Table** | `68` DLLs (`587` total imports) |
 | **Export Table** | `1` export: `__XMemAllocationHooks__` |
+| **SHA-256** | `e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993` |
+| **TLS callbacks** | 2, at RVAs `0x055DD4F4` and `0x055E2EBC` |
+| **LoadConfig** | size `0x138`, `GuardFlags = 0x0` (no Control Flow Guard flags) |
+| **Other optional-header fields** | `DllCharacteristics 0x8160`, Subsystem 2, `CheckSum 0x072AA97F`; no Authenticode (Security) directory, no resources, no `VS_VERSIONINFO` |
 
 ### Section Table (10 Sections)
 
@@ -77,7 +89,7 @@ Import counts and names come from `exe_inspect.py imports` (§6.3). The "Corrobo
 | **`xg_xs.dll`** | 2 | `XGCreateTextureComputer`, `XGSuggestSwizzleMode` | Scarlett `ADDR_SW_4KB_S` / `ADDR_SW_64KB_S` texture tiling in `.ytd` & `.ttpf` ([rage9_resources_pso.md](rage9_resources_pso.md), [ttpf_rds5_etpf.md](ttpf_rds5_etpf.md)) |
 | **`XCRDAPI.dll`** | 1 | `DStorageGetFactory` (+ string `fiDeviceDirectStorage` in `.rdata`) | DirectStorage hardware Zlib & **BCPack** decompression for `.ttpf` (`RDS5`) ([ttpf_rds5_etpf.md](ttpf_rds5_etpf.md)) |
 | **`d3d12_xs.dll`** | 3 | `D3D12XboxCreateDevice`, `D3D12ConfigureVirtualMemoryX`, `D3D12SerializeVersionedRootSignature` | Direct3D 12.X Scarlett DXIL / Mesh Shaders ([shaders_sgd5.md](shaders_sgd5.md)) |
-| **`amd_fidelityfx_loader_xbox.dll`** | 4 | `ffxCreateContext`, `ffxDispatch`, `ffxQuery`, `ffxDestroyContext` (+ string `FSRCreateMasks` in `.rdata`) | AMD FidelityFX Super Resolution (FSR) upscaling |
+| **`amd_fidelityfx_loader_xbox.dll`** | 4 | `ffxCreateContext`, `ffxDispatch`, `ffxQuery`, `ffxDestroyContext` (+ string `FSRCreateMasks` in `.rdata`) | AMD FidelityFX loader v1.0.2.0, which loads the **FSR 4** upscaler `amd_fidelityfx_upscaler_xbox.dll` ([platform_metadata.md](platform_metadata.md)) |
 | **`Bink2Scarlett.dll`** | 23 | `BinkOpenWithOptions`, `BinkDoFrameAsyncMulti`, `BinkRegisterFrameBuffers`, `BinkStartAsyncThread` | `movies.rpf` Bink 2 videos (515 per [audio_movies_scripts.md](audio_movies_scripts.md)) |
 | **`chad.dll`**, **`xapu.dll`**, **`AcpHal.dll`** | 5 / 5 / 9 | `XDspSubmitCommand`, `XApuEnqueueCommand`, `AcpHalAllocateShapeContexts`, `ApuAlloc` | Xbox Scarlett Audio Coprocessor / Hardware DSP for `audio.rpf` Opus & XMA2 ([audio_movies_scripts.md](audio_movies_scripts.md)) |
 | **`xmem.dll`** | 12 | `XMemAlloc`, `XMemAllocatePhysicalPages`, `XMemMapPhysicalPagesScatter`, `XMemTransferMemory` | Direct physical page & scatter-gather memory management |
@@ -299,6 +311,24 @@ python -B tools/exe_addrmap.py xref --regex "^[A-Za-z0-9_]+Store$" --limit 100
 python -B tools/exe_addrmap.py stores
 ```
 
+### 6.7 Hashes, PE flags, FSR 4 and absent strings (T067)
+
+Tool: [`tools/platform_meta.py`](../tools/platform_meta.py).
+
+```powershell
+# "== game_scarlett_master.exe: 120,181,760 bytes sha256=e95020b2...a08993"; "Authenticode (Security dir): none; resources: none";
+# "TLS callbacks: 2 0x055DD4F4 0x055E2EBC"; "LoadConfig size=0x138 GuardFlags=0x0"; "dll_chars=0x8160 checksum=0x072AA97F"
+python -B tools/platform_meta.py pe --no-sections game_scarlett_master.exe
+
+# Upscaler: "export DLL name: amd_fidelityfx_upscaler_xbox_fsr4_full_720p1080p_input_sanitize_scarlett_opt2.dll"; "VS_FIXEDFILEINFO: file 3.1.5.0"
+python -B tools/platform_meta.py pe --no-sections amd_fidelityfx_upscaler_xbox.dll
+# "1x A .rdata RVA 0x000483D0 '4.1.1'", "1x A .rdata RVA 0x000483D8 'FSR4-i8'"
+python -B tools/platform_meta.py strings amd_fidelityfx_upscaler_xbox.dll -- 4.1.1 FSR4-i8
+
+# Every literal below prints "MISSING" except zscript (0x06779E0E), FSRCreateMasks (0x0677BDCD) and amd_fidelityfx_loader_xbox.dll (0x06798BB0)
+python -B tools/platform_meta.py strings game_scarlett_master.exe -- PLAYER_PED_ID scrThread scrProgram NativeRegistration nointro commandline.txt XCurl.dll amd_fidelityfx_upscaler_xbox.dll update:/ ttdb .ysc zscript FSRCreateMasks amd_fidelityfx_loader_xbox.dll
+```
+
 ### Not verified here
 - Figures quoted from other docs (515 Bink videos, BCPack, DXIL / mesh-shader details, texture swizzle modes) are verified in the linked docs.
 
@@ -307,3 +337,4 @@ python -B tools/exe_addrmap.py stores
 - Whether game code is built with `-fno-rtti` or RTTI is dropped some other way (§4 **Hypothesis:**). The COL-less vtable candidates from `exe_addrmap.py rtti` are a heuristic count.
 - What `.xbld` #2 (`October 2025 GRDK`, `mscver=192930159.0`) belongs to, and why `.xbld` #1 lists both April 2025 and April 2026 editions.
 - How the other Scarlett `.z*` extensions are formed at runtime. `.zmt` is the only `.z*` path string in `.rdata`, so the rest are presumably built from a platform letter plus a type suffix (**Hypothesis:**).
+- **Hypothesis:** command-line parameter names (`nointro`, …) and script-native names are hashed in `master` builds, as PSO names are (§4); the strings are absent, which does not by itself say how the engine finds them.

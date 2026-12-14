@@ -21,7 +21,7 @@ All counts below cover those three archives unless a row says otherwise (see [Ve
 | :--- | :--- | :--- |
 | **Hypothesis:** `microsoft_gameconfig.bin` is a compiled registry-hive form of `MicrosoftGame.Config`. | **Confirmed.** The hive's values repeat the config: `TitleId 0x7952987A`, `StoreId 9NL3WWNZLZZN`, `Version 1.0.2.1`, `Executable\00000000\Name game_scarlett_master.exe`, `TargetDeviceFamily Scarlett`, `PersistentLocalStorage\SizeMB 2048`, `VirtualMachine` memory modes and `SMTEnabled 1`, plus the `ShellVisuals` logo names. | V4 (`platform_meta.py regf` parses the hive). |
 | Chunk `3009` holds only `Update.alignmentchunk`; **Hypothesis:** padding for title updates. | Chunk `3009` is the only chunk with an attribute: `Marker="Launch"`. `Update.alignmentchunk` is 1 byte (`0x30`). | V4 (`platform_meta.py layout`). |
-| **Hypothesis:** `$(target)/` and `$(common)/` expand to `platform:/` and `common:/`. | The manifests use three macros: `$(root)` (the pack's own `changesets/` and `include/` files), `$(target)` (registered data files) and `$(common)` (shared movies). All three are `.rdata` strings in the exe, next to the mount templates `%s:/%s/` and `%sCRC:/%s/`. How they expand is still a hypothesis. | [pack_manifests.md](pack_manifests.md) V3. |
+| **Hypothesis:** `$(target)/` and `$(common)/` expand to `platform:/` and `common:/`. | The manifests use three macros: `$(root)` (the pack's own `changesets/` and `include/` files), `$(target)` (registered data files) and `$(common)` (shared movies). All three are `.rdata` strings in the exe. *(T068: an earlier version said they sit next to the mount templates `%s:/%s/` and `%sCRC:/%s/`; `.rdata` strings are suffix-pooled, so that adjacency is not evidence and is dropped.)* How they expand is still a hypothesis. | [pack_manifests.md](pack_manifests.md) V3. |
 
 ---
 
@@ -63,7 +63,7 @@ The three archives hold **1,063** `<fileType>` entries over **115** distinct val
 | `BINK_FILE` | 474 | `common.rpf` | Bink 2 (`KB2n`) in-game movies / TV / stingers |
 | `PERMANENT_ITYP_FILE` | 248 | `common.rpf` | Always-loaded `.ityp` archetype definitions |
 | `GAME_SHAPE_LAYER_FILE` | 65 | `common.rpf` | World game-shape / region layers (`GAMESHAPES_BASE`, `GAMESHAPES_VAULT_BASE`) |
-| `RPF_FILE` | 64 | 3 `common.rpf` + 60 `story000_bvh4.rpf` + 1 `core_licenses_data.rpf` | Mounted nested RPF9 archives (including `*_merged_bvh.rpf`, `*_bvh.rpf`) |
+| `RPF_FILE` | 64 | 3 `common.rpf` + 60 `story000_bvh4.rpf` + 1 `core_licenses_data.rpf` | Registered nested RPF9 archives (including `*_merged_bvh.rpf`, `*_bvh.rpf`). The 60 `story000_bvh4` registrations name files that are **not shipped** on Xbox: `story000_bvh4.rpf` has 0 nested archives (T068, [bvh_raytracing_packs.md](bvh_raytracing_packs.md)) |
 | `TIMECYCLEMOD_FILE` | 50 | `common.rpf` | Timecycle modifier XMLs |
 | `PROP_CONTAINER_FILE` | 25 | `common.rpf` | Prop containers |
 | `TEXTFILE_METAFILE` | 13 | `common.rpf` | Language / text archives (`american_final.rpf`, `brazilian_final.rpf`, etc.) |

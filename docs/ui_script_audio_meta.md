@@ -93,7 +93,7 @@ All 12 binary `.dat` files parse with this container layout. The parser requires
 | `0x00098000` | `game_common` | `.dat581` (`0x245`) | `19,947,076 B` | `305z` | `115,183` | `225` | **`GameObjects`**; `276` distinct `u32` type words |
 | `0x0074E000` | `music_common` | `.dat86` (`0x056`) | `11,030,779 B` | `169z` | `86,715` | `132` | `Music` |
 | `0x00AAB000` | `optamp_common` | `.dat20` (`0x014`) | `1,136,793 B` | `18z` | `3,016` | `4` | `ModularSynth` |
-| `0x00B01000` | `audio_packs` | `TEXT` (CRLF) | `3,169 B` | `1z` | `102` | — | 102 audio pack names |
+| `0x00B01000` | `audio_packs` | `TEXT` (CRLF) | `3,169 B` | `1z` | `102` | — | 102 audio pack names. `audio.rpf` holds exactly 102 wave-pack nested archives after this metadata archive (T068, `docs/audio_movies_scripts.md` §2); **Hypothesis:** line *k* names wave pack *k* in file order |
 | **`0x00B02000`** | **`sounds_common`** | **`.dat166` (`0x0A6`)** | **`15,574,463 B`** | **`235z+3r`** | **`241,999`** | **`70`** | **`Sounds`**; 3 raw (uncompressed) 64 KB chunks between zlib chunks |
 | `0x01089000` | `speech2_common` | `.dat18` (`0x012`) | `3,275,304 B` | `50z` | `25,214` | `221` | `Speech` |
 | `0x011E3000` | `speechanimal_common` | `.dat18` (`0x012`) | `71 B` | `1z` | `2` | `2` | Small; see the 18-entry hypothesis above |

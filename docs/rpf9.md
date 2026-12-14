@@ -28,6 +28,15 @@ Companion tools:
 
 ---
 
+### Changes in T068 (what changed and why)
+
+| Old claim | New claim | Why |
+| :--- | :--- | :--- |
+| No reconciliation of payloads with `entry_count`. | `entry_count` counts files, with a nested archive counted as one file: payload items (grouping rule G2) equal `entry_count` in the `appdata0` and `script` roots, `shaders.rpf`, and 58 of 63 nested archives (`script` 2/2, `textures` 20/20, `data` 36/41). Remaining balance: `common` +27, `textures` −2, `data` +83. | V10, [Payload census](#payload-census-blob-map-t068). |
+| **Hypothesis (note 02):** `appdata0.rpf` holds 2 opaque payloads; `common.rpf` holds ~100 opaque payloads. | **Verified:** `appdata0` 2 opaque payloads (`0x360`, 496 B in the `u1` slack; `0x1000`, 4,720 B); `common` = 276 zlib files + 114 opaque payloads + 1 text file (+2 `zlib-bad` pieces). | V10. |
+| Note 02: encrypted payload lengths are multiples of 16. | Only when measured to the end of their 16-byte block. 23/114 (`common`) and 188/324 (`data`) opaque payloads end with zero bytes inside their last block, and their first 2 bytes are shared far more than chance allows. | V10. Weakens the per-file block-cipher reading. |
+| `zlib-scan` counts intact zlib streams only. | 219 zlib-headed 64 KiB continuation pieces fail to inflate (bad Adler-32 or invalid data): `common` 2, `textures` 4, `data` 213 (+1 in a `packs.rpf` sample). | V10–V12. |
+
 ## Layout
 
 ### 64-byte plaintext header (`+0x00..+0x3F`)
@@ -176,6 +185,67 @@ These payloads are found by scanning for plaintext signatures, without decryptin
 
 ---
 
+## Payload census (blob map, T068)
+
+`tools/rpf9_blob_map.py map` walks the payload space `[u1, size − u3)` without the TOC. It skips all-zero 16-byte blocks and classifies each non-zero 16-aligned run as a **part**:
+
+| Class | Test | Extent |
+| :--- | :--- | :--- |
+| `zlib` | `78 01/5E/9C/DA` that inflates to the end of the stream | exact stream length |
+| `zlib-bad` | zlib header, but inflate fails (data error, Adler-32 mismatch, truncation) | to the next zero block or split point |
+| `deflate` | raw deflate (`wbits −15`) ending within 16 B of the run end, output ≥ 32 B | exact stream length |
+| `nested` | `9FPR` header with `const_a & 0xFFF0FFFF == 0x7A00` (walked recursively) | header to the end of its trailer |
+| `trailer` | a nested archive's own `u3` trailer | `u3` |
+| `sgd5` | `SGD5` magic | to the end of its last framed shader record |
+| `rawchunk` | non-zlib run of ≤ `0x10000` B right after a zlib piece with `0x10000` B of output | to the next zero block or split point |
+| `opaque` | byte statistics of random data (distinct-byte count ≥ 0.85 × expected, entropy ≥ 7.0) | as `rawchunk` |
+| `text`, `plain`, `magic:*` | ≥ 95% printable / anything else / a known magic (`RSC7/8`, `PSIN`, `ADAT`, `RBF0`, …) | as `rawchunk` |
+
+A run is split where a valid zlib stream or nested header starts at a 16-aligned offset inside it.
+
+**Grouping parts into items (candidate entries).** G1: every part is an item (upper bound). G3: every part that starts within 16 B of the previous end joins it (lower bound). **G2** (used below): a part joins the previous item only if it starts within 16 B and the previous piece is a 64 KiB chunk (zlib output `0x10000`, a raw chunk of `0x10000`, or a `zlib-bad` piece), or it is a raw chunk, or the item began after a 16-zero-byte resource prefix (`z16`: virtual + physical segments). SGD5 items absorb their trailing `plain` table. A nested archive is one item of its parent. G2 is the only rule that fits both resource archives and archives of small 16-packed files.
+
+**Nested archive end.** Inside a nested archive, a trailer candidate is an `opaque` / `rawchunk` / `plain` part at least `u3` long. The archive ends at the last candidate of exactly `u3` bytes; with none, the trailer is fused behind a payload (`--fused auto` takes the earliest candidate with fewer than `u3` bytes in front of the trailer). Exact 61 of 63 (`textures` 20/20, `script` 2/2, `data` 39/41); fused 2 (`data +0x120D7000`, `+0x1A279000`).
+
+### Census (V10, full walks, G2 items)
+
+| Archive | `n` | Root items (G2) | `n − G2` (root) | Nested (G2 == `n`) | Whole archive: `n` / items / diff | Parts (all depths) |
+| :--- | ---: | :--- | ---: | :--- | :--- | :--- |
+| `appdata0` | 2 | opaque 2 | 0 | 0 | 2 / 2 / 0 | opaque 2 |
+| `script` | 2 | nested 2 | 0 | 2 (2/2) | 1,016 / 1,016 / 0 | zlib, opaque 1, trailer 2 |
+| `shaders` | 3 | sgd5 2, zlib 1 | 0 | 0 | 3 / 3 / 0 | sgd5 2, zlib, plain |
+| `textures` | 22 | nested 20, opaque 2, zlib 2 | −2 | 20 (20/20) | 1,387 / 1,389 / −2 | zlib, `zlib-bad` 4, opaque 2, trailer 20 |
+| `common` | 418 | zlib 276, opaque 114, text 1 | +27 | 0 | 418 / 391 / +27 | zlib 954, opaque 114, `zlib-bad` 2, text 1 |
+| `data` | 699 | zlib 404, opaque 257, nested 41, zlib+raw 12, rsc-zlib 1 | −16 | 41 (36/41) | 23,075 / 22,992 / **+83** | opaque 324, `zlib-bad` 213, … |
+
+- **`entry_count` = files + nested archives.** Where items match exactly, no directory entries are visible. **Hypothesis:** the `common` +27 and `data` +83 surplus are directory entries or entries without their own payload (shared or empty). The `data` nested archive at `+0x964000` (156 entries, 55 items, 16 identical 484 B `RBF0` files) is the strongest candidate for shared payloads. The whole-archive `data` balance is +83 with `--fused latest`, `earliest` and `auto` (V11).
+- **`shaders.rpf` = 3 entries:** SGD5 container 1 (`0x9000`), SGD5 container 2 (`0x10287000`), each followed by an uncompressed table, and **one 64 KiB-chunked zlib file** at `0x10579000` (4,205 pieces, 137,521,483 B stored, 275,540,780 B inflated; content not identified). See [shaders_sgd5.md](shaders_sgd5.md).
+- **`textures.rpf` root:** besides the 20 nested archives, two mixed files: an opaque head (2,176 B) followed with no gap by a 12-piece zlib chain (4 of the pieces `zlib-bad`), and a 5-piece zlib chain followed by a 638,288 B opaque part. G3 joins each pair (22 = `n`); G2 does not. **Hypothesis:** a file can mix a stored or encrypted segment with zlib pieces.
+- **`data.rpf` root:** after the 41 nested archives comes a run of about 670 root-level files (zlib PSO/`RBF0` plus 253 opaque payloads), `0x1A71D000..0x1CB30000`. This is why the root `entry_count` is 699 and not 41.
+
+### Opaque payloads (V10)
+
+| Archive | Count | Bytes | Last 16-B block full | First 4 bytes: distinct values at positions 0–3 (random expectation) | First 2 bytes shared with another part |
+| :--- | ---: | ---: | ---: | :--- | ---: |
+| `appdata0` | 2 | 5,216 | 2/2 | – | 0/2 |
+| `script` | 1 | 331,728 | 1/1 | – | – |
+| `common` | 114 | 197,584 | 91/114 | 27 30 76 82 (92) | 111/114 (chance ≈ 0.2) |
+| `textures` | 2 | 640,464 | 0/2 | – | 0/2 |
+| `data` | 324 | 9,361,984 | 136/324 | 70 76 156 170 (184) | 282/324 (chance ≈ 1.6) |
+| `packs` (32 × 8 MiB sample) | 70 | 5,018,144 | – | – | 49/70 (`03 00 00 00` ×49) |
+
+- No opaque part shares its whole first 16-byte block with another in any fully walked archive.
+- Ciphertext of a 16-byte block mode would end with a full last block in about 255 of 256 cases. Most `data` payloads do not, and the first bytes cluster.
+- **Hypothesis:** the opaque payloads are a byte-granular deterministic encryption (stream or CTR-like with a fixed nonce) or a partial-block scheme over plaintexts that share a short header, or a compressed format with a 2-byte header. They are not independently keyed block-cipher files.
+- **Hypothesis:** the 49 `packs` parts that start `03 00 00 00` sit 16-aligned right behind resource zlib parts with lengths ≡ 12 mod 16; they look like stored (uncompressed) resource segments, not encrypted files.
+- `common` opaque payloads sit mostly near `CDataFileMgr__ContentChangeSetDef` and `CTuningFile` XMLs; `data` opaque payloads near `PSIN` PSO and `RBF0` files. **Hypothesis:** the encrypted files are mostly script-side or tuning data, not resources.
+
+### `zlib-bad` pieces (V10, V12)
+
+All 219 are 64 KiB-chunk continuation pieces (gap < 16 B, no `z16` prefix, after a piece with exactly `0x10000` B of output). Locations: `common` `0x212190` and `0x21BA50` (inside one XML file), `textures` 4 in the root file at `0xB6C1880`, `data` 199 in the root file run and 14 in `+0x120D7000`, and 1 in the `packs.rpf` sample (`0x11DFD08F0`). In `common`, the output decoded before the failure is 100% printable text (V12). **Hypothesis:** these pieces are partly encrypted or altered in this dump. A tool should report them, not skip them silently (`doc_verify_rpf9.py zlib-scan` counts only intact streams).
+
+---
+
 ## Verification
 
 All commands are read-only and stream the archives. Run them from the repo root. `--game-dir` defaults to `%GTA6_DIR%`, or `D:\Games\GTA6` if that is not set.
@@ -281,6 +351,33 @@ Output summary:
 
 Without `--tsv`, the command re-runs the V3 scan first.
 
+**V10. Payload census** (6 archives, 1.1 GB read, about 30 s):
+```
+python -B tools/rpf9_blob_map.py map appdata0.rpf script.rpf common.rpf textures.rpf shaders.rpf data.rpf --out D:\GTA6-work\T068\blobmap
+```
+Output summary (`blob_map.txt`, plus `blob_parts.tsv` and `blob_items.tsv`):
+- Reconciliation rows (`archive depth entries G1 G2 G3 n-G2 end classes`): `appdata0` `+0x0 0 2 2 2 2 0 root opaque 2`; `common` `+0x0 0 418 1071 391 298 27 root zlib 276, opaque 114, text 1`; `textures` `+0x0 0 22 39 24 22 -2 root nested 20, opaque 2, zlib 2`; `shaders` `+0x0 0 3 11375 3 7170 0 root sgd5 2, zlib 1`; `data` `+0x0 0 699 2184 715 607 -16 root zlib 404, opaque 257, nested 41, zlib+raw 12, rsc-zlib 1`.
+- `script`: `nested archives: 2; sum entries 1,014; sum G2 items 1,014; entries == G2 in 2/2; end method {'exact': 2}`; `textures`: `entries == G2 in 20/20`; `data`: `nested archives: 41; sum entries 22,376; sum G2 items 22,277; entries == G2 in 36/41; end method {'exact': 39, 'fused': 2}` and `Whole archive (root + all nested): entries 23,075; G2 items 22,992 ... = +83`.
+- Opaque lines, e.g. `common`: `length % 16 == 0 (block walk): 114/114; last byte non-zero (trimmed length also % 16 == 0): 91/114`, `distinct byte values at positions 0..3 across parts: 27 30 76 82 (random expectation 92)`, `first 2 bytes shared by >1 part: 28 values covering 111/114 parts`; `data`: `136/324`, `70 76 156 170 (random expectation 184)`, `49 values covering 282/324 parts`.
+- `zlib-headed parts that do not inflate`: `common` 2, `textures` 4, `data` 213.
+- The `shaders.rpf` item row in `blob_items.tsv`: `0x10579000 137521483 zlib 4205 4K 275540780`.
+
+**V11. Nested-end sensitivity:**
+```
+python -B tools/rpf9_blob_map.py map data.rpf --fused latest --tag data_latest --out D:\GTA6-work\T068\blobmap
+python -B tools/rpf9_blob_map.py map data.rpf --fused earliest --tag data_earliest --out D:\GTA6-work\T068\blobmap
+```
+Root `n − G2`: latest +651, earliest −42 (auto −16). Whole archive `+83` in all three.
+
+**V12. `packs.rpf` sample and the `zlib-bad` probe:**
+```
+python -B tools/rpf9_blob_map.py map packs.rpf --windows 32 --window-mb 8 --tag packs_sample --out D:\GTA6-work\T068\blobmap
+python -B tools/rpf9_blob_map.py zbad common.rpf 0x212190 0x21BA50
+```
+- Sample: `zlib 7,299`, `opaque 70`, `rawchunk 22`, `nested 4`, `zlib-bad 1`; `first 4 bytes: 22 distinct over 70; shared: 03000000 x49`; `0x11dfd08f0 incorrect_data_check`. Reconciliation is not meaningful in sample mode.
+- Probe: `0x212190: error (invalid bit length repeat) after 672 input B, 0x1477 output B; printable ratio of decoded prefix: min 1.00 over 11 x 512 B` and `0x21ba50: eof after 2,981 input B, 0x1164b output B; adler MISMATCH; printable ratio ...: min 1.00 over 140 x 512 B`. The second piece decodes to more than `0x10000` B, which a valid 64 KiB piece cannot do.
+- Cross-checks: `doc_verify_rpf9.py zlib-scan common.rpf` gives 954 intact streams (= the 954 `zlib` parts); `doc_verify_rpf9.py nested script.rpf textures.rpf data.rpf --limit 0` gives 2 / 20 / 41 nested headers.
+
 ---
 
 ## Open questions
@@ -290,4 +387,7 @@ Without `--tsv`, the command re-runs the V3 scan first.
 - What v5–v8 change, what `+0x30` sizes, and why v6 breaks the `const_b = +0x30 + 0x140` tie.
 - The `entry_count` cut-off for `w = 2` (255 vs 256 entries); no archive in this build has 255 or 256 entries.
 - Why 43 nested headers sit at offsets that are not 4 KB-aligned, for example `core_restofworld.rpf +0xAA0`, exactly at `u1`.
-- **Hypothesis (research note 02, not re-verified with a repo tool):** `appdata0.rpf` (8,880 bytes) holds two opaque payloads at `0x360` (496 B) and `0x1000` (4,720 B) before its trailer at `0x2270`, and `common.rpf` holds ~100 opaque (non-zlib) payloads besides its zlib streams, which would mean per-entry encryption of some files.
+- What the `common` +27 and `data` +83 surplus entries are (directories, shared payloads, zero-length files). `data +0x964000` is the best place to test sharing.
+- Why opaque payloads share 2-byte prefixes and often end with zero bytes inside their last 16-byte block (stream-like mode, partial-block encryption, or a compressed format).
+- What the 219 `zlib-bad` pieces are: partial encryption of selected 64 KiB pieces, or damage in this dump. Comparing the PS5 dump's matching files would decide it.
+- Mixed files in the `textures` root (opaque head + zlib pieces), which G2 does not join; and the nested-end rule for archives whose trailer is fused (`data +0x120D7000`, `u3 = 0x250`).

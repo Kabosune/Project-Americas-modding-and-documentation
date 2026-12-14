@@ -54,12 +54,19 @@ DIM_NAMES = {
     5: "2D_ARRAY",
 }
 
+# RDS5 chunk codec field (entry bits 24..29). Bit 29 (0x20) = zlib; otherwise bits 26..28 give the
+# BCn kind of a BCPack chunk (1, 3, 4, 5, 6, 7) and 0 = stored. Mapping from the formats of the
+# textures that own each chunk (`ttpf_inspect.py survey`, docs/ttpf_rds5_etpf.md).
 CODEC_NAMES = {
+    0x00: "STORED",
+    0x04: "BCPACK_BC1",
+    0x08: "BCPACK_BC2",  # not seen in this dump
+    0x0C: "BCPACK_BC3",
+    0x10: "BCPACK_BC4",
+    0x14: "BCPACK_BC5",
+    0x18: "BCPACK_BC6H",
+    0x1C: "BCPACK_BC7",
     0x20: "ZLIB",
-    0x04: "BCPACK",
-    0x14: "BCPACK_14",
-    0x18: "ZLIB_18",
-    0x1C: "ZLIB_1C",
 }
 
 
@@ -331,6 +338,9 @@ def cmd_decompress(path: str, out_path: str):
                     dec = zlib.decompress(blob)
                     wf.write(dec)
                     written += len(dec)
+                elif cur["codec"] == 0x00 and len(blob) == exp_uncomp:
+                    wf.write(blob)  # stored (uncompressed) chunk
+                    written += len(blob)
                 else:
                     # Xbox BCPack hardware-compressed chunk (requires BCPack decoder)
                     wf.write(b"\x00" * exp_uncomp)
@@ -367,10 +377,14 @@ def cmd_extract_dds(path: str, out_dir: str, index: int, limit: int, raw: bool):
             comp_sz = (nxt["file_offset"] - cur["file_offset"]) - cur["trailing_pad"]
             f.seek(cur["file_offset"])
             blob = f.read(comp_sz)
-            if blob[:2] != b"\x78\xda":
+            exp_uncomp = (nxt["uncomp_page"] - cur["uncomp_page"]) * 0x1000
+            if blob[:2] == b"\x78\xda":
+                mip0_raw = zlib.decompress(blob)
+            elif cur["codec"] == 0x00 and len(blob) == exp_uncomp:
+                mip0_raw = blob  # stored (uncompressed) chunk
+            else:
                 skipped_bcpack += 1
                 continue
-            mip0_raw = zlib.decompress(blob)
 
             _, bpe, is_bc = DXGI_INFO.get(t["dxgi"], ("UNKNOWN", 4, False))
             w, h = t["width"], t["height"]
@@ -394,7 +408,101 @@ def cmd_extract_dds(path: str, out_dir: str, index: int, limit: int, raw: bool):
     )
 
 
-SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds")
+def iter_ttpf(root: str):
+    for dp, _dn, fn in os.walk(root):
+        for n in sorted(fn):
+            if n.lower().endswith(".ttpf"):
+                yield os.path.join(dp, n)
+
+
+def cmd_survey(root: str, sample: int):
+    """Directory-wide RDS5/ETPF survey: codec x owning-texture format, chunk-table tail, formats, tile modes."""
+    import bisect
+    files = sorted(iter_ttpf(root))
+    tot_n = 0
+    first_file = {}
+    dup_keys = Counter()
+    codec_fmt = {}
+    stored_eq = Counter()
+    sigs = {}
+    tail = Counter()
+    sentinel_ok = 0
+    fmts = Counter()
+    tiles = Counter()
+    dims = Counter()
+    rds_ver = Counter()
+    etpf_ver = Counter()
+    sorted_ok = 0
+    disk = 0
+    for path in files:
+        size = os.path.getsize(path)
+        disk += size
+        rel = os.path.relpath(path, root)
+        with open(path, "rb") as f:
+            rds = read_header(f)
+            f.seek(0x18)
+            raw = f.read(rds["chunk_count"] * 8)
+            ents = struct.unpack(f"<{rds['chunk_count']}Q", raw)
+            etpf = read_etpf(f, rds["etpf_offset"], rds["uncomp_pages"])
+            rds_ver[rds["version"]] += 1
+            etpf_ver[etpf["version"]] += 1
+            sorted_ok += etpf["hashes_sorted"]
+            nz = [q for q in ents if q]
+            tail[len(ents) - len(nz)] += 1
+            sentinel_ok += ((nz[-1] & 0xFFFFFF) << 8) == size
+            texs = etpf["textures"]
+            tot_n += len(texs)
+            for t in texs:
+                fmts[t["dxgi"]] += 1
+                tiles[t["tile_mode"]] += 1
+                dims[t["dim_name"]] += 1
+                if t["hash"] in first_file and first_file[t["hash"]] != rel:
+                    dup_keys[(first_file[t["hash"]], rel)] += 1
+                first_file.setdefault(t["hash"], rel)
+            pages = [t["page_offset"] for t in texs]
+            seen = Counter()
+            for i in range(len(nz) - 1):
+                q, qn = nz[i], nz[i + 1]
+                c = (q >> 24) & 0x3F
+                up = (q >> 30) & 0x3FFFFF
+                k = bisect.bisect_right(pages, up) - 1
+                fmt = texs[k]["dxgi"] if k >= 0 else -1
+                codec_fmt.setdefault(c, Counter())[fmt] += 1
+                off = (q & 0xFFFFFF) << 8
+                comp = ((qn & 0xFFFFFF) << 8) - off - (q >> 52)
+                unc = (((qn >> 30) & 0x3FFFFF) - up) * 0x1000
+                if c == 0:
+                    stored_eq[comp == unc] += 1
+                if seen[c] < sample:
+                    seen[c] += 1
+                    f.seek(off)
+                    sigs.setdefault(c, Counter())[f.read(2).hex(" ")] += 1
+    print(f"Directory: {root}")
+    print(f"Files: {len(files)}; bytes on disk: {disk:,}; RDS5 version byte: {dict(rds_ver)}; "
+          f"ETPF version: {{{', '.join(f'0x{k:X}: {v}' for k, v in etpf_ver.items())}}}; sorted hashes: {sorted_ok}/{len(files)}")
+    print(f"Textures: {tot_n:,}; unique atHash64 keys: {len(first_file):,}; keys present in 2 files: "
+          f"{sum(dup_keys.values())}")
+    for (a, b), v in dup_keys.most_common(6):
+        print(f"  {v:3d}  {a} <-> {b}")
+    print(f"Chunk table: last non-zero entry offset == file size: {sentinel_ok}/{len(files)}; "
+          f"trailing all-zero u64 entries per file: {dict(sorted(tail.items()))}")
+    print("Chunks per codec -> owning texture DXGI format (count):")
+    for c in sorted(codec_fmt):
+        tot = sum(codec_fmt[c].values())
+        top = ", ".join(f"{DXGI_FORMATS.get(k, k)} {v:,}" for k, v in codec_fmt[c].most_common(4))
+        print(f"  0x{c:02X} {CODEC_NAMES.get(c, '?'):<12s} {tot:9,}  {top}")
+    print(f"Stored (0x00) chunks with compressed size == uncompressed size: {dict(stored_eq)}")
+    print(f"First 2 payload bytes per codec (up to {sample} chunks per codec per file):")
+    for c in sorted(sigs):
+        print(f"  0x{c:02X}: " + ", ".join(f"{k} x{v}" for k, v in sigs[c].most_common(5)))
+    print("DXGI formats (textures):")
+    for k, v in fmts.most_common():
+        print(f"  {k:3d} {DXGI_FORMATS.get(k, '?'):<22s} {v:8,}")
+    print("tile_mode (d1 bits 24..31):", dict(sorted(tiles.items())))
+    print("dimension:", dict(dims.most_common()))
+
+
+SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds", "survey")
 
 
 def _normalize_argv(argv):
@@ -458,7 +566,15 @@ def main():
     p_ext.add_argument("--raw", action="store_true", help="Skip 4KB_S/64KB_S deswizzling")
     _common(p_ext)
 
+    p_sv = sub.add_parser("survey", help="Codec x format / chunk-table tail / format / tile-mode survey of a TTDB folder")
+    p_sv.add_argument("dir", nargs="?", help="Folder to walk (default: <game-dir>\\data\\ttdb)")
+    p_sv.add_argument("--sample", type=int, default=64, help="Chunks per codec per file whose first bytes are read")
+    gta6_paths.add_game_dir_arg(p_sv, suppress=True)
+
     args = ap.parse_args(_normalize_argv(sys.argv[1:]))
+    if args.cmd == "survey":
+        cmd_survey(args.dir or os.path.join(args.game_dir, "data", "ttdb"), args.sample)
+        return
     ttpf = gta6_paths.resolve_archive(args.ttpf, args.game_dir, DEFAULT_REL)
     stem = os.path.splitext(os.path.basename(ttpf))[0]
     if args.cmd == "summary":

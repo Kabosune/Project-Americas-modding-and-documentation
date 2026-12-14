@@ -445,6 +445,26 @@ def cmd_psos(path: str, limit: int):
             print()
 
 
+def find_packed_encrypted(data, lo: int, hi: int, prefixes) -> list:
+    """Encrypted resources packed at 16-byte (not 4 KiB) alignment: 16 zero bytes preceded by a
+    non-zero byte and followed by one of the 2-byte key-slot prefixes seen at 4 KiB starts."""
+    out = []
+    zero = bytes(16)
+    for page in range(lo & ~0xFFF, hi, 0x1000):
+        a = max(page, lo) - 16
+        b = min(page + 0x1000, hi) + 18
+        if a < 0:
+            a = 0
+        blk = bytes(data[a:b])
+        for p in range(max(page, lo), min(page + 0x1000, hi), 16):
+            if p % 0x1000 == 0:
+                continue
+            i = p - a
+            if blk[i - 1] != 0 and blk[i:i + 16] == zero and blk[i + 16:i + 18].hex() in prefixes:
+                out.append(p)
+    return out
+
+
 def cmd_encrypted(path: str, limit: int):
     with stream_scan.FileView.open_path(path) as data:
         rpfs = find_rpf9_headers(data)
@@ -468,6 +488,10 @@ def cmd_encrypted(path: str, limit: int):
             print(f"  Distinct 2-byte prefixes      : {len(p2)} (key-slot distribution: min={min(p2.values())}, max={max(p2.values())})")
             slots_str = " ".join(f"{k}:{v}" for k, v in p2.most_common())
             print(f"  Prefix slots                  : {slots_str}")
+            packed = find_packed_encrypted(data, start + payload_rel, scan_end_abs, set(p2))
+            print(f"  16B-packed starts (not @ 4KB) : {len(packed)} "
+                  f"(file offsets {', '.join(f'0x{o:X}' for o in packed[:8]) or '-'})"
+                  f"; 4KB + packed = {len(enc) + len(packed):,}")
             if limit > 0:
                 print(f"\n  Top {limit} largest encrypted script resources:")
                 for e in sorted(enc, key=lambda x: -x["padded_len"])[:limit]:

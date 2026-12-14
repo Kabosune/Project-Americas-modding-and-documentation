@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import struct
 import sys
 import zlib
@@ -502,7 +503,166 @@ def cmd_survey(root: str, sample: int):
     print("dimension:", dict(dims.most_common()))
 
 
-SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds", "survey")
+def etpf_dir(path: str) -> dict:
+    """Header, chunk table and ETPF directory of one .ttpf (bounded reads; no payload)."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        rds = read_header(f)
+        f.seek(0x18)
+        ents = struct.unpack(f"<{rds['chunk_count']}Q", f.read(rds["chunk_count"] * 8))
+        etpf_off = rds["etpf_offset"]
+        f.seek(etpf_off)
+        _magic, _ver, n, e = struct.unpack("<4sIII", f.read(16))
+        d = f.read(32 * n + e)
+        chunk0 = (ents[0] & 0xFFFFFF) << 8
+        dir_end = etpf_off + 16 + 32 * n + e
+        f.seek(dir_end)
+        pad = f.read(max(0, chunk0 - dir_end))
+    descs = [struct.unpack_from("<4I", d, 16 * i) for i in range(n)]
+    return {"size": size, "uncomp_pages": rds["uncomp_pages"], "etpf_off": etpf_off, "N": n, "E": e,
+            "chunk0": chunk0, "pad_len": len(pad), "pad_zero": not any(pad), "descs": descs,
+            "h1": struct.unpack_from(f"<{n}Q", d, 16 * n), "h2": struct.unpack_from(f"<{n}Q", d, 24 * n),
+            "chunks": [((q & 0xFFFFFF) << 8, (q >> 24) & 0x3F, (q >> 30) & 0x3FFFFF, (q >> 52) & 0xFFF)
+                       for q in ents if q]}
+
+
+def texture_chunk_bytes(path: str, r: dict, i: int) -> bytes:
+    """Compressed bytes of every chunk that belongs to texture i (concatenated, as stored)."""
+    p = r["descs"][i][2] & 0x1FFFFF
+    nx = (r["descs"][i + 1][2] & 0x1FFFFF) if i + 1 < r["N"] else r["uncomp_pages"]
+    ch = r["chunks"]
+    out = bytearray()
+    with open(path, "rb") as f:
+        for k in range(len(ch) - 1):
+            off, _codec, up, pad = ch[k]
+            if p <= up < nx:
+                f.seek(off)
+                out += f.read(ch[k + 1][0] - off - pad)
+    return bytes(out)
+
+
+def ttpf_folder(rel: str) -> str:
+    parts = rel.replace("\\", "/").split("/")
+    return "/".join(parts[:2]) if parts[0] == "pack" else (parts[-2] if len(parts) > 1 else parts[0])
+
+
+def cmd_etpf(game_dir: str, roots: list, names_tsv: str, limit: int):
+    """ETPF directory checks over many .ttpf: secondary hashes, duplicate keys, extra_blob, padding."""
+    files = []
+    for root in roots:
+        files += sorted(iter_ttpf(root))
+    dirs = {}
+    for path in files:
+        dirs[os.path.relpath(path, game_dir).replace("\\", "/")] = (path, etpf_dir(path))
+    tot = sum(r["N"] for _p, r in dirs.values())
+    print(f"Files: {len(dirs)}; directory entries: {tot:,}")
+    # secondary hashes
+    h2_at = {}
+    for rel, (_p, r) in dirs.items():
+        for i, v in enumerate(r["h2"]):
+            h2_at.setdefault(v, []).append((rel, i))
+    dup2 = {v: at for v, at in h2_at.items() if len(at) > 1}
+    print(f"secondary_hashes: distinct {len(h2_at):,} of {tot:,}; values occurring more than once: {len(dup2)}")
+    for v, at in sorted(dup2.items()):
+        desc = []
+        for rel, i in at:
+            r = dirs[rel][1]
+            d0 = r["descs"][i][0]
+            desc.append(f"{rel}[{i}] h1=0x{r['h1'][i]:016X} {(d0 & 0x3FFF) + 1}x{((d0 >> 14) & 0x3FFF) + 1}")
+        print(f"  0x{v:016X}: " + "; ".join(desc))
+    # primary keys present in two files
+    h1_at = {}
+    for rel, (_p, r) in dirs.items():
+        for i, v in enumerate(r["h1"]):
+            h1_at.setdefault(v, []).append((rel, i))
+    dup1 = {v: at for v, at in h1_at.items() if len(at) > 1}
+    print(f"atHash64 keys: unique {len(h1_at):,}; keys in more than one file: {len(dup1)} "
+          f"(occurrences {sum(len(a) for a in dup1.values())})")
+    same_h2 = same_desc = same_bytes = 0
+    pairs = Counter()
+    for v, at in dup1.items():
+        (ra, ia), (rb, ib) = at[0], at[1]
+        a, b = dirs[ra][1], dirs[rb][1]
+        same_h2 += a["h2"][ia] == b["h2"][ib]
+        da, db = a["descs"][ia], b["descs"][ib]
+        params = (da[0], da[1] & ~0, da[3]) == (db[0], db[1], db[3])
+        same_desc += params
+        if params:
+            same_bytes += texture_chunk_bytes(dirs[ra][0], a, ia) == texture_chunk_bytes(dirs[rb][0], b, ib)
+        pairs[tuple(sorted((ttpf_folder(ra), ttpf_folder(rb))))] += 1
+    print(f"  same h2 in both files: {same_h2}/{len(dup1)}; same descriptor (d0, d1, d3): {same_desc}/{len(dup1)}; "
+          f"byte-identical compressed chunks (of those): {same_bytes}/{same_desc}")
+    print("  folder pairs: " + ", ".join(f"{a}<->{b} x{n}" for (a, b), n in pairs.most_common()))
+    # extra_blob and directory padding
+    rs = [r for _p, r in dirs.values()]
+    e16 = sum(1 for r in rs if r["E"] % 16 == 0)
+    start16 = sum(1 for r in rs if (r["etpf_off"] + 16 + 32 * r["N"]) % 16 == 0)
+    pad_rule = [rel for rel, (_p, r) in dirs.items()
+                if r["chunk0"] - r["etpf_off"] == -(-(16 + 32 * r["N"] + r["E"]) // 0x1000) * 0x1000]
+    abs_rule = sum(1 for r in rs if r["chunk0"] % 0x1000 == 0)
+    print(f"extra_blob: E % 16 == 0 in {e16}/{len(rs)}; blob start 16-aligned in {start16}/{len(rs)}; "
+          f"E >= 16*N in {sum(1 for r in rs if r['E'] >= 16 * r['N'])}/{len(rs)}")
+    print(f"Directory padding: chunk0 - etpf_off == align4K(16 + 32*N + E) in {len(pad_rule)}/{len(rs)}; "
+          f"chunk0 4 KiB-aligned in the file in {abs_rule}/{len(rs)}; padding all zero in "
+          f"{sum(1 for r in rs if r['pad_zero'])}/{len(rs)}; padding bytes {min(r['pad_len'] for r in rs)}.."
+          f"{max(r['pad_len'] for r in rs)}")
+    odd = [rel for rel in dirs if rel not in pad_rule]
+    if odd:
+        print("  not matching: " + "; ".join(f"{rel} (chunk0-etpf=0x{dirs[rel][1]['chunk0'] - dirs[rel][1]['etpf_off']:X}, "
+                                             f"16+32N+E=0x{16 + 32 * dirs[rel][1]['N'] + dirs[rel][1]['E']:X})" for rel in odd))
+    ratio = sorted((r["E"] / r["N"], rel) for rel, (_p, r) in dirs.items() if r["N"])
+    print(f"E/N: min {ratio[0][0]:.2f} ({ratio[0][1]}), max {ratio[-1][0]:.2f} ({ratio[-1][1]})")
+    by = {}
+    for rel, (_p, r) in dirs.items():
+        a = by.setdefault(ttpf_folder(rel), [0, 0])
+        a[0] += r["N"]
+        a[1] += r["E"]
+    print("E/N by folder: " + ", ".join(f"{k} {e / n:.1f}" for k, (n, e) in sorted(by.items()) if n))
+    if not names_tsv:
+        return
+    # name list check (rows: atHash64 <tab> file <tab> index <tab> name ...); the list is not in the repo
+    from hash_resolver import at_hash64
+    ok = bad_hash = bad_pos = 0
+    keys = set()
+    per_folder = Counter()
+    named = {}
+    with open(names_tsv, encoding="utf-8") as f:
+        for line in f:
+            c = line.rstrip("\n").split("\t")
+            if len(c) < 4 or not re.fullmatch(r"[0-9A-Fa-f]{16}", c[0]):
+                continue
+            k, rel, i, nm = int(c[0], 16), c[1], int(c[2]), c[3]
+            if at_hash64(nm) != k:
+                bad_hash += 1
+                continue
+            r = dirs.get(rel)
+            if r is None or i >= r[1]["N"] or r[1]["h1"][i] != k:
+                bad_pos += 1
+                continue
+            ok += 1
+            if k not in keys:
+                per_folder[ttpf_folder(rel)] += 1
+            keys.add(k)
+            named.setdefault(rel, {})[i] = nm
+    print(f"Names: rows confirmed {ok:,} (hash and position); distinct keys {len(keys):,} "
+          f"({100.0 * len(keys) / len(h1_at):.1f}% of unique keys); wrong hash {bad_hash}; key not at file/index {bad_pos}")
+    print("  distinct keys by folder: " + ", ".join(f"{k} {v:,}" for k, v in per_folder.most_common()))
+    print("  extra_blob bounds per file with names (known = named entries, unk = the rest):")
+    ok_packed = 0
+    for rel, nm in sorted(named.items(), key=lambda kv: -len(kv[1]))[: max(limit, 0) or None]:
+        r = dirs[rel][1]
+        known = sum(len(x) + 1 for x in nm.values())
+        unk = r["N"] - len(nm)
+        packed_ok = known + 2 * unk <= r["E"]
+        ok_packed += packed_ok
+        rec16_ok = 16 * r["N"] + known <= r["E"]
+        print(f"    {rel}: N {r['N']}, named {len(nm)}, E {r['E']:,}; sum(len+1) known {known:,}; "
+              f"packed names fit (known + 2 B per unknown <= E): {packed_ok}; 16 B/texture + names fit: {rec16_ok}"
+              + (f"; avg bytes left per unknown {(r['E'] - known) / unk:.2f} vs known avg {known / len(nm):.2f}" if unk else ""))
+
+
+
+SUBCOMMANDS = ("summary", "list", "decompress", "extract-dds", "survey", "etpf")
 
 
 def _normalize_argv(argv):
@@ -571,7 +731,19 @@ def main():
     p_sv.add_argument("--sample", type=int, default=64, help="Chunks per codec per file whose first bytes are read")
     gta6_paths.add_game_dir_arg(p_sv, suppress=True)
 
+    p_et = sub.add_parser("etpf", help="ETPF directory checks over many .ttpf (secondary hashes, duplicate keys, "
+                                       "extra_blob, padding, optional name list)")
+    p_et.add_argument("dirs", nargs="*", help="Folders to walk (default: <game-dir>\\data\\ttdb and <game-dir>\\pack)")
+    p_et.add_argument("--names", metavar="TSV", help="Check a name list: rows atHash64<TAB>file<TAB>index<TAB>name "
+                                                    "(file relative to --game-dir, forward slashes)")
+    p_et.add_argument("--limit", type=int, default=8, help="Files shown in the extra_blob bound table (0 = all)")
+    gta6_paths.add_game_dir_arg(p_et, suppress=True)
+
     args = ap.parse_args(_normalize_argv(sys.argv[1:]))
+    if args.cmd == "etpf":
+        roots = args.dirs or [os.path.join(args.game_dir, "data", "ttdb"), os.path.join(args.game_dir, "pack")]
+        cmd_etpf(args.game_dir, roots, args.names, args.limit)
+        return
     if args.cmd == "survey":
         cmd_survey(args.dir or os.path.join(args.game_dir, "data", "ttdb"), args.sample)
         return

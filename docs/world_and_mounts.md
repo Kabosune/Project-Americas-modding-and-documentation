@@ -178,6 +178,6 @@ Output summary: `microsoft_gameconfig.bin: 8,192 bytes; regf seq=4/4 version=1.3
 
 ## Open questions
 
-- ~~More pack archives probably carry their own content XMLs.~~ Answered in [pack_manifests.md](pack_manifests.md): every pack except `story000` has its manifests in plaintext.
+- ~~More pack archives probably carry their own content XMLs.~~ Answered in [pack_manifests.md](pack_manifests.md): every pack has its manifests in plaintext (`story000`'s are mid-archive at `0x3E30E2000`).
 - How `$(target)/` and `$(common)/` map to concrete mounts per pack (see Field semantics).
 - Why the launch-marker chunk `3009` holds only a 1-byte `Update.alignmentchunk`.

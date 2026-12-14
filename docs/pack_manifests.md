@@ -31,7 +31,7 @@ The manifests are small zlib streams (`78 DA`) near the start or end of each arc
 | `core_restofworld001.rpf` | 791,984 | 2 × ChangeSet, ContentDef, SSetupData | `0xC0B30`, `0xC1000`, `0xC11C0`, `0xC12F0` |
 | `shared_minigame000.rpf` | 810,581,008 | 13 × ChangeSet, ContentDef, SSetupData | `0x30500330`…`0x305062F0` |
 | `shared_minigame000_bvh4.rpf` | 61,987,040 | 3 × ChangeSet, ContentDef, SSetupData | `0x3B1CA40`…`0x3B1D380`, … |
-| `story000.rpf` | 20,022,508,672 | SSetupData only | `0x4A96EB4F0` |
+| `story000.rpf` | 20,022,508,672 | 30 × ChangeSet, ContentDef (mid-archive, V2), SSetupData (tail) | `0x3E30E2000`…`0x3E30EA4E0`, ContentDef `0x3E30EB000`; SSetupData `0x4A96EB4F0` |
 | `story000_script.rpf` | 78,023,728 | none | — |
 | `story000_bvh4.rpf` | 5,632 | 2 × ChangeSet, ContentDef, SSetupData | `0x340`, `0x1000`, `0x12A0`, `0x13C0` |
 | `story000_restofworld.rpf` | 198,354,992 | 11 × ChangeSet, ContentDef (window), SSetupData (tail) | `0x4A854F0`…`0x4A871D0`; `0xBD2A000` |
@@ -78,9 +78,9 @@ The Xbox archive contains **three identical copies** of the `corebvhpack_rpfs` c
 | `shared_minigame000_bvh4` | `_environment_bvh` 2, `_props_bvh` 2, `_terrain_bvh` 4 (all `RPF_FILE`, MapChange) |
 | `story000_bvh4` | `_environment_bvh` 1, `_terrain_bvh` 59 (all `RPF_FILE`, MapChange) |
 | `story000_restofworld` | `_animscenes` 2 · `_animscenes_gestures` 1 · `_audio_generated` 1 · `_audio_metadata` 1 (`AUDIO_RPF_FILE`) · `_audio_rpf` 2 (`AUDIO_RPF_FILE`) · `_binks` 7 (`BINK_FILE`) · `_cinematic` 6 · `_generic` 1 · `_ingame_animation` 2 · `_ttdb` 2 (`TILED_TEXTURE_FILE`, `VFX_TEXTURE_ATLAS_METADATA_FILE`) · `_vfx` 3 (`RPF_FILE`×2, `PTFXASSETINFO_FILE`) |
-| `story000` | 30 ids declared; **none found in plaintext** (V2) |
+| `story000` | `_animscenes` 24 · `_animscenes_gestures` 1 · `_audio` 6 · `_audio_metadata` 1 (`AUDIO_RPF_FILE`) · `_audio_rpf` 13 (`AUDIO_RPF_FILE`) · `_binks` 271 (`BINK_FILE`) · `_camera` 1 · `_camera_loose` 1 (`CAMERA_DATA_MANAGER_FILE`) · `_cinematic` 256 · `_cinematic_restricted` 4 · `_data` 12 (`RPF_FILE`×5 + 7 data-file types such as `DOOR_LOGIC_FILE`, `COLLECTIBLES_FILE`) · `_datb` 1 · `_environment` 3 (MapChange) · `_gamemode_story000` 2 · `_gameshapes_manifest` 1 · `_gameshapes_rpf` 2 (`RPF_FILE`, `VEHICLEGEN_OVERVIEW_FILE`) · `_generic` 1 · `_ingame_animation` 30 · `_itemdatabase` 2 · `_itemdatabase_manual` 4 (`ITEMDATABASECATALOG_SP_*`) · `_language` 13 (`TEXTFILE_METAFILE`) · `_loot_tables` 9 · `_motions` 2 · `_parseddata_gamemode_story000` 1 · `_scenario` 2 · `_script` 1 (flags `Persistent ScriptRPF NoFileReplacement`, no `fileType`) · `_scriptdata` 1 · `_terrain` 71 (MapChange) · `_ttdb` 5 · `_vfx` 4 |
 
-Of the 71 pack changeset ids, **41 are found in plaintext**: 22 in the default 16 MiB head/tail windows, 8 more in `core_restofworld.rpf` and 11 more in `story000_restofworld.rpf` with the windows in V2. The other 30 are all `story000`'s.
+**All 71 pack changeset ids are found in plaintext**: 22 in the default 16 MiB head/tail windows, and 49 more with the windows in V2 (8 in `core_restofworld.rpf`, 11 in `story000_restofworld.rpf`, 30 in `story000.rpf`, where they sit about 16.7 GB into the 20 GB archive). In every pack except `core_bvh4` the `ContentDef` follows its changesets directly; the `SSetupData` is always the last manifest, near the end of the archive.
 
 ---
 
@@ -105,17 +105,19 @@ Output summary: one block per archive, e.g.
 - `core_bvh4.rpf ... manifests found: 5`; `@0x1EE96B000 ContentDef: 3 include(s)` with the three `platform=` lines above; `ChangeSet corebvhpack_rpfs: 1276 file(s), 157,888 B` at `0x1EE96C000`, `0x1EE96E000`, `0x1EE970000`; `copies: {'corebvhpack_rpfs': 3}`.
 - `core_licenses_data.rpf ... declared changeset ids 1; found as plaintext 1`.
 - `shared_minigame000.rpf ... manifests found: 15`; `declared changeset ids 13; found as plaintext 13; ContentDef has ccs_<lower(id)>.meta for 13/13`.
-- `story000.rpf ... manifests found: 1`; `@0x4A96EB4F0 SSetupData deviceName=story000`; `declared changeset ids 30; found as plaintext 0`.
-- `core_restofworld.rpf ... declared changeset ids 8; found as plaintext 0` and `story000_restofworld.rpf ... declared changeset ids 11; found as plaintext 0` (their changesets lie outside the default windows; see V2).
+- `story000.rpf ... manifests found: 1`; `@0x4A96EB4F0 SSetupData deviceName=story000`; `declared changeset ids 30; found as plaintext 0` (its changesets lie outside the default windows; see V2).
+- `core_restofworld.rpf ... declared changeset ids 8; found as plaintext 0` and `story000_restofworld.rpf ... declared changeset ids 11; found as plaintext 0` (same reason).
 - `common.rpf ... manifests found: 26`; `@0x14000 ContentDef: 28 include(s)`; `@0x64D000 SSetupData deviceName=core`; `declared changeset ids 33; found as plaintext 10`.
 - Last line: `Total declared changeset ids: 104; found as plaintext: 32` (71 + 33 declared; 22 + 10 found).
 
-**V2. Windows for the two `restofworld` packs:**
+**V2. Windows for `core_restofworld`, `story000_restofworld` and `story000`:**
 ```
 python -B tools/pack_manifests.py scan pack/core_restofworld/core_restofworld.rpf --window 1000000:6000000 --limit 0
 python -B tools/pack_manifests.py scan pack/story000_restofworld/story000_restofworld.rpf --window 4000000:5000000 --limit 0
+python -B tools/pack_manifests.py scan pack/story000/story000.rpf --window 3E30E0000:3E30F0000 --limit 0
+python -B tools/pack_manifests.py scan pack/story000/story000.rpf --full --limit 3
 ```
-Output summary: `core_restofworld.rpf ... manifests found: 9` (8 ChangeSets from `@0x33B5240`, ContentDef `@0x33B6590` with 8 includes); `story000_restofworld.rpf ... manifests found: 12` (11 ChangeSets from `@0x4A854F0`, ContentDef `@0x4A871D0` with 11 includes).
+Output summary: `core_restofworld.rpf ... manifests found: 9` (8 ChangeSets from `@0x33B5240`, ContentDef `@0x33B6590` with 8 includes); `story000_restofworld.rpf ... manifests found: 12` (11 ChangeSets from `@0x4A854F0`, ContentDef `@0x4A871D0` with 11 includes); `story000.rpf ... manifests found: 31` (30 ChangeSets from `@0x3E30E2000`, ContentDef `@0x3E30EB000` with 30 includes). The `--full` run (whole 20 GB, about 4 min, bounded memory) finds the same 30 + ContentDef + the `SSetupData` (`manifests found: 32`) and ends `declared changeset ids 30; found as plaintext 30; ContentDef has ccs_<lower(id)>.meta for 30/30`; there is no other manifest of the three types in the archive.
 
 **V3. Executable strings:**
 ```
@@ -134,6 +136,5 @@ python -B tools/pack_manifests.py dump pack/story000_bvh4/story000_bvh4.rpf --ou
 
 ## Open questions
 
-- Where `story000`'s 30 changesets and its `content.xml` are. They are not plaintext in the default windows; see the full-archive result below.
 - Whether the `ps5` / `trinity` includes mean a separate BVH8 data set for one PS5 model, and whether the PS5 build ships it (see [ps5_dump.md](ps5_dump.md)).
 - What exactly `GROUP_*` and `INIT_*` phases correspond to in the engine's startup.

@@ -7,7 +7,7 @@ Derived purely from binary inspection of `.rpf` and `.ttpf` assets in `d:\Games\
 | Old claim | New claim | Why |
 | :--- | :--- | :--- |
 | Nested RPF9 counts per archive (e.g. `packs.rpf` 54, `story000.rpf` 371). | Counts now include header variants v5–v8: `packs.rpf` 59, `story000.rpf` 441, `shared_minigame000.rpf` 49, `core_restofworld.rpf` 10. The old counts were v4 only. | The nested-header scan accepted only `const_a = 0x47A00`; see [rpf9.md](rpf9.md) (V3 there). |
-| `story000.rpf` has "30 `SSetupData` changesets". | `story000`'s `setup2.xml` **declares** 30 changeset ids; none of the 30 changesets, and no `content.xml`, is found in plaintext. | `pack_manifests.py scan` (see [pack_manifests.md](pack_manifests.md)). |
+| `story000.rpf` has "30 `SSetupData` changesets". | `story000`'s `setup2.xml` declares 30 changeset ids; the 30 changesets and the `ContentDef` are plaintext zlib XML at `0x3E30E2000..0x3E30EB000`, mid-archive. | `pack_manifests.py scan --full` (see [pack_manifests.md](pack_manifests.md)). |
 | `story000_bvh4.rpf`: "`story000_environment_bvh` changeset + `SSetupData`". | 2 changesets (`story000_environment_bvh` 1 file, `story000_terrain_bvh` 59 files), a `ContentDef` and `SSetupData`: 4 XMLs. | Same. |
 | `core_bvh4.rpf` not listed. | Added: 1,286 entries; plaintext manifests at the end of the file, with a platform-conditional `ContentDef` and 3 copies of the `corebvhpack_rpfs` changeset (1,276 BVH RPFs). | Same. |
 
@@ -22,7 +22,7 @@ Wave 1 documented 4 top-level `key_id` values (`0xD98004D5`, `0xDA72573E`, `0xD5
 | Archive | Size | `hdr_end` | `entries` | `key_id` | `version` | Nested RPF9s | Primary Role / Payloads |
 | :--- | ---: | :---: | ---: | :---: | :---: | ---: | :--- |
 | `packs.rpf` | 4,798,213,264 B (4.47 GiB) | `0x4550` | 172 | `0xD98004D5` | `0x00090F01` | 59 | Character/ped/clothing/animal modular drawables (`.ydd`/`.ydr`), biped bounds, metaped `PRD0` & `PSO` metadata (`backpackcasual`, `hatbeanie`, `head_*`, `slod_mammal_*`, etc.) |
-| `pack/story000/story000.rpf` | 20,022,508,672 B (18.65 GiB) | `0xA120` | 763 | `0xD5C19F6B` | `0x00090F02` | 441 | Story mode pack (30 changeset ids declared in `setup2.xml`; none found in plaintext): **63,874 `ADAT`** audio banks, **225,284 `RSC8`** uncompressed resources, **282 Bink 2** (`KB2n`/`KB2j`) movies, `PRD0`, `PSO`, animscenes, language, VFX, scripts |
+| `pack/story000/story000.rpf` | 20,022,508,672 B (18.65 GiB) | `0xA120` | 763 | `0xD5C19F6B` | `0x00090F02` | 441 | Story mode pack (30 changesets, plaintext at `0x3E30E2000..0x3E30EB000`): **63,874 `ADAT`** audio banks, **225,284 `RSC8`** uncompressed resources, **282 Bink 2** (`KB2n`/`KB2j`) movies, `PRD0`, `PSO`, animscenes, language, VFX, scripts |
 | `pack/core_restofworld/core_restofworld.rpf` | 1,295,760,752 B (1.21 GiB) | `0x0AA0` | 39 | `0xD5C19F6B` | `0x00090F01` | 10 | Core rest-of-world pack (8 changesets: `anim_early`, `audio_rpf`, `binks`, `character_data`, `movies`, `props`, `vfx`, `ttdb`); 12 `KB2n`, 1 `ADAT`, `RSC_DATA`, `PSO` |
 | `pack/shared_minigame000/shared_minigame000.rpf` | 810,581,008 B (773 MiB) | `0x0FB0` | 68 | `0xD5C19F6B` | `0x00090F01` | 49 | Shared minigame pack (13 changesets: audio, `tr_tropics`/`tr_frt` map env, terrain, watersystem, `ShoreWavePlacementData` XML, 13 language RPFs); **638 `ADAT`**, **1,958 `RSC8`** |
 | `pack/story000_restofworld/story000_restofworld.rpf` | 198,354,992 B (189 MiB) | `0x0A40` | 39 | `0xD5C19F6B` | `0x00090F01` | 18 | Story rest-of-world pack (11 changesets: audio, animscenes/gestures, binks, cinematic, ingame anim, VFX, ttdb); 15 `ADAT`, 7 `KB2n`, 9 `RSC8` |
@@ -213,6 +213,7 @@ python tools/packs_inspect.py ptfx d:\Games\GTA6\data.rpf --offset 0xB07000 --ma
 ```
 python -B tools/doc_verify_rpf9.py nested --limit 0      # per-archive "nested headers=N (... variants ...)" lines
 python -B tools/pack_manifests.py scan --limit 3          # per-pack manifests and "declared changeset ids N; found as plaintext M"
+python -B tools/pack_manifests.py scan pack/story000/story000.rpf --window 3E30E0000:3E30F0000 --limit 0
 python -B tools/rpf9_scan.py header D:\Games\GTA6\pack\core_bvh4\core_bvh4.rpf
 ```
-Output summary: `packs.rpf ... nested headers=59`, `story000.rpf ... nested headers=441`, `shared_minigame000.rpf ... nested headers=49`, `core_restofworld.rpf ... nested headers=10`, `core_bvh4.rpf ... nested headers=1281`; `story000.rpf ... declared changeset ids 30; found as plaintext 0`; `story000_bvh4.rpf ... manifests found: 4`.
+Output summary: `packs.rpf ... nested headers=59`, `story000.rpf ... nested headers=441`, `shared_minigame000.rpf ... nested headers=49`, `core_restofworld.rpf ... nested headers=10`, `core_bvh4.rpf ... nested headers=1281`; `story000.rpf` with `--window 3E30E0000:3E30F0000` → `manifests found: 31`; `story000_bvh4.rpf ... manifests found: 4`.

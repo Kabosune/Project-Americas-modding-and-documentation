@@ -816,14 +816,15 @@ def zbad_probe(data: bytes) -> Dict[str, object]:
     out = bytearray()
     res: Dict[str, object] = {"status": "truncated", "in": len(data) - 2, "error": "", "adler_ok": None}
     for i in range(2, len(data), 16):
+        chunk = data[i:i + 16]
         try:
-            out += d.decompress(data[i:i + 16])
+            out += d.decompress(chunk)
         except zlib.error as e:
             res.update(status="error", error=str(e).split(": ")[-1])
             res["in"] = i - 2
             break
         if d.eof:
-            used = i + 16 - len(d.unused_data)
+            used = i + len(chunk) - len(d.unused_data)
             stored = int.from_bytes(data[used:used + 4], "big")
             res.update(status="eof", adler_ok=(stored == zlib.adler32(bytes(out))))
             res["in"] = used - 2

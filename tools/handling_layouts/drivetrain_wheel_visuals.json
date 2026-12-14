@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "component": "WheelVisualBones",
+  "struct_hash": "0x1158AB6C",
+  "size": 48,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis",
+  "label_note": "descriptive label, not the struct name (joaat_lit('WheelVisualBones') = 0xE43A25DF); the struct name hash does not resolve yet",
+  "note": "T052: inline at DrivetrainTraction+0x1C8 (member 0x7C2B3C5E). Label is a Hypothesis; hash values do not resolve yet",
+  "fields": {
+    "0x32EDED91": {
+      "offset": "0x18",
+      "name": "RimOffsetBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); medium: two '...Bone' hits in this hash-string struct"
+    },
+    "0xB3FB8AD1": {
+      "offset": "0x2C",
+      "name": "WidthControlBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); medium"
+    }
+  }
+}

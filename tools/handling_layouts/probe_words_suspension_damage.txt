@@ -1,0 +1,14 @@
+# Extra probe words for the chassis / suspension / damage components (T054).
+# Use: handling_inspect.py probe --component 0xC746F5ED --component Damage --words <this file>
+BumpStop Bump Stop Rebound Compression Comp Extension Travel Ride RideHeight Sag Preload Spring SpringRate
+Damper Damp Shock Absorber Strut Coilover Hydraulic Hydraulics Air Bag Bags Lowrider Hop Bounce Jounce
+AntiRoll AntiRollBar RollBar Roll RollCentre RollCenter Centre Center Height Pitch Dive Squat AntiDive AntiSquat
+Camber Toe Caster Castor KingPin Steer Ackermann Wheelbase Track TrackWidth Width Axle Axles Wheel Wheels
+Front Rear Middle Mid Bias Force Limit Upper Lower Raise Visual Offset Bottom Top Max Min Static Dynamic
+Linkage Link Arm Solid Torsion McPherson Independent Suspension Susp Bone Bones Hub Contact Ground Scale Mult
+Curve Points Point Graph Gain Velocity Resistance Unsprung Sprung Mass Inertia Stiffness Stiff Soft Hard
+Friction Hysteresis Leaf Collision Damage Deformation Deform Engine Weapon Petrol Tank Fuel Oil Volume Fire
+Explosion Explode Health Body Tyre Burst Glass Window Door Panel Detach Break Breakable Strength Impact
+Ramming Drive Over Ped Occupant Crush Rollover Bullet Melee Armour Armor Armoured Vehicle Veh Scaled Health
+Lateral Longitudinal Vertical Side Angle Rate Ratio Factor Speed Time Smooth Smoothing Blend Response Return
+Spring Springs Probe Ray Radius Length Rest Natural Frequency Damping Critical Load Weight Transfer

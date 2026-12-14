@@ -1,0 +1,194 @@
+{
+  "format": 1,
+  "component": "FlyingHandling",
+  "struct_hash": "0x6D59C63D",
+  "size": 160,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis",
+  "label_note": "descriptive label, not the struct name (joaat_lit('FlyingHandling') = 0xB0EFF90A); the struct name hash does not resolve yet",
+  "note": "Not carried directly: inline STRUCT (member 0xDB9DC63A) at +0xC0 of AircraftHandling 0xF162038F and +0x20 of VerticalFlyingHandling 0x6BBB5D79. T055: docs/vehicle_handling_bike_flying.md",
+  "fields": {
+    "0xFADA0C06": {
+      "offset": "0x00",
+      "name": "fThrust",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x171BB8DA": {
+      "offset": "0x04",
+      "name": "fThrustFallOff",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xB168BE56": {
+      "offset": "0x0C",
+      "name": "fThrustVectoring",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x3C242A84": {
+      "offset": "0x10",
+      "name": "fYawMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xEF60980D": {
+      "offset": "0x14",
+      "name": "fYawStabilise",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x5E51E778": {
+      "offset": "0x18",
+      "name": "fSideSlipMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xCCC2D0CB": {
+      "offset": "0x1C",
+      "name": "fRollMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x0A493ABD": {
+      "offset": "0x20",
+      "name": "fRollStabilise",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x9C2809CD": {
+      "offset": "0x24",
+      "name": "fPitchMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x8A771501": {
+      "offset": "0x28",
+      "name": "fPitchStabilise",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x4083CCF1": {
+      "offset": "0x2C",
+      "name": "fFormLiftMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x75F852EE": {
+      "offset": "0x30",
+      "name": "fAttackLiftMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1DCC598E": {
+      "offset": "0x34",
+      "name": "fAttackDiveMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x17F5FD16": {
+      "offset": "0x38",
+      "name": "fGearDownDragV",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xA5E64E6E": {
+      "offset": "0x3C",
+      "name": "fGearDownLiftMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xD95566B6": {
+      "offset": "0x40",
+      "name": "fWindMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xCB16F9A7": {
+      "offset": "0x44",
+      "name": "fTurbulenceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (joaat_lit match)"
+    },
+    "0xA59EB6D9": {
+      "offset": "0x48",
+      "name": "fMoveRes",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x8C62960A": {
+      "offset": "0x50",
+      "name": "vecTurnRes",
+      "type": "VEC3V_ALT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x7FD5E37A": {
+      "offset": "0x60",
+      "name": "vecSpeedRes",
+      "type": "VEC3V_ALT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x2EF9AC48": {
+      "offset": "0x70",
+      "name": "fBodyDamageControlEffectMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "GTA V handling.meta field name; joaat_lit matches schema member hash (T051 probe)"
+    },
+    "0x7846D27D": {
+      "offset": "0x7C",
+      "name": "fJetBlastRadius",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; GTA V fAfterburnerEffectRadius slot"
+    },
+    "0xBD920241": {
+      "offset": "0x80",
+      "name": "fJetBlastDistance",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; GTA V fAfterburnerEffectDistance slot"
+    },
+    "0xC181AB46": {
+      "offset": "0x84",
+      "name": "fJetBlastForceMulti",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 targeted family search (depth 3); GTA V fAfterburnerEffectForceMulti slot"
+    },
+    "0x9C0D3988": {
+      "offset": "0x88",
+      "name": "JetBlastBones",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; array of ATHASHSTRING32 bone names (exhaust, exhaust_2..16, afterburner)"
+    },
+    "0x9DF9F15F": {
+      "offset": "0x98",
+      "name": "fSubmergeLevelToPullHeliUnderwater",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "GTA V handling.meta field name; joaat_lit matches schema member hash (T051 probe)"
+    }
+  }
+}

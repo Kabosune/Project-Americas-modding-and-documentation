@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "component": "PlaneParts",
+  "struct_hash": "0xCA68DF05",
+  "size": 144,
+  "hash_variant": "joaat_lit",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('PlaneParts') == 0xCA68DF05; label chosen in T055; hash_resolver STANDARD_RAGE_VOCAB has the name",
+  "note": "T055: inline at AircraftHandling +0x08. Seven arrays and one inline struct of PlanePartBone (0xCF3E8BCC); empty on helicopters and drones",
+  "fields": {
+    "0x516E322E": {
+      "offset": "0x10",
+      "name": "Ailerons",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; bones aileron_l / aileron_r"
+    },
+    "0xD5F315B1": {
+      "offset": "0x20",
+      "name": "Elevators",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; bones elevator_l / elevator_r"
+    },
+    "0x3B435448": {
+      "offset": "0x30",
+      "name": "Rudders",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; bones rudder / rudder_2"
+    },
+    "0x2C25580F": {
+      "offset": "0x40",
+      "name": "SpeedBrakes",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; bones airbrake_l, airbrake_r, airbrake_ll, airbrake_rr, airbrake_l2, airbrake_r2"
+    },
+    "0x670653BE": {
+      "offset": "0x50",
+      "name": "Flaps",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; bones flap_l, flap_r, flap_lm, flap_rm"
+    },
+    "0xAC471934": {
+      "offset": "0x60",
+      "name": "Wings",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; bones wing_l / wing_r"
+    },
+    "0x650BF17E": {
+      "offset": "0x70",
+      "name": "WingTips",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (word list round 2); bones wing_l_tip / wing_r_tip"
+    },
+    "0xE4C669DE": {
+      "offset": "0x80",
+      "name": "Tail",
+      "type": "STRUCT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2; single PlanePartBone, bone 'tail'"
+    }
+  }
+}

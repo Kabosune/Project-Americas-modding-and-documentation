@@ -38,6 +38,7 @@ import yft_inspect as yi  # noqa: E402
 import pso_decode as pd  # noqa: E402
 import hash_resolver as hr  # noqa: E402
 import gta6_paths  # noqa: E402
+import handling_inspect as hi  # noqa: E402
 
 TOOL = "vehicle_frag_analyzer"
 DEFAULT_REL = "levels.rpf"
@@ -403,69 +404,89 @@ def stem_vehicle_model(yft_name: str) -> str:
     return s
 
 
-def load_handling_catalog(data_rpf: str, offset: int = 0x1C35B000) -> Dict[int, Dict[str, Any]]:
-    """Parse modular HandlingData catalog from data.rpf @ 0x1C35B000 (1,096 vehicles)."""
-    with open(data_rpf, "rb") as f:
-        f.seek(offset)
-        # 3.81 MB decompressed fits easily within 4 MB compressed window
-        chunk = f.read(4 * 1024 * 1024)
-    pso, _ = hr.reassemble_pso_at(chunk, 0)
-    if pso is None or 79 not in pso.blocks or 0x90779A14 not in pso.structs:
-        raise RuntimeError(f"Failed to parse modular HandlingData PSO at {data_rpf} @ 0x{offset:X}")
+# Values pulled from each handling component, by schema member name hash (joaat_lit of the
+# name; offsets come from the PSO schema, never hard-coded). Names follow the layouts in
+# tools/handling_layouts/ (T051-T055): e.g. TopSpeed.fMaxSpeed is +0x1C (0x2F5D6699), not +0x08.
+# Each entry: (output key, schema member name).
+HANDLING_FIELDS: Dict[int, List[Tuple[str, str]]] = {
+    0xB4E0F8B0: [  # BasePhysics
+        ("fMass", "fMass"),
+        ("fInitialDragCoeff", "fInitialDragCoeff"),
+        ("CentreOfMassOffset", "CentreOfMassOffset"),
+        ("InertiaMultiplier", "InertiaMultiplier"),
+        ("base_flags", "Flags"),
+    ],
+    0xEDF48412: [  # DrivetrainTraction
+        ("fSteeringLock", "fSteeringLock"),
+        ("fDriveBiasFront", "fDriveBiasFront"),
+        ("fBrakeForce", "fBrakeForce"),
+        ("fHandBrakeForce", "fHandBrakeForce"),
+        ("fLowSpeedTractionLossMult", "fLowSpeedTractionLossMult"),
+    ],
+    0x88D3A1A3: [("fOilVolume", "fOilVolume")],  # EngineFluids
+    0x0DA11ED9: [("fMaxSpeed", "fMaxSpeed")],  # TopSpeed
+    0x7475B8EA: [  # Damage
+        ("fCollisionDamageMult", "fCollisionDamageMult"),
+        ("fWeaponDamageMult", "fWeaponDamageMult"),
+        ("fDeformationDamageMult", "fDeformationDamageMult"),
+        ("fEngineDamageMult", "fEngineDamageMult"),
+    ],
+}
 
-    blk79 = pso.blocks[79]
-    sd79 = pso.structs[0x90779A14]
+
+def handling_component_label(struct_hash: int, layouts: Dict[int, Dict[str, Any]]) -> str:
+    """Layout label (tools/handling_layouts) first, then the legacy HANDLING_COMP_NAMES, else hex."""
+    if struct_hash in layouts:
+        return layouts[struct_hash]["component"]
+    return HANDLING_COMP_NAMES.get(struct_hash, f"0x{struct_hash:08X}")
+
+
+def read_component_fields(cat: "hi.Catalog", comp: "hi.Component") -> Dict[str, Any]:
+    """HANDLING_FIELDS values of one component, located by member name hash in its schema struct."""
+    sd = cat.pso.structs.get(comp.struct_hash)
+    wanted = HANDLING_FIELDS.get(comp.struct_hash)
+    if sd is None or not wanted:
+        return {}
+    by_hash = {m.name_hash: m for m in sd.members}
+    buf = cat.component_buf(comp)
+    out: Dict[str, Any] = {}
+    for key, name in wanted:
+        m = by_hash.get(hr.joaat_lit(name))
+        if m is None:  # member absent from this PSO's schema: leave the key out
+            continue
+        pos = comp.offset + m.offset
+        wb = pd._BITSET_WORD_BITS.get(m.type_id)
+        if wb is not None:  # bitset: raw first word (decode_member returns set-bit indices)
+            out[key] = struct.unpack_from({8: "<B", 16: "<H", 32: "<I", 64: "<Q"}[wb], buf, pos)[0]
+            continue
+        val = cat.decoder.decode_member(sd, m, buf, pos, 1)
+        if m.type_id in hi._VEC_TYPES and isinstance(val, list):
+            val = val[:3]  # VEC3V: drop the padding lane
+        out[key] = val
+    return out
+
+
+def load_handling_catalog(data_rpf: str, offset: int = hi.HANDLING_OFFSET) -> Dict[int, Dict[str, Any]]:
+    """Parse the modular HandlingData catalog (data.rpf @ 0x1C35B000) via handling_inspect.
+
+    Keyed by record key (joaat_lower(model)); the one duplicated key keeps its last record.
+    Only each record's own components are read (no parent inheritance), as before T059.
+    """
+    pso = hi.load_pso(data_rpf, offset)
+    cat = hi.Catalog(pso)
+    layouts = hi.load_layouts()
     out: Dict[int, Dict[str, Any]] = {}
-    for i in range(blk79.size // sd79.size):
-        base = i * sd79.size
-        h_name, h_parent = struct.unpack_from("<II", blk79.data, base + 8)
-        cnt, _, sid = struct.unpack_from("<IIQ", blk79.data, base + 0x10)
+    for r in cat.records:
         rec: Dict[str, Any] = {
-            "name_hash": h_name,
-            "parent_hash": h_parent,
-            "num_components": cnt,
+            "name_hash": r.key,
+            "parent_hash": r.parent,
+            "num_components": len(r.components),
             "components": [],
         }
-        if cnt > 0 and sid != 0:
-            bid, boff = pd.decode_struct_id(sid)
-            arr_blk = pso.blocks[bid]
-            for j in range(cnt):
-                psid = struct.unpack_from("<Q", arr_blk.data, boff + j * 8)[0]
-                if psid == 0:
-                    continue
-                cbid, cboff = pd.decode_struct_id(psid)
-                cblk = pso.blocks[cbid]
-                ch = cblk.struct_hash
-                rec["components"].append(HANDLING_COMP_NAMES.get(ch, f"0x{ch:08X}"))
-                if ch == 0xB4E0F8B0:  # BasePhysics (sz=208)
-                    rec["fMass"] = struct.unpack_from("<f", cblk.data, cboff + 0x08)[0]
-                    rec["fInitialDragCoeff"] = struct.unpack_from("<f", cblk.data, cboff + 0x0C)[0]
-                    rec["vecCentreOfMassOffset"] = list(struct.unpack_from("<3f", cblk.data, cboff + 0x20))
-                    rec["vecInertiaMultiplier"] = list(struct.unpack_from("<3f", cblk.data, cboff + 0x30))
-                    rec["base_flags"] = struct.unpack_from("<I", cblk.data, cboff + 0xA0)[0]
-                elif ch == 0xEDF48412:  # DrivetrainTraction (sz=528)
-                    rec["fSteeringLock"] = struct.unpack_from("<f", cblk.data, cboff + 0x08)[0]
-                    rec["fDriveBiasFront"] = struct.unpack_from("<f", cblk.data, cboff + 0x64)[0]
-                    rec["fBrakeForce"] = struct.unpack_from("<f", cblk.data, cboff + 0xB4)[0]
-                    rec["fHandBrakeForce"] = struct.unpack_from("<f", cblk.data, cboff + 0xCC)[0]
-                    rec["fLowSpeedTractionLossMult"] = struct.unpack_from("<f", cblk.data, cboff + 0x108)[0]
-                elif ch == 0x88D3A1A3:  # EngineFluids
-                    # Find fOilVolume offset dynamically from schema
-                    csd = pso.structs.get(ch)
-                    if csd:
-                        h_oil = hr.joaat_lit("fOilVolume")
-                        for m in csd.members:
-                            if m.name_hash == h_oil:
-                                rec["fOilVolume"] = struct.unpack_from("<f", cblk.data, cboff + m.offset)[0]
-                                break
-                elif ch == 0x0DA11ED9:  # TopSpeed
-                    rec["fMaxSpeed"] = struct.unpack_from("<f", cblk.data, cboff + 0x08)[0]
-                elif ch == 0x7475B8EA:  # Damage
-                    rec["fCollisionDamageMult"] = struct.unpack_from("<f", cblk.data, cboff + 0x08)[0]
-                    rec["fWeaponDamageMult"] = struct.unpack_from("<f", cblk.data, cboff + 0x0C)[0]
-                    rec["fDeformationDamageMult"] = struct.unpack_from("<f", cblk.data, cboff + 0x10)[0]
-                    rec["fEngineDamageMult"] = struct.unpack_from("<f", cblk.data, cboff + 0x14)[0]
-        out[h_name] = rec
+        for comp in r.components:
+            rec["components"].append(handling_component_label(comp.struct_hash, layouts))
+            rec.update(read_component_fields(cat, comp))
+        out[r.key] = rec
     return out
 
 
@@ -750,12 +771,14 @@ def cmd_vehicle_link(args: argparse.Namespace) -> int:
             f"swap_ch={y['damaged_swap_children']}  sec_bounds={y['sec_convex_bounds']}"
         )
         if h:
-            com = tuple(round(x, 3) for x in h.get("vecCentreOfMassOffset", [0, 0, 0]))
-            ine = tuple(round(x, 3) for x in h.get("vecInertiaMultiplier", [0, 0, 0]))
+            com = tuple(round(x, 3) for x in h.get("CentreOfMassOffset", [0, 0, 0]))
+            ine = tuple(round(x, 3) for x in h.get("InertiaMultiplier", [0, 0, 0]))
+            # fMaxSpeed unit unverified (T054: struct 0x0DA11ED9 resolves as WheelsDownforceHandlingData)
+            vmax = f"{h['fMaxSpeed']:.2f}" if "fMaxSpeed" in h else "n/a"
             steer_deg = math.degrees(h.get("fSteeringLock", 0.0))
             print(
                 f"  Handling PSO : fMass={h.get('fMass', 0):.1f}kg  drag={h.get('fInitialDragCoeff', 0):.5f}  "
-                f"COM={com}  inertiaMult={ine}"
+                f"COM={com}  inertiaMult={ine}  maxSpeed={vmax}"
             )
             print(
                 f"                 driveBiasF={h.get('fDriveBiasFront', -1):.2f}  steerLock={steer_deg:.1f}deg  "

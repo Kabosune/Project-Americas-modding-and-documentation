@@ -218,6 +218,58 @@ STANDARD_RAGE_VOCAB: Tuple[str, ...] = (
     "CVehicleModKit", "CVehicleKit", "CVehicleShopData", "CVehicleWeaponInfo",
     "CVehicleExplosionInfo", "CVehicleCoverBoundOffsetInfo", "CVehicleVarData",
     "handlingName", "fMass", "fInitialDragCoeff", "fDownforceModifier", "fPercentSubmerged",
+    # Handling names confirmed by joaat_lit == handling PSO member hash (T051)
+    "fWeaponDamageScaledToVehHealthMult", "fGearDoorFrontOpen", "fGearDoorRearOpen",
+    "fGearDoorRearOpen2", "fGearDoorRearMOpen", "fGearRatios", "fPetrolConsumptionRate",
+    "fUvAnimationMult", "fMiscGadgetVar", "fWheelImpactOffset", "fBodyDamageControlEffectMult",
+    "fSubmergeLevelToPullHeliUnderwater", "fPropRadius", "fImpellerOffset",
+    "fImpellerForceMult", "fProwRaiseMult",
+    # BasePhysics names confirmed by joaat_lit == schema member / enum hash (T053)
+    "CentreOfMassOffset", "InertiaMultiplier", "LinearC", "LinearV", "AngularC",
+    "AngularV", "AngularV2", "fSlowSpeedGroundClearance", "fHighSpeedGroundClearance",
+    "fMinGroundClearanceSpeedThreshold", "fMaxGroundClearanceSpeedThreshold",
+    "HF_DONT_FORCE_GRND_CLEARANCE", "HF_DONT_RAISE_BOUNDS_AT_SPEED",
+    "HF_IMPROVED_RIGHTING_FORCE", "HF_RAISE_BOUNDS_AT_SPEED",
+    # Handling struct names (joaat_lit == PSO struct hash) + suspension/damage members (T054)
+    "BendingPart",  # 0x2D747AC0, FlyingHandlingData BendingParts element struct (T062)
+    "VerticalFlyingHandlingData",  # 0x6BBB5D79 (T058)
+    "SuspensionHandlingData", "SuspensionInfo", "VehicleDamageHandlingData",
+    "ChassisHandlingData", "WheelsHandlingData", "DrivetrainHandlingData", "EngineHandlingData",
+    "CarHandlingData", "BikeHandlingData", "PedalBikeHandlingData", "TracksHandlingData",
+    "FuelHandlingData", "AeroHandlingData", "ActiveAeroHandlingData", "InAirHandlingData",
+    "LandingGearHandlingData", "WheelsDownforceHandlingData", "VehicleDifferentialInfo",
+    "CEngineDamageData", "BoatHandlingData", "FlyingHandlingData", "DoorsHandlingData",
+    "TrainHandlingData", "CHandlingDataList", "CHandlingEntry", "suspensionInfo",
+    "SuspensionBone", "Wheels", "Layout", "fVisualLowerLimit", "fExtensionRateMin",
+    "fExtensionRateMax", "fRollCentreHeight", "fBumpStopStiffness", "fBumpStopSize",
+    "fVelocityResistance", "Multi", "Single", "HF_INDESTRUCTIBLE",
+    # BikeHandling/FlyingHandling names, joaat_lit == handling PSO hash (T055)
+    "fBurnoutTorque", "fBurnoutSpeed", "fMinBalanceLoss", "fMaxBalanceLoss",
+    "fBalanceRecoveryRate", "fTurbulenceMult", "fJetBlastRadius", "fJetBlastDistance",
+    "fJetBlastForceMulti", "JetBlastBones", "PlaneParts", "BendingParts", "Ailerons",
+    "Elevators", "Rudders", "SpeedBrakes", "Flaps", "Wings", "WingTips", "Tail", "partBoneId",
+    "wingBoneId", "fMaxOffset", "fAerodynamicDamping",
+    # Drivetrain/Transmission names + enum values, joaat_lit == handling PSO hash (T052)
+    "fSteeringLockInv", "fSteeringWheelTurnMult", "fSteeringWheelReturnMult",
+    "fMaxSteeringWheelAngle", "fDriveBias", "fDriveBiasRear", "FrontDifferential",
+    "RearDifferential", "CentreDifferential", "fBrakeBias", "fHandBrakeGripMult",
+    "fBrakeSteerAssist", "fABSStrengthScale", "fABSBias", "bLinkBikeBrakes", "fTractionBias",
+    "fMinimumTyreLoad", "fTyreHeatRateScale", "fWheelieTorqueScale", "fWheelMass",
+    "fWheelOffset", "fRearToeBase", "fRearToeScale", "fFrontToe", "fRearToe", "WheelTyreData",
+    "fPreloadStrength", "fRampStrength", "fMaxRampStrength", "fAccelerationRamp",
+    "fDecelerationRamp", "bForceLocked", "bAllowLocking", "TyreName", "Axles", "TyrePressure",
+    "fTractionPeak", "fTractionSliding", "fRoadTractionPeak", "fRoadTractionSliding",
+    "fOffRoadTractionPeak", "fOffRoadTractionSliding", "SteeringBone", "CamberBone", "HubBone",
+    "BrakeDiscBone", "fSteerAngleScale", "RimOffsetBone", "WidthControlBone",
+    "fDrivetrainInputInertia", "fDrivetrainOutputInertia", "nEngineCouplingType",
+    "fFrictionClutchSlipStrength", "fFrictionClutchStickStrength", "fClutchSpeedSlow",
+    "fClutchSpeedFast", "fClutchDelay", "fClutchSlipRatioMax", "fShiftDelay", "fUpShiftDelay",
+    "fDownShiftDelay", "fGearboxMaxSpeed", "fReverseThrottleMult", "fSpeedLimiter",
+    "fReverseSpeedLimiter", "bElectric", "fFinalDriveRatio", "HF_STEER_REARWHEELS",
+    "HF_HANDBRAKE_REARWHEELSTEER", "HF_STEER_ALL_WHEELS", "HF_STEER_NO_WHEELS",
+    "HF_NO_HANDBRAKE", "HF_EXT_WHEEL_BOUNDS_COL", "HF_ALT_EXT_WHEEL_BOUNDS_SHRINK",
+    "HF_FREEWHEEL_NO_GAS", "HF_CVT", "HF_NO_REVERSE", "Fixed", "FrictionClutch", "DualClutch",
+    "TorqueConverter", "FrontAxle", "MiddleAxle", "RearAxle", "AllAxles",
     "vecCentreOfMassOffset", "vecInertiaMultiplier", "fDriveBiasFront", "nInitialDriveGears",
     "fInitialDriveForce", "fDriveInertia", "fClutchChangeRateScaleUpShift",
     "fClutchChangeRateScaleDownShift", "fInitialDriveMaxFlatVel", "fBrakeForce",
@@ -341,6 +393,25 @@ class HashDatabase:
                 expanded.add(w.replace("::", "__"))
         return self.add_strings(expanded, "standard_rage_vocab")
 
+    def load_name_tsv(self, path: str, source_name: str = "ttdb_texture_names") -> int:
+        """Add atHash64 -> name rows from a name TSV whose header has `hash64` and `name` columns
+        (tools/data/ttdb_texture_names.tsv). Rows are taken as listed (that file is verified by
+        `ttpf_inspect.py names`); only the 64-bit table is filled. Returns rows added."""
+        added = 0
+        with open(path, "r", encoding="utf-8") as f:
+            head = f.readline().rstrip("\r\n").split("\t")
+            jk, jn = head.index("hash64"), head.index("name")
+            for line in f:
+                c = line.rstrip("\r\n").split("\t")
+                if len(c) <= max(jk, jn):
+                    continue
+                k = int(c[jk], 16)
+                if k not in self.hash64:
+                    self.hash64[k] = c[jn]
+                    added += 1
+        self.sources[source_name] = self.sources.get(source_name, 0) + added
+        return added
+
     def resolve_lit32(self, h: int) -> Optional[str]:
         return self.lit32.get(h)
 
@@ -374,6 +445,10 @@ class HashDatabase:
             payload = json.load(f)
         self.sources.update(payload.get("sources", {}))
         return self.add_strings(payload.get("strings", []), "cache", index_64=index_64)
+
+
+# Resolved ETPF (.ttpf) texture names: names and keys only, verified against the game (docs/ttpf_rds5_etpf.md).
+TEXTURE_NAMES_TSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ttdb_texture_names.tsv")
 
 
 def default_cache_path() -> str:
@@ -627,8 +702,10 @@ def load_or_harvest_db(game_dir: str, cache_path: Optional[str], use_cache: bool
     if use_cache and os.path.isfile(cpath):
         db.load_standard_vocab()
         db.load_cache(cpath, index_64=True)
-        return db
-    harvest_game_dir(game_dir, db, index_64=True, fast=fast)
+    else:
+        harvest_game_dir(game_dir, db, index_64=True, fast=fast)
+    if os.path.isfile(TEXTURE_NAMES_TSV):
+        db.load_name_tsv(TEXTURE_NAMES_TSV)
     return db
 
 

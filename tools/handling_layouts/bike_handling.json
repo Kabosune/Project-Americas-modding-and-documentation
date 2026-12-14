@@ -1,0 +1,169 @@
+{
+  "format": 1,
+  "component": "BikeHandlingData",
+  "aliases": [
+    "BikeHandling"
+  ],
+  "struct_hash": "0x53C1E998",
+  "size": 168,
+  "hash_variant": "joaat_lit",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('BikeHandlingData') == 0x53C1E998 (struct-name probe, T054); old label 'BikeHandling' kept as alias (T062)",
+  "note": "",
+  "fields": {
+    "0x46DDAD83": {
+      "offset": "0x08",
+      "name": "fLeanFwdForceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x9FF86200": {
+      "offset": "0x0C",
+      "name": "fLeanBakForceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xF4E53225": {
+      "offset": "0x14",
+      "name": "fMaxBankAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xE941D209": {
+      "offset": "0x18",
+      "name": "fFullAnimAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xA21A0A1E": {
+      "offset": "0x1C",
+      "name": "fDesLeanReturnFrac",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x01E79443": {
+      "offset": "0x20",
+      "name": "fStickLeanMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x0DC12C55": {
+      "offset": "0x28",
+      "name": "fBrakingStabilityMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1B5A9E6E": {
+      "offset": "0x2C",
+      "name": "fInAirSteerMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xD4A43F45": {
+      "offset": "0x38",
+      "name": "fWheelieBalancePoint",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1CD9A535": {
+      "offset": "0x3C",
+      "name": "fStoppieBalancePoint",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xAEC951D2": {
+      "offset": "0x40",
+      "name": "fWheelieSteerMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x1D4441E1": {
+      "offset": "0x48",
+      "name": "fRearBalanceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x02B802A4": {
+      "offset": "0x4C",
+      "name": "fFrontBalanceMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x3F8E8152": {
+      "offset": "0x50",
+      "name": "fBikeGroundSideFrictionMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x9CF87F4F": {
+      "offset": "0x54",
+      "name": "fBikeOnStandLeanAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xF0A4A9EE": {
+      "offset": "0x58",
+      "name": "fBikeOnStandSteerAngle",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0xAC01844D": {
+      "offset": "0x5C",
+      "name": "fJumpForce",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    },
+    "0x673A38D2": {
+      "offset": "0x64",
+      "name": "fBurnoutTorque",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (joaat_lit match); pairs with fBurnoutSpeed"
+    },
+    "0x3DD313CC": {
+      "offset": "0x68",
+      "name": "fBurnoutSpeed",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 2 (joaat_lit match); pairs with fBurnoutTorque"
+    },
+    "0xB63585DB": {
+      "offset": "0x88",
+      "name": "fMinBalanceLoss",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 3; accepted as a family with +0x8C/+0x90; non-zero only on bicycles"
+    },
+    "0xCB5B2CD0": {
+      "offset": "0x8C",
+      "name": "fMaxBalanceLoss",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 3; accepted as a family with +0x88/+0x90; Min <= Max on every record"
+    },
+    "0xD8C42009": {
+      "offset": "0x90",
+      "name": "fBalanceRecoveryRate",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "T055 probe depth 3; accepted as a family with +0x88/+0x8C"
+    }
+  }
+}

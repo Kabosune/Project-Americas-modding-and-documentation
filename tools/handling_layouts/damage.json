@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "component": "VehicleDamageHandlingData",
+  "aliases": [
+    "Damage"
+  ],
+  "struct_hash": "0x7475B8EA",
+  "size": 40,
+  "hash_variant": "joaat_lit",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('VehicleDamageHandlingData') == 0x7475B8EA (struct-name probe, T054); old label 'Damage' kept as alias (T062)",
+  "note": "10 direct records (VEHICLE root, land root 0xE260F38A, aircraft roots 0x196DDA40/0x2BBCA379, 6 military 0x31903E62 family); 623 with --inherit. docs/vehicle_handling_suspension_damage.md",
+  "fields": {
+    "0x453939B1": {
+      "offset": "0x08",
+      "name": "fCollisionDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x58604D22": {
+      "offset": "0x0C",
+      "name": "fWeaponDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x884436A3": {
+      "offset": "0x10",
+      "name": "fDeformationDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x56F69B37": {
+      "offset": "0x14",
+      "name": "fEngineDamageMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "tools/vehicle_frag_analyzer.py load_handling_catalog"
+    },
+    "0x2AC59259": {
+      "offset": "0x18",
+      "name": "fExplosionForceMult",
+      "type": "FLOAT",
+      "status": "hypothesis",
+      "note": "hash matches (probe d3, expected chance 4.9); 0.2 on the aircraft roots, 1 elsewhere; no pair evidence"
+    },
+    "0x3F4BACD4": {
+      "offset": "0x1C",
+      "name": "fWeaponDamageScaledToVehHealthMult",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "GTA V handling.meta field name; joaat_lit matches schema member hash (T051 probe)"
+    },
+    "0x4B621302": {
+      "offset": "0x20",
+      "name": "Flags",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "hash_resolver cache (atLiteralStringHash match)"
+    }
+  },
+  "enums": {
+    "0xFF271538": {
+      "0": "HF_INDESTRUCTIBLE",
+      "1": "HF_HEAVYARMOUR",
+      "2": "HF_ARMOURED",
+      "3": "HF_REDUCED_DRIVE_OVER_DAMAGE"
+    }
+  }
+}

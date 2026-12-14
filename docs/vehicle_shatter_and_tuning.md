@@ -180,20 +180,41 @@ These entries form RAGE 9's **interior / cloth / ped-IK / seat / control convex 
 
 ## 4. Vehicle `.yft` ↔ Modular Handling PSO & Performance XML Cross-Links
 
-In GTA VI (RAGE 9), vehicle handling and performance metadata are split across:
-1. **`data.rpf @ 0x1C35B000`** (`3,811,200` B `PSIN` PSO, root `0xC182020B`, `199` structs, `120` blocks):
-   - **`block[79]` (`struct 0x90779A14`, `72` B stride, `1,097` records / `1,096` unique `atStringHash` keys)** maps `joaat_lower(model_name)` (`+0x08`) to an `ARRAY_ATVECTOR` (`+0x10`, `HandlingData`) of modular component pointers:
-     - `0xB4E0F8B0` (`BasePhysics`, `208` B): `+0x08 fMass`, `+0x0C fInitialDragCoeff`, `+0x20 vecCentreOfMassOffset` (`VEC3V`), `+0x30 vecInertiaMultiplier` (`VEC3V`), `+0x50..+0x90` damping vectors, `+0xA0 Flags`.
-     - `0xEDF48412` (`DrivetrainTraction`, `528` B): `+0x08 fSteeringLock`, `+0x64 fDriveBiasFront`, `+0xB4 fBrakeForce`, `+0xCC fHandBrakeForce`, `+0x108 fLowSpeedTractionLossMult`.
-     - `0x88D3A1A3` (`EngineFluids`, `352` B): `fOilVolume`, etc.
-     - `0x0DA11ED9` (`TopSpeed`, `40` B): `+0x08 fMaxSpeed`.
-     - `0xBDAF2DC0` (`Suspension`), `0x7475B8EA` (`Damage`), `0x6D59C63D` (`FlyingHandling`), `0x53C1E998` (`BikeHandling`).
+**The handling data now has its own docs.** The hub is [vehicle_handling_rage9.md](vehicle_handling_rage9.md). It covers the data model, the hash-confirmed struct names, the component table, patchability, and the tuner field table with shipped ranges and the runtime chain (§5 "For fireball-mods"). The per-component field maps are in:
+- [vehicle_handling_basephysics.md](vehicle_handling_basephysics.md) (`ChassisHandlingData`);
+- [vehicle_handling_drivetrain.md](vehicle_handling_drivetrain.md) (`WheelsHandlingData`, `DrivetrainHandlingData`, tyres);
+- [vehicle_handling_suspension_damage.md](vehicle_handling_suspension_damage.md) (`SuspensionHandlingData` / `SuspensionInfo`, `VehicleDamageHandlingData`);
+- [vehicle_handling_bike_flying.md](vehicle_handling_bike_flying.md) (`BikeHandlingData`, `FlyingHandlingData`).
+
+The running game's copy is covered in [vehicle_runtime_handling.md](vehicle_runtime_handling.md).
+
+In short, handling and performance metadata are split across three places:
+1. **`data.rpf @ 0x1C35B000`**: one `PSIN` PSO with 1,097 handling records. A record (`CHandlingEntry` `0x90779A14`, 72 B) maps `joaat_lower(model)` (`+0x08`) and a parent key (`+0x0C`) to an `atVector` of pointers to component structs (`+0x10`, `HandlingData`).
 2. **`common.rpf @ 0x00612000`** (`<CVehiclePerformanceMaps>`, `251` vehicles): empirical `topSpeed`, `accelZeroTwenty`, `accelZeroSixty`, `brakingSixtyZero`, `turnRadius`, `maxGforceLateral`.
 3. **`common.rpf @ 0x00616000`** (`<CVehicleBaseRatingsAndEstimatesMap>`, `252` vehicles): `estimatesRoad` and `ratingsRoad` (`fOverallRating`, `fSpeedRating`, `fHandlingRating`, `fAccelerationRating`, `fBrakesRating`).
 
+**Corrections to the earlier version of this section** (T051, T053, T054, T059, T062; the hub has the commands):
+- **Struct names.** The component structs have hash-confirmed names. Old labels are in brackets:
+  - `0xB4E0F8B0` = `ChassisHandlingData` (`BasePhysics`);
+  - `0xEDF48412` = `WheelsHandlingData` (`DrivetrainTraction`);
+  - `0x6FDD2F18` = `DrivetrainHandlingData` (`Transmission`);
+  - `0x88D3A1A3` = `EngineHandlingData` (`EngineFluids`);
+  - `0x0DA11ED9` = `WheelsDownforceHandlingData` (`TopSpeed`);
+  - `0xC746F5ED` = `SuspensionHandlingData`;
+  - `0x7475B8EA` = `VehicleDamageHandlingData` (`Damage`);
+  - `0x53C1E998` = `BikeHandlingData` (`BikeHandling`);
+  - `0xF162038F` = `FlyingHandlingData` (`AircraftHandling`).
+- **`fMaxSpeed`** is at **`+0x1C`** of `WheelsDownforceHandlingData`, not `+0x08`. `+0x08` is the unnamed member `0x8BAEDE6C`. `fMaxSpeed` has only two shipped values (85, and 55 on `bicycle`), so it is **not** top speed. Top speed tracks `DrivetrainHandlingData.fGearboxMaxSpeed` (hub §5.1).
+- **Centre of mass and inertia.** The vectors are `CentreOfMassOffset` (`+0x20`) and `InertiaMultiplier` (`+0x30`), type `VEC3V_ALT`. They are the GTA V names **without** the `vec` prefix; `vecCentreOfMassOffset` / `vecInertiaMultiplier` do not hash-match.
+- **Drive split.** The drive split is `WheelsHandlingData.fDriveBias` (`+0x60`). `fDriveBiasFront` (`+0x64`) is 0 in every record.
+- **Nested structs.** `SuspensionInfo` `0xBDAF2DC0` (old label `Suspension`) and `FlyingHandling` `0x6D59C63D` are **not** components. `SuspensionInfo` is the element of the `suspensionInfo` atArray in `SuspensionHandlingData`. `FlyingHandling` is inline in `FlyingHandlingData` and in `0x6BBB5D79`.
+- **`EngineHandlingData`** has only one named member, `fOilVolume`.
+
 ### Verified Cross-Link Table (6 Diverse Vehicles, `100%` Match on Handling PSO)
 
-| `.yft` (`levels.rpf`) | Model (`atStringHash`) | YFT Arch Mass | PSO `fMass` | PSO `COM` Offset | Wheels / Doors / Seats / Win | Swap / `+0x38` | Common Perf (`topSpeed` / `0-60` / Rating) |
+Re-run on 2026-11-26 (T058) with §6 command 3 (`vehicle-link`): all six rows reproduce, including `fMass` and `CentreOfMassOffset`. `vehicle_frag_analyzer.py` now reads `fMaxSpeed` at `+0x1C` (T059): it prints `maxSpeed=85.00` for `zion2` and `n/a` for the other five, which have no own `WheelsDownforceHandlingData`.
+
+| `.yft` (`levels.rpf`) | Model (`atStringHash`) | YFT Arch Mass | PSO `fMass` | PSO `CentreOfMassOffset` | Wheels / Doors / Seats / Win | Swap / `+0x38` | Common Perf (`topSpeed` / `0-60` / Rating) |
 | :--- | :--- | ---: | ---: | :---: | :---: | :---: | :--- |
 | `zion2_mid` (`0x10D84D6000`) | `zion2` (`0xB8E2AE18`) | `10,939.0 kg` | **`1,710.0 kg`** | `(0, +0.015, +0.165)` | `4 / 2 / 2 / 6` | `0 / 262` | `111.3 mph` / `6.78 s` / `488.8` |
 | `supervolito` (`0x1160AB9000`) | `supervolito` (`0x2A54C47D`) | `2,124.0 kg` | **`2,000.0 kg`** | `(0, -0.190, -0.220)` | `0 / 6 / 4 / 10` | `9 / 169` | `114.1 mph` / `5.88 s` / `536.6` |
@@ -208,8 +229,8 @@ In GTA VI (RAGE 9), vehicle handling and performance metadata are split across:
 
 ## 5. Open Items
 
-1. **`phBound` Type `0x0E` (`Type14`)**: Appears in `gtaFragType + 0x38` secondary bounds (`7` on `zion2_mid`, `18` on `supervolito`, `5` on `caddy`); likely a specialized RAGE 9 convex/rounded primitive (e.g. `phBoundRoundedBox` or `phBoundCylinder` variant).
-2. **`CVehicleModelInfo` (`vehicles.meta`)**: Standalone `vehicles.meta` PSO was not located under GTA V's literal `CVehicleModelInfo` struct hash in `data.rpf`; vehicle model/tag/bounds catalogs in `data.rpf` (`0x1AC63000`, `0x1ACE1000`) use `ATHASHSTRING64` (`atHash64`) Swiss-table maps, while handling lives in `data.rpf @ 0x1C35B000` (`1,096` vehicles) and empirical performance/ratings live in `common.rpf @ 0x00612000` / `0x00616000`.
+1. **`phBound` Type `0x0E`: resolved (T040).** It is `phBoundTaperedCylinder`, a `0x90`-byte Y-axis circular frustum with a Minkowski margin, which also appears in the `gtaFragType + 0x38` secondary-bound arrays. Layout and verification: [fragments_yft.md §4.1](fragments_yft.md).
+2. **`CVehicleModelInfo` (`vehicles.meta`)**: Standalone `vehicles.meta` PSO was not located under GTA V's literal `CVehicleModelInfo` struct hash in `data.rpf`; vehicle model/tag/bounds catalogs in `data.rpf` (`0x1AC63000`, `0x1ACE1000`) use `ATHASHSTRING64` (`atHash64`) Swiss-table maps, while handling lives in `data.rpf @ 0x1C35B000` (`1,097` records with `1,096` unique keys, including abstract class records; [vehicle_handling_rage9.md](vehicle_handling_rage9.md) V3) and empirical performance/ratings live in `common.rpf @ 0x00612000` / `0x00616000`.
 
 ---
 

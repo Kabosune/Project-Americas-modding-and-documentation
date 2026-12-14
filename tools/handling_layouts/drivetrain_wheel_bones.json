@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "component": "WheelBoneSet",
+  "struct_hash": "0xEC2715CD",
+  "size": 32,
+  "hash_variant": "joaat_lit",
+  "label_status": "hypothesis",
+  "label_note": "descriptive label, not the struct name (joaat_lit('WheelBoneSet') = 0x7C1DE106); the struct name hash does not resolve yet",
+  "note": "T052: value struct of DrivetrainTraction map +0x1B8 (entry struct 0x0000010C Key/Item); values are bone names (camber_lf, hub_lf, brakedisc_lf, handlebars ...)",
+  "fields": {
+    "0xF9710FAC": {
+      "offset": "0x00",
+      "name": "SteeringBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); handlebars on bikes, 0 on unsteered wheels"
+    },
+    "0xE6DC5D20": {
+      "offset": "0x04",
+      "name": "CamberBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); values camber_<wheel>"
+    },
+    "0x9A02940D": {
+      "offset": "0x08",
+      "name": "HubBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); values hub_<wheel>"
+    },
+    "0x0D32747C": {
+      "offset": "0x0C",
+      "name": "BrakeDiscBone",
+      "type": "ATHASHSTRING32",
+      "status": "confirmed",
+      "note": "probe d3 + probe_words_drivetrain.txt (expected chance 13.3; accepted on value/neighbour evidence); values brakedisc_<wheel>"
+    },
+    "0xB45435B7": {
+      "offset": "0x18",
+      "name": "fSteerAngleScale",
+      "type": "FLOAT",
+      "status": "confirmed",
+      "note": "probe d2 (expected chance 0.017); 1 in every entry"
+    }
+  }
+}

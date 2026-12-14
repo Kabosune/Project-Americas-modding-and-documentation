@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "component": "SuspensionHandlingData",
+  "struct_hash": "0xC746F5ED",
+  "size": 72,
+  "hash_variant": "joaat_lit",
+  "label_status": "confirmed",
+  "label_note": "joaat_lit('SuspensionHandlingData') == 0xC746F5ED (struct-name probe, T054)",
+  "note": "Top-level component holding the suspensionInfo array (struct SuspensionInfo 0xBDAF2DC0, old label Suspension), a wheel-bone -> suspension-bone map and 6 floats + Flags. docs/vehicle_handling_suspension_damage.md",
+  "fields": {
+    "0xA7494918": {
+      "offset": "0x08",
+      "name": "suspensionInfo",
+      "type": "ARRAY_ATARRAY",
+      "status": "confirmed",
+      "note": "probe d2 (T054, expected chance 0.147) (--any-prefix --lower-first); atArray<SuspensionInfo>, 1-5 elements"
+    },
+    "0x3355ED14": {
+      "offset": "0x18",
+      "name": "WheelSuspensionBones",
+      "type": "MAP_ATFLATHASHMAP",
+      "status": "hypothesis",
+      "note": "name is a guess (no hash match; T052's 'WheelBones' hashes to 0xBF39765B, not this). Same member hash as WheelsHandlingData+0x1B8. Key = wheel bone (wheel_lf ...), Item = 0x61BD2664 {SuspensionBone, bool, bool}"
+    },
+    "0x4B621302": {
+      "offset": "0x40",
+      "name": "Flags",
+      "type": "BITSET32",
+      "status": "confirmed",
+      "note": "hash_resolver cache; enum 0x34FDB7F8"
+    }
+  },
+  "enums": {
+    "0x34FDB7F8": {
+      "0": "HF_OFFROAD_ABILITIES",
+      "1": "HF_OFFROAD_ABILITIES_X2",
+      "2": "HF_TYRES_RAISE_SIDE_IMPACT_THRESHOLD"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "wheelprobe"
+version = "0.1.0"
+edition = "2024"
+description = "Phase 0 diagnostic mod for the wheel/FFB study: dumps the player's vehicle for a memory diff (GTA VI Xbox 1.0.2.1 under larp)"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "buildcheck"
+path = "src/bin/buildcheck.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 2
+debug = false
+panic = "unwind"

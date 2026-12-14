@@ -1,0 +1,1426 @@
+script_name,index,kind,stage_name_or_id,objective_label,objective_en,confidence
+air_cater,0,launch_variant,AIR_CATER_DHF,0x36E707DC,Fully Catered,medium
+air_cater,1,launch_variant,AIR_CATER_DHP,0xA28A5F4D,Fully Catered,medium
+air_cater,2,launch_variant,AIR_CATER_DHS,0xAF46F8C6,Fully Catered,medium
+air_cater,3,objective_text,,0xD3ECA95D,Put the cash in the ~o~bag~s~,low
+air_cater,4,objective_text,,0x13925006,Pick up the ~o~cash~s~,low
+air_cater,5,objective_text,,0x1F7BA61E,Return to the ~o~catering truck~s~,low
+air_cater,6,objective_text,,0x12D84317,Get in the ~o~catering truck~s~,low
+air_cater,7,objective_text,,0x8740F30B,Deliver the catering truck to the ~o~drop-off~s~,low
+air_cater,8,objective_text,,0x163ABB34,Return to the ~o~storage yard~s~,low
+air_cater,9,objective_text,,0xAD703425,Search the ~o~area~s~ for a catering truck,low
+air_cater,10,objective_text,,0xFE5ECEC7,Wait for ~o~Raul~s~,low
+air_cater,11,objective_text,,0x22867DA6,Steal a ~o~Plane & Simple~s~ catering truck,low
+air_drone,0,objective_text,,0x4F211A10,Drop Lucia in the ~o~alley~s~,low
+air_drone,1,objective_text,,0xF8F9A701,Wait for the bodybuilders,low
+air_drone,2,objective_text,,0x14A72121,Search the ~o~alley~s~ for the bodybuilders' car,low
+air_drone,3,objective_text,,0xEF418DF7,Park the vehicle in the ~o~alley~s~,low
+air_drone,4,objective_text,,0xDCBED6B6,Fly to the ~o~van~s~,low
+air_drone,5,objective_text,,0x4F5D88EE,Escape the ~o~apartment~s~,low
+air_drone,6,objective_text,,0x49F4598A,~o~Place~s~ cameras around the apartment,low
+air_drone,7,objective_text,,0x14DFAB8B,Enter the ~o~apartment~s~,low
+air_drone,8,objective_text,,0xE6F41ADA,Follow ~o~Nate~s~ and ~o~Francisco~s~,low
+air_drone,9,objective_text,,0x3DA762F3,Search the roof for the bodybuilders,low
+air_drone,10,objective_text,,0xAEDE7A96,Return to ~o~The Calique~s~,low
+air_drone,11,objective_text,,0x6B28BA94,Return to the ~o~apartment~s~,low
+air_drone,12,objective_text,,0x76E62C86,Fly the drone to ~o~The Calique~s~,low
+air_final,0,launch_variant,AIR_FINAL_DATA_HACK_FAILED,0x6C107A05,VCIA Takedown,medium
+air_final,1,launch_variant,AIR_FINAL_DATA_HACK_PASSED,0x360A9F27,VCIA Takedown,medium
+air_final,2,objective_text,,0xBC42FC6F,Put down the bag on the ~o~loader~s~,low
+air_final,3,objective_text,,0xCED2046F,Follow the ~o~vault manager~s~,low
+air_final,4,objective_text,,0xA1B31C1B,Go to the ~o~network terminal~s~,low
+air_final,5,objective_text,,0x83B98804,Go to the ~o~plane~s~,low
+air_final,6,objective_text,,0x76D17896,Fight ~e~Raina~s~,low
+air_final,7,objective_text,,0x55279CBD,Examine,low
+air_final,8,objective_text,,0xFD5134D1,Follow ~o~Nate~s~,low
+air_final,9,objective_text,,0xEDEAF134,Investigate the ~o~truck~s~,low
+air_final,10,objective_text,,0xFB3CA50C,Follow ~o~Francisco~s~,low
+air_final,11,objective_text,,0x2B51ED5C,Go to the ~o~vault~s~,low
+air_final,12,objective_text,,0x0D2D357A,Follow ~o~Janice~s~,low
+air_final,13,objective_text,,0x573D799D,Return to ~o~Andrea~s~,low
+air_final,14,objective_text,,0x920909E6,Take out ~e~Francisco~s~,low
+air_final,15,objective_text,,0x8D6AC9E8,Open the ~o~vault gates~s~,low
+air_final,16,objective_text,,0x6C60C268,Defend yourself,low
+air_final,17,objective_text,,0x8B90D211,Inspect the ~o~wine crate~s~,low
+air_final,18,objective_text,,0xEDFD322A,Open the ~o~network terminal~s~,low
+air_final,19,objective_text,,0xF99A0EBB,Drive close to the ~o~airplane~s~,low
+air_final,20,objective_text,,0x43E466CE,Go to ~o~Lucia~s~,low
+air_final,21,objective_text,,0x4B167EED,Go to the ~o~cargo terminal~s~,low
+air_final,22,objective_text,,0x7C44EF2A,Find Raul,low
+air_final,23,objective_text,,0x71662F0A,Defend ~o~Andrea~s~,low
+air_final,24,objective_text,,0x3E60C353,Chase the ~o~airplane~s~,low
+air_final,25,objective_text,,0x8A5E7702,Regroup with ~o~Raul~s~ and ~o~Andrea~s~,low
+air_final,26,objective_text,,0xA9271335,Place Omar in the ~o~container~s~,low
+air_final,27,objective_text,,0x7E37DF31,Knock out ~o~Omar~s~,low
+air_final,28,objective_text,,0xB794D362,Carry the security guard to the ~o~cage~s~,low
+air_final,29,objective_text,,0xADE15356,Knock out the ~e~security guard~s~,low
+air_final,30,objective_text,,0x54213BE0,Chase the ~o~truck~s~,low
+air_final,31,objective_text,,0x6014EF9D,Pick up a ~o~bag~s~,low
+air_final,32,objective_text,,0x3CC18B90,Pick up ~o~Omar~s~,low
+air_final,33,objective_text,,0xA2044FB7,Pick up the ~o~security guard~s~,low
+air_final,34,objective_text,,0x6C480B9C,Talk to the ~o~security guard~s~,low
+air_final,35,objective_text,,0xEA8A03EC,Knock out ~o~Janice~s~,low
+air_gang,0,objective_text,,0xC7351A3D,Leave,low
+air_gang,1,objective_text,,0xE85D005E,Meet Nate at the ~o~pool~s~,low
+air_gang,2,objective_text,,0xEEC45621,Regroup with ~o~Lucia~s~,low
+air_gang,3,objective_text,,0x5246B05C,Get out of the vehicle,low
+air_gang,4,objective_text,,0x7D6F6315,Park in the ~o~alley~s~,low
+air_gang,5,objective_text,,0x9A11E633,Approach the ~o~Velvet Palm Motel~s~,low
+air_gang,6,objective_text,,0x2DD0A744,Wait for ~o~Lucia~s~,low
+air_gang,7,objective_text,,0x0B3B7672,Wait for ~o~Jason~s~,low
+air_gang,8,objective_text,,0x5EB2F3D9,Speak to ~o~Nate~s~,low
+air_gang,9,objective_text,,0x23B6BEE7,Meet ~o~Jason~s~ at the motel,low
+air_gang,10,objective_text,,0x403377E0,Meet ~o~Lucia~s~ at the motel,low
+air_gang,11,objective_text,,0x6291CCE1,Take a photo of ~o~Raina~s~,low
+air_gang,12,objective_text,,0x694F54B6,Choose a ~o~vantage point~s~,low
+air_gang,13,objective_text,,0xC9DE8CE6,Go to the ~o~Velvet Palm Motel~s~,low
+air_hack,0,objective_text,,0xB98FE53D,Hack,low
+air_hack,1,objective_text,,0xBB78871E,Remove the ~o~flash drive~s~,low
+air_hack,2,objective_text,,0xA96FB66D,Follow the ~o~receptionist~s~,low
+air_hack,3,objective_text,,0xADFDBB19,Go to the ~o~Airport Security Department~s~,low
+air_hack,4,objective_text,,0x7FF54E47,Return to the ~o~TSS office~s~,low
+air_hack,5,objective_text,,0x88C60B77,Go to the ~o~security gate~s~,low
+air_hack,6,objective_text,,0xC5CA1A5A,Wait for the ~o~receptionist~s~ to leave,low
+air_hack,7,objective_text,,0x69A8EBE0,Pick up the ~o~delivery bag~s~,low
+air_hack,8,objective_text,,0xAB41D29D,Wait for the hack to complete,low
+air_hack,9,objective_text,,0x62C1EB99,Find the ~o~Airport Security Department~s~,low
+air_hack,10,objective_text,,0x3CBC1886,Hide nearby,low
+air_hack,11,objective_text,,0xC73892FF,Leave the area,low
+air_hack,12,objective_text,,0x258D6FE6,Pass the ~o~security check~s~,low
+air_hack,13,objective_text,,0x1B8638DC,Go to the ~o~TSS office~s~,low
+air_hack,14,objective_text,,0xBF766DB6,Find a ~o~computer~s~ with database access,low
+air_hack,15,objective_text,,0xA71FE3C7,Find a computer at the TSS office,low
+air_hack,16,objective_text,,0xB55FD4D9,Hack the ~o~computer~s~,low
+air_hack,17,objective_text,,0xC29858BB,Talk to the ~o~receptionist~s~,low
+air_recru,0,objective_text,,0xDBDEEC1B,Park at the Riverbank ~o~parking lot~s~,low
+air_recru,1,objective_text,,0x1612522E,Go to ~o~Riverbank~s~,low
+air_recru,2,objective_text,,0xAD13354D,Return to ~o~Kordell~s~,low
+air_recru,3,objective_text,,0xD1014B6E,Follow ~o~Kordell~s~,low
+air_recru,4,objective_text,,0xD5CC0F15,Wait for ~o~Kordell~s~,low
+air_recru,5,objective_text,,0x657D854B,Drive to the ~o~warehouse~s~,low
+air_recru,6,objective_text,,0x399895C1,Get in Kordell's ~o~car~s~,low
+air_recru,7,objective_text,,0xF1FB31CF,Search the ~o~warehouse~s~ for Arlo,low
+air_recru,8,objective_text,,0x10D4EAB4,Return to the ~o~warehouse~s~,low
+air_scope,0,objective_text,,0xC7CEF85E,Pick up the ~o~bag~s~,low
+air_scope,1,objective_text,,0xC93C0C1A,Plant,low
+air_scope,2,objective_text,,0x4B305214,Talk,low
+air_scope,3,objective_text,,0x5957B97E,Go to ~o~Omar~s~,low
+air_scope,4,objective_text,,0x1E4AAF4F,~o~Plant~s~ the device,low
+air_scope,5,objective_text,,0xB61CFA2B,Go to the ~o~loading bay~s~,low
+air_scope,6,objective_text,,0xBEC53D47,Wait for ~o~Omar~s~,low
+air_scope,7,objective_text,,0x0342A700,Follow ~o~Omar~s~,low
+air_scope,8,objective_text,,0x46E31DCB,Talk to ~o~Omar~s~,low
+air_scope,9,objective_text,,0xCCC6DEA1,Return to ~o~Omar~s~,low
+air_scope,10,objective_text,,0x97BA6DC3,Enter the ~o~restroom~s~,low
+air_scope,11,objective_text,,0xBB8E7D9B,Enter the ~o~office~s~,low
+air_scope,12,objective_text,,0x277166D5,Go to the ~o~security office~s~,low
+air_scope,13,objective_text,,0xEFBC1988,Go to the ~o~ground crew~s~,low
+air_scope,14,objective_text,,0x6CB8DEEF,Go to the ~o~plane~s~,low
+air_scope,15,objective_text,,0x5CB65DC2,Attach the ~o~trailer~s~ to the baggage tug,low
+air_scope,16,objective_text,,0xEA74DEAD,Attach the ~o~trailers~s~ to the baggage tug,low
+air_scope,17,objective_text,,0xA9D2CEBA,Enter the ~o~parking lot~s~,low
+air_scope,18,objective_text,,0x77EFEEAF,Go to the ~o~office~s~,low
+air_tail,0,objective_text,,0x201EE824,Tail the ~o~bodybuilders~s~,low
+air_tail,1,objective_text,,0xED346215,Save ~o~Nate~s~,low
+air_tail,2,objective_text,,0x249EF45E,Head to the ~o~tanning salon~s~,low
+air_tail,3,objective_text,,0x782C9A75,Regroup with ~o~Lucia~s~,low
+air_tail,4,objective_text,,0xBB297013,Follow ~o~J-Wang~s~,low
+air_tail,5,objective_text,,0xA666187F,Go to ~o~Karim~s~,low
+air_tail,6,objective_text,,0x7650D750,Take the ~o~elevator~s~ to the stash,low
+air_tail,7,objective_text,,0x62F728BD,Enter the ~o~Grand Majestic Aparthotel~s~,low
+air_tail,8,objective_text,,0x8CA2AECD,Regroup with ~o~Jason~s~ outside,low
+air_tail,9,objective_text,,0x44D974D5,Regroup with ~o~Jason~s~,low
+air_tail,10,objective_text,,0x39A67CD3,Drive to the ~o~Grand Majestic Aparthotel~s~,low
+air_tail,11,objective_text,,0x8C2498C5,Find Nate,low
+air_tail,12,objective_text,,0xAD8CA2F6,Return to the ~o~Ajax Gym~s~,low
+air_tail,13,objective_text,,0x1E0EC288,Pull up to the ~o~dock~s~,low
+air_tail,14,objective_text,,0x7FBA8EB5,Drive to the ~o~gym~s~,low
+air_tail,15,objective_text,,0x0854DF71,Search,low
+air_tail,16,objective_text,,0x6192A337,Find the bodybuilders,low
+air_tail,17,objective_text,,0x2947E50D,Wait for the elevator,low
+air_tail,18,objective_text,,0x8F43AF65,Take the ~o~elevator~s~ to the roof,low
+air_tail,19,objective_text,,0x91A68178,Trap Nate with a ~o~lifting strap~s~,low
+air_tail,20,objective_text,,0xD98DC30B,Go to the ~o~tanning room~s~,low
+air_tail,21,objective_text,,0xDF170D6C,Use the leg extension,low
+air_tail,22,objective_text,,0x4E28951E,Search Raina's ~o~backpack~s~,low
+air_tail,23,objective_text,,0xC4155513,Change into your gym outfit at the ~o~locker~s~,low
+air_tail,24,objective_text,,0xD7B20B15,Enter ~o~Ajax Gym~s~,low
+air_tail,25,objective_text,,0xA77E3146,Drive the ~o~speedboat~s~,low
+air_tail,26,objective_text,,0xD8E7F53C,Go to the ~o~upper deck~s~,low
+air_tail,27,objective_text,,0x20501196,Observe the ~o~bodybuilders~s~,low
+air_tail,28,objective_text,,0xF69FC9C5,Leave the gym,low
+air_tail,29,objective_text,,0xF02BC1DB,Search Nate's ~o~bag~s~,low
+air_tail,30,objective_text,,0x318D7FC5,Find Nate's plans,low
+air_tail,31,objective_text,,0xF82B3BDE,Wait for Jason to distract the receptionist,low
+air_tail,32,objective_text,,0x87E237E7,Wait for ~o~Jason~s~,low
+air_tail,33,objective_text,,0xE8EE2DBB,Go to the ~o~main gym~s~,low
+air_tail,34,objective_text,,0x2DB42BBB,Leave the changing room,low
+air_tail,35,objective_text,,0x4AA7BD9A,Speak to the ~o~receptionist~s~,low
+air_tail,36,objective_text,,0x8566A9FC,Go to the ~o~houseboat~s~,low
+air_tail,37,objective_text,,0x8954D311,Retrieve the hard drive from the ~o~stash~s~,low
+air_train,0,objective_text,,0xC929DA02,Return to ~o~Nate~s~,medium
+air_train,1,objective_text,,0xDFC9BC48,Wait for Nate,medium
+air_train,2,objective_text,,0x5C5B841F,Wait for Nate to demonstrate,medium
+air_train,3,objective_text,,0xF08D5C4E,Use the ~o~deadlift bar~s~,medium
+air_train,4,objective_text,,0x7BB23633,Enter the ~o~planning room~s~,medium
+air_train,5,objective_text,,0x7B918C2A,Get ~o~Nate's~s~ attention,medium
+air_train,6,objective_text,,0x267B98C1,Follow ~o~Lucia~s~,medium
+air_train,7,objective_text,,0xA37B38E1,Use the ~o~squat rack~s~,medium
+air_train,8,objective_text,,0x626D5C93,Go to the ~o~planning room~s~,medium
+air_train,9,objective_text,,0x112B0D34,Return to the ~o~Ajax Gym~s~,medium
+air_train,10,objective_text,,0x1BCF1957,Use the ~o~bench press~s~,medium
+air_train,11,objective_text,,0xAD8E450E,Leave the gym,medium
+air_train,12,objective_text,,0x18F87F90,Follow ~o~Nate~s~,medium
+air_train,13,objective_text,,0xB376A39A,Use the ~o~exercise bike~s~,medium
+air_train,14,objective_text,,0xF4FB23F3,Meet ~o~Jason~s~,medium
+air_train,15,objective_text,,0xAD090FD6,Return to the ~o~workout area~s~,medium
+air_train,16,objective_text,,0x1EB87D97,Locate Nate in the ~o~workout area~s~,medium
+air_trstp,0,objective_text,,0x9FF7784F,Wait for ~o~Kordell~s~,low
+air_trstp,1,objective_text,,0x6B481871,Return to the ~o~gang~s~,low
+air_trstp,2,objective_text,,0xBE2EC60C,Place cones on the ~o~road~s~,low
+air_trstp,3,objective_text,,0xF8037A30,Get back to the ~o~planning room~s~,low
+air_trstp,4,objective_text,,0x0284884F,Reach the ~o~planning room~s~,low
+air_trstp,5,objective_text,,0x6C78CC2E,Find a way inside the ~o~building~s~,low
+air_trstp,6,objective_text,,0x6CC9E876,Ask the ~o~receptionist~s~ about Kordell,low
+air_trstp,7,objective_text,,0xB0A59CB6,Follow ~o~Kordell~s~,low
+air_trstp,8,objective_text,,0x6D2C9CDA,Photograph ~o~heist equipment~s~,low
+air_trstp,9,objective_text,,0x320910F6,Photograph ~o~heist plans~s~ and ~o~equipment~s~,low
+air_trstp,10,objective_text,,0x2C9BBC9C,Return to ~o~Water and Sewage~s~,low
+air_trstp,11,objective_text,,0xF1B79AC4,~o~Find~s~ Kordell,low
+air_trstp,12,objective_text,,0xA94A550D,Drive back to the ~o~planning room~s~,low
+air_trstp,13,objective_text,,0x3CA77167,Cover ~o~Nate~s~,low
+air_trstp,14,objective_text,,0x33560905,Pick up a ~o~weapon~s~,low
+air_trstp,15,objective_text,,0x3EFB7968,Photograph ~o~heist plans~s~,low
+air_trstp,16,objective_text,,0xD278AB59,Find the heist plans at the ~o~planning room~s~,low
+air_trstp,17,objective_text,,0x82753535,Find the heist plans,low
+air_trstp,18,objective_text,,0x09FE3987,Steal a vehicle,low
+air_trstp,19,objective_text,,0x1577C597,Block the ~o~road~s~,low
+air_trstp,20,objective_text,,0xD8FAD7C6,Go to ~o~Kordell~s~,low
+ant_chase,0,launch_variant,ANT_CHASE_AUTOLAUNCH,0xDE5B4EBF,Dubious Provenance,medium
+ant_chase,1,objective_text,,0xE4A27725,Approach ~o~Halifax~s~,low
+ant_chase,2,objective_text,,0x1BA6B73D,Find ~o~Halifax~s~,low
+ant_chase,3,objective_text,,0xD45CA86B,Wait for ~o~Lucia~s~,low
+ant_chase,4,objective_text,,0xF0924407,Wait for ~o~Jason~s~,low
+ant_chase,5,objective_text,,0x34ACC47C,Go to Maryam's ~o~house~s~,low
+ant_chase,6,objective_text,,0x69B123B9,Chase ~o~Halifax~s~,low
+ant_intro,0,launch_variant,ANT_INTRO_APARTMENT,0x3AD0562C,Dubious Provenance,medium
+ant_intro,1,launch_variant,ANT_INTRO_STORAGE,0xD3FDD3BE,Dubious Provenance,medium
+ant_intro,2,objective_text,,0x9A2C0C51,~b~Focus ~INPUT_SPECIAL_ABILITY~~b~ to highlight items of interest.,low
+ant_intro,3,objective_text,,0xD9BF1307,Go to ~o~Lucia~s~,low
+ant_intro,4,objective_text,,0xECD8957F,Go to ~o~Jason~s~,low
+ant_intro,5,objective_text,,0x7D52F67F,Find the statue,low
+ant_intro,6,objective_text,,0x94C0433C,Get into ~o~Evelyn Andrews Antiques~s~,low
+ant_intro,7,objective_text,,0xDC4683F0,Search for Halifax in the ~o~motel~s~,low
+ant_intro,8,objective_text,,0x1CC8F4FA,Go to the ~o~motel~s~,low
+ant_intro,9,objective_text,,0xB08D02CC,Search for the statue in ~o~Evelyn Andrews Antiques~s~,low
+ant_intro,10,objective_text,,0x61264DED,Search the antique store,low
+ant_intro,11,objective_text,,0x6EECD5A7,Get inside through the ~o~window~s~,low
+ban_carte,0,objective_text,,0xE9E6942F,Pick up ~o~Monty~s~,low
+ban_carte,1,objective_text,,0x3D4FB052,Go and meet ~o~Lucia~s~,low
+ban_carte,2,objective_text,,0xC256B86E,Get in the ~o~excavator~s~,low
+ban_carte,3,objective_text,,0x0C4F341C,Go to the ~o~site~s~,low
+ban_carte,4,objective_text,,0xD16C4C47,Follow the ~o~escort~s~,low
+ban_carte,5,objective_text,,0x597E4C19,Check in with ~o~Andrea~s~,low
+ban_carte,6,objective_text,,0x5F8008A1,Keep ~o~Monty~s~ walking,low
+ban_carte,7,objective_text,,0xB4C472AD,Escape the area,low
+ban_carte,8,objective_text,,0xB589F4C2,Knock out ~e~Monty~s~,low
+ban_carte,9,objective_text,,0xBC5B4EFE,Enter the ~o~room~s~,low
+ban_carte,10,objective_text,,0x5DAD3948,Knock ~e~Monty~s~ down,low
+ban_carte,11,objective_text,,0xAA97432C,Help Andrea lift ~o~Monty~s~,low
+ban_carte,12,objective_text,,0x6C419D0C,Follow ~o~Andrea~s~,low
+ban_carte,13,objective_text,,0x46AE51C5,Deal with ~o~Monty~s~,low
+ban_carte,14,objective_text,,0x513A37D2,Wait for Monty to answer,low
+ban_explo,0,objective_text,,0x4CEE185A,Protect the cargo,low
+ban_explo,1,objective_text,,0xBB0C1415,Escape the area,low
+ban_explo,2,objective_text,,0x9433B25E,Drive to the ~o~airfield~s~,low
+ban_explo,3,objective_text,,0x7AFDC293,Lose the cops,low
+ban_explo,4,objective_text,,0x5DE8DCA0,Escape with ~o~Pete~s~,low
+ban_explo,5,objective_text,,0xA2CADA87,Wait for ~o~Jason~s~ and ~o~Brian~s~,low
+ban_explo,6,objective_text,,0xF3C57ACD,Get in the ~o~truck~s~,low
+ban_explo,7,objective_text,,0xA7FCE88C,Follow ~o~Brian~s~,low
+ban_explo,8,objective_text,,0x0A3B4756,Return to the ~o~planning room~s~,low
+ban_explo,9,objective_text,,0xB03CF56B,Wait for ~o~Lucia~s~ and ~o~Brian~s~,low
+ban_explo,10,objective_text,,0x0F1CDB87,Place the weapons crate in the ~o~truck~s~,low
+ban_explo,11,objective_text,,0x66E81388,Pick up a ~o~weapons crate~s~,low
+ban_explo,12,objective_text,,0xCCC3A586,Wait for Pete,low
+ban_final,0,objective_text,,0x396C2848,Destroy,low
+ban_final,1,objective_text,,0x1323480B,Find a way down to the ~o~basement~s~,low
+ban_final,2,objective_text,,0x56243030,Go to the ~o~balcony~s~,low
+ban_final,3,objective_text,,0x7FF23062,Wait for your ~o~companions~s~,low
+ban_final,4,objective_text,,0x53C1B8FD,Use ~INPUTGROUP_MOVE~ to move.,low
+ban_final,5,objective_text,,0x285D8880,Escape on the ~o~freeway~s~,low
+ban_final,6,objective_text,,0x343650AF,Pull alongside the ~o~bus~s~,low
+ban_final,7,objective_text,,0x9CD5F099,Leave the bank,low
+ban_final,8,objective_text,,0xE82FB8E8,Help ~o~Nicole~s~,low
+ban_final,9,objective_text,,0xD03CF0C1,Get to the ~o~bus~s~,low
+ban_final,10,objective_text,,0xCEFB20AD,Pick up the ~o~explosives~s~,low
+ban_final,11,objective_text,,0xAD33B08C,Destroy the ~o~servers~s~,low
+ban_final,12,objective_text,,0x7593E133,Leave the ~o~vault~s~,low
+ban_final,13,objective_text,,0x6670E11F,Return to the ~o~vault room~s~,low
+ban_final,14,objective_text,,0xC7CE610F,Use the ~o~phone~s~ to detonate the explosives,low
+ban_final,15,objective_text,,0xFDE2B182,Escape the area,low
+ban_final,16,objective_text,,0xA70E09F9,Pick up the ~o~smoke grenade launcher~s~,low
+ban_final,17,objective_text,,0x2F3FD1F4,Enter the ~o~elevator~s~,low
+ban_final,18,objective_text,,0x688FAA18,Catch up to the ~o~bus~s~,low
+ban_final,19,objective_text,,0x3D837A34,Go to the ~o~server room~s~,low
+ban_final,20,objective_text,,0xF7E63A7D,Return to the ~o~bank~s~,low
+ban_final,21,objective_text,,0x203B6237,Go to the ~o~bank~s~,low
+ban_final,22,objective_text,,0x486CDADF,Go Now,low
+ban_final,23,objective_text,,0x0B1F02C5,Push back the ~e~helicopter~s~,low
+ban_final,24,objective_text,,0xFEC50A89,Clear the ~e~road block~s~,low
+ban_final,25,objective_text,,0x7FBB6AE7,Intimidate the ~o~security guard~s~,low
+ban_final,26,objective_text,,0xDD7AAAC7,Enter the ~o~bank~s~,low
+ban_final,27,objective_text,,0xBC6DB373,Disable the ~e~SWAT vehicles~s~,low
+ban_final,28,objective_text,,0x9729634D,Clear the ~e~SWAT forces~s~,low
+ban_final,29,objective_text,,0x04E2D352,Secure the ~o~backup terminal~s~,low
+ban_final,30,objective_text,,0xB2A4EB69,Confront ~e~La Polilla Negra security~s~,low
+ban_final,31,objective_text,,0x791C9B21,Regroup with ~o~Raul~s~,low
+ban_final,32,objective_text,,0x9DA4FB30,Wait for Karim's signal,low
+ban_final,33,objective_text,,0x5DD7430D,~o~Park~s~ the vehicle,low
+ban_final,34,objective_text,,0x2CBC2B20,Get in a car,low
+ban_final,35,objective_text,,0x1B642BE9,Plant,low
+ban_final,36,objective_text,,0x7F9D1BA2,Take the loot to the ~o~armored truck~s~,low
+ban_final,37,objective_text,,0x52A6F3D9,Steal a vehicle,low
+ban_final,38,objective_text,,0x7FBBCBBA,Search the ~o~SWAT truck~s~,low
+ban_final,39,objective_text,,0x52A83385,Knock out the ~o~security guard~s~,low
+ban_final,40,objective_text,,0x596213B4,Drive toward the ~o~cell towers~s~,low
+ban_final,41,objective_text,,0x36730C31,~o~Drill~s~ into the vault,low
+ban_final,42,objective_text,,0xBAD91C9B,Defend the bus,low
+ban_final,43,objective_text,,0x61A6B49E,Loot the ~o~vault~s~,low
+ban_final,44,objective_text,,0xC14B9C9C,Return to the bank's ~o~roof~s~,low
+ban_final,45,objective_text,,0x739F4C98,Take out the ~e~security guard~s~,low
+ban_final,46,objective_text,,0x0EDB0CDC,Knock out a ~e~security guard~s~,low
+ban_final,47,objective_text,,0xBB491D2C,Hold off the ~e~law~s~,low
+ban_final,48,objective_text,,0xFF7CBD05,Hook the vault's ~o~failsafe~s~,low
+ban_final,49,objective_text,,0x3FA1F590,Search,low
+ban_final,50,objective_text,,0x13416DB8,Clear the police ~e~road block~s~,low
+ban_final,51,objective_text,,0xD6B20D95,Restrain the ~o~security guard~s~,low
+ban_final,52,objective_text,,0xC8A4A667,Go to the ~o~delivery bay~s~,low
+ban_final,53,objective_text,,0xFFCD7E64,Hold off the ~e~law~s~,low
+ban_final,54,objective_text,,0x724DB63A,Cover the ~o~area~s~ in smoke,low
+ban_final,55,objective_text,,0xB0349E63,Take the ~o~elevator~s~ to the roof,low
+ban_final,56,objective_text,,0x3C1B7620,Find another vehicle,low
+ban_final,57,objective_text,,0xA61B6E87,Use ~INPUTGROUP_MOVE~ to move.~n~Use ~INPUTGROUP_LOOK~ to turn.,low
+ban_final,58,objective_text,,0x50B6E6C2,Steal the ~o~Brigade~s~,low
+ban_final,59,objective_text,,0x72780ED7,Wait for ~o~Nicole~s~,low
+ban_final,60,objective_text,,0x72BA8742,Escape into the ~o~tunnel~s~,low
+ban_final,61,objective_text,,0x8A872713,Get in the ~o~Brigade~s~,low
+ban_final,62,objective_text,,0x289CB711,Clear a path through the ~e~law~s~,low
+ban_final,63,objective_text,,0x9D93EF5A,Get into cover,low
+ban_final,64,objective_text,,0x08B32F2F,~o~Plant~s~ the explosives,low
+ban_final,65,objective_text,,0xD1F99F26,Find the failsafe trigger,low
+ban_final,66,objective_text,,0xDFE1EF01,~o~Upload~s~ Karim's hack,low
+ban_final,67,objective_text,,0xA4E4AF43,~o~Park~s~ the vehicle,low
+ban_final,68,objective_text,,0x756B7772,Get in the ~o~car~s~,low
+ban_pkbmb,0,objective_text,,0x87F6F42C,Leave the planning room,low
+ban_pkbmb,1,objective_text,,0xB11E20F1,Go Solo,low
+ban_pkbmb,2,objective_text,,0x28700B9A,Park in the ~o~garage~s~,low
+ban_pkbmb,3,objective_text,,0xD55A8396,Drive to the ~o~garage~s~,low
+ban_pkbmb,4,objective_text,,0x66E2FAE1,Wait for ~o~Karim~s~ to get in the van,low
+ban_pkbmb,5,objective_text,,0x885F138E,Get in the ~o~van~s~,low
+ban_rescu,0,objective_text,,0xFE93037C,Check on ~o~Nicole~s~,low
+ban_rescu,1,objective_text,,0xC90F373E,Wait for ~o~Jason~s~ and ~o~Nicole~s~,low
+ban_rescu,2,objective_text,,0xC8AB4205,Rescue ~o~Nicole~s~,low
+ban_rescu,3,objective_text,,0xAB2AE0F9,Escape with Nicole,low
+ban_rescu,4,objective_text,,0x000B8CC7,Escape the area,low
+ban_rescu,5,objective_text,,0x2CDB7ED5,Wait for ~o~Lucia~s~ and ~o~Nicole~s~,low
+ban_rescu,6,objective_text,,0x54E5A4A6,Find ~o~Nicole~s~,low
+ban_rescu,7,objective_text,,0x786DA2F4,~o~Park~s~ the vehicle,low
+ban_rescu,8,objective_text,,0xF909BAEE,Lose the cops,low
+ban_rescu,9,objective_text,,0xDF90EEC4,Take Nicole to the ~o~planning room~s~,low
+ban_rescu,10,objective_text,,0xBE2E09D0,Deal with the ~e~cartel~s~,low
+ban_rescu,11,objective_text,,0xFAA75DE1,Deal with the ~e~guards~s~,low
+ban_rescu,12,objective_text,,0xEE98B884,Find a more suitable vehicle,low
+ban_rescu,13,objective_text,,0x96D83F90,Pick up ~o~Nicole~s~,low
+ban_setup,0,objective_text,,0x29FCD350,~b~Focus ~INPUT_SPECIAL_ABILITY~~b~ to study the bank's security features.,low
+ban_setup,1,objective_text,,0xEF431C66,Join ~o~Raul~s~,low
+ban_setup,2,objective_text,,0x547F4D34,Return to the ~o~bank~s~,low
+ban_setup,3,objective_text,,0xB0D303CC,Find ~o~Raul~s~,low
+ban_setup,4,objective_text,,0x2E755AE2,Follow ~o~Lucia~s~,low
+ban_setup,5,objective_text,,0x9258389B,Follow ~o~Jason~s~,low
+ban_setup,6,objective_text,,0xF13FA9F1,Enter the ~o~bank~s~,low
+bil_boss,0,objective_text,,0x5164B805,Follow ~o~Giorgio~s~,low
+bil_boss,1,objective_text,,0x0A5BF346,Meet with ~o~Giorgio~s~,low
+bil_final,0,launch_variant,BIL_FINAL_B,0x96F9A142,The End of the Road,medium
+bil_final,1,launch_variant,BIL_FINAL_M,0x22CEB912,The End of the Road,medium
+bil_fun,0,objective_text,,0x70BDB8E8,Find Mattia,medium
+bil_fun,1,objective_text,,0x9738F957,Clear the area of ~e~police~s~,medium
+bil_fun,2,objective_text,,0xD2E9910B,Return to the ~o~yacht~s~,medium
+bil_fun,3,objective_text,,0x4379A92A,Catch up to ~o~Mattia~s~,medium
+bil_fun,4,objective_text,,0xA80009FE,Race to the ~o~club~s~,medium
+bil_fun,5,objective_text,,0x8D86B205,Return to the ~o~club~s~,medium
+bil_fun,6,objective_text,,0x9FB11241,Keep up with ~o~Mattia~s~,medium
+bil_fun,7,objective_text,,0x94FF4A35,Drive to the ~o~yacht~s~,medium
+bil_fun,8,objective_text,,0xA8FA4247,Get in the ~o~speedboat~s~,medium
+bil_fun,9,objective_text,,0x953992B5,Race to the ~o~club~s~,medium
+bil_fun,10,objective_text,,0xDEADB287,Return to ~o~Mattia~s~,medium
+bil_fun,11,objective_text,,0x83E45B43,Go to the ~o~VIP table~s~,medium
+bil_fun,12,objective_text,,0x796C8310,Keep up with ~o~Mattia~s~,medium
+bil_fun,13,objective_text,,0xD080333B,Return to the ~o~race~s~,medium
+bil_fun,14,objective_text,,0x3445132D,Wait for ~o~Jason~s~,medium
+bil_fun,15,objective_text,,0x9C002B97,Follow ~o~Mattia~s~,medium
+bil_fun,16,objective_text,,0x95F093C0,Move toward ~o~Jason~s~ to dance with him,medium
+bil_fun,17,objective_text,,0x944C53ED,Return to the ~o~Seashark~s~,medium
+bil_fun,18,objective_text,,0x003E745C,Return to the ~o~race~s~,medium
+bil_fun,19,objective_text,,0x67BC44FB,Dance with ~o~Jason~s~,medium
+bil_fun,20,objective_text,,0x0FA64C88,Return to the ~o~speedboat~s~,medium
+bil_fun,21,objective_text,,0x88A5ED70,Go to ~o~Mattia~s~,medium
+bil_fun,22,objective_text,,0x07981D41,Drive to the ~o~Huxley Hotel~s~,medium
+bil_fun,23,objective_text,,0xB58435E6,Get on the ~o~Seashark~s~,medium
+bil_fun,24,objective_text,,0x6EAE364C,Get in the ~o~supercar~s~,medium
+bil_fun,25,objective_text,,0x1BE7EE67,Order a drink from the ~o~bar~s~,medium
+bil_fun,26,objective_text,,0xFCF89ECC,Get Close,medium
+bil_fun,27,objective_text,,0xE51CD6F5,Find Jason,medium
+bil_fun,28,objective_text,,0xC2CC6EFA,Race to the ~o~yacht~s~,medium
+bil_fun,29,objective_text,,0x52045781,Return to ~o~Mattia~s~,medium
+bil_fun,30,objective_text,,0x640C07A7,Call ~o~Mattia~s~,medium
+bil_motel,0,launch_variant,BIL_MOTEL_NON_VIOLENT,0x23BF8778,Checking Out,medium
+bil_motel,1,launch_variant,BIL_MOTEL_VIOLENT,0xE0F59574,Checking Out,medium
+bil_motel,2,objective_text,,0xD473C12A,Escape with Lucia,low
+bil_motel,3,objective_text,,0x3306FE4F,Escape with Jason,low
+bil_motel,4,objective_text,,0xDE9FC050,Regroup with ~o~Lucia~s~,low
+bil_motel,5,objective_text,,0x4EC1D9B6,Defend ~o~Lucia~s~,low
+bil_motel,6,objective_text,,0x6A35909D,Defend ~o~Jason~s~,low
+bil_motel,7,objective_text,,0x96BEE890,Defend yourself,low
+bil_motel,8,objective_text,,0xCC3C1B89,Regroup with ~o~Jason~s~,low
+bil_pent,0,launch_variant,BIL_PENT_B,0x16437C4F,The End of the Road,medium
+bil_pent,1,launch_variant,BIL_PENT_B_BRIAN,0x9FD04B65,The End of the Road,medium
+bil_pent,2,launch_variant,BIL_PENT_M,0x99D28373,The End of the Road,medium
+bil_pent,3,launch_variant,BIL_PENT_M_MENDEZ,0x14108683,The End of the Road,medium
+bil_pent,4,objective_text,,0x43A68714,Take the elevator to the ~o~first floor~s~,low
+bil_pent,5,objective_text,,0xB0F6B80F,Find a way out,low
+bil_pent,6,objective_text,,0xDF3C7904,Rescue ~o~Lucia~s~,low
+bil_pent,7,objective_text,,0x1F7BD063,Defend ~o~Lucia~s~,low
+bil_pent,8,objective_text,,0x1412B458,Distract the ~e~helicopter~s~,low
+bil_pent,9,objective_text,,0x0C50C1BF,Choose weapons and leave the ~o~area~s~,low
+bil_pent,10,objective_text,,0xE2EF22F6,Evade the ~e~helicopter~s~,low
+bil_pent,11,objective_text,,0x20DD81B5,Run to the ~o~garage~s~,low
+bil_pent,12,objective_text,,0xC265E2FE,Climb the ~o~car~s~,low
+bil_pent,13,objective_text,,0x8FEA9FE3,Get to ~o~Lucia~s~,low
+bil_pent,14,objective_text,,0x4F3663D9,Escape from the helicopter,low
+bil_pent,15,objective_text,,0x90D593D9,Retrieve the ~o~hard drive~s~,low
+bil_pent,16,objective_text,,0x40DEF0BA,Get back to Giorgio's ~o~office~s~,low
+bil_pent,17,objective_text,,0x7AF96F81,Cover ~o~Jason~s~,low
+bil_pent,18,objective_text,,0x5AC0979D,Use the ~o~computer~s~,low
+bil_pent,19,objective_text,,0xA9426CA8,Find a way to ~o~Giorgio's office~s~,low
+bil_pent,20,objective_text,,0xD83253D5,Take out the ~e~enemies~s~ on the balcony,low
+bil_pent,21,objective_text,,0xC02BCAA4,Select Rifle and leave the ~o~area~s~,low
+bil_pick,0,launch_variant,BIL_PICK_DAY_TIME_START,0xBBBBEBF6,Tourist Trap,medium
+bil_pick,1,launch_variant,BIL_PICK_NIGHT_TIME_START,0xC943252B,Tourist Trap,medium
+bil_pick,2,objective_text,,0xFC945E34,Get Up,low
+bil_pick,3,objective_text,,0x98286054,Protect Jason,low
+bil_pick,4,objective_text,,0x09CFA6A0,Wait for ~o~Jason~s~,low
+bil_pick,5,objective_text,,0xD0A1A8D5,Find an escape vehicle,low
+bil_pick,6,objective_text,,0x33758CD8,Find a new vehicle,low
+bil_pick,7,objective_text,,0xC13CB2AA,Escape with Jason,low
+bil_pick,8,objective_text,,0xB6D882A8,Check on ~o~Jason~s~,low
+bil_pick,9,objective_text,,0xC962C49F,Retrieve the ~o~key~s~,low
+bil_pick,10,objective_text,,0xF59F60F3,Return to the ~o~car~s~,low
+bil_pick,11,objective_text,,0xF1BA1973,Go to Cal's ~o~house~s~,low
+bil_pick,12,objective_text,,0x3F8D6F2A,Escape to ~o~open water~s~,low
+bil_pick,13,objective_text,,0xAA26856B,Drive the ~o~boat~s~,low
+bil_pick,14,objective_text,,0x416F877F,Follow the ~o~cop~s~,low
+bil_pick,15,objective_text,,0x4B9F71E7,Get in the ~o~vehicle~s~,low
+bil_pick,16,objective_text,,0x360DF9E0,Help ~o~Jason~s~ stand up,low
+bil_pick,17,objective_text,,0x741839F0,Protect ~o~Jason~s~,low
+bil_pick,18,objective_text,,0xFF3CE7BE,Escape with ~o~Jason~s~,low
+bil_pick,19,objective_text,,0x23A449C5,Follow ~o~Jason~s~,low
+bil_pick,20,objective_text,,0xC58BE5E1,Pick up the ~o~bag~s~,low
+bil_pick,21,objective_text,,0x78CBB7CD,Get the bag from the ~o~locker~s~,low
+bil_pick,22,objective_text,,0x41089D8F,Find the locker in the ~o~Visitor Center~s~,low
+bil_preci,0,objective_text,,0x05F7F812,Take out the ~e~M7 gang members~s~,medium
+bil_preci,1,objective_text,,0x873D904C,Escape ~o~upstairs~s~,medium
+bil_preci,2,objective_text,,0xA2413C5F,Return to ~o~Dardan~s~,medium
+bil_preci,3,objective_text,,0xBF128C29,Wait for the contact to arrive,medium
+bil_preci,4,objective_text,,0x474A1C5C,Wait for ~o~Lucia~s~,medium
+bil_preci,5,objective_text,,0x62F76496,Take out Méndez' ~e~task force~s~,medium
+bil_preci,6,objective_text,,0x4BE400BE,Take out the ~e~Guardia Brothers affiliates~s~,medium
+bil_preci,7,objective_text,,0xDAAD38DE,Wait for the deputy,medium
+bil_preci,8,objective_text,,0xCFD0B0F3,Go to the ~o~east exit~s~,medium
+bil_preci,9,objective_text,,0x358EDC8B,Pick up the ~o~bag~s~,medium
+bil_preci,10,objective_text,,0xB320A0A4,Wait for ~o~Jason~s~,medium
+bil_preci,11,objective_text,,0x8D67E51C,Take out ~e~Méndez~s~,medium
+bil_preci,12,objective_text,,0x9772891F,Defend yourself,medium
+bil_preci,13,objective_text,,0xB718CD61,Go to the ~o~warehouse rear exit~s~,medium
+bil_preci,14,objective_text,,0xF3B9B54B,Barricade the ~o~door~s~ with the lockers,medium
+bil_preci,15,objective_text,,0x8BB00104,Go to the ~o~elevator~s~,medium
+bil_preci,16,objective_text,,0xCB4D11AF,Take out Méndez or accept the deal,medium
+bil_preci,17,objective_text,,0x85973DE8,Return to Jason,medium
+bil_preci,18,objective_text,,0xAB17E185,Get to ~o~Jason~s~,medium
+bil_preci,19,objective_text,,0xBD0F99DB,Escape the grapple,medium
+bil_preci,20,objective_text,,0x3ECB79A8,Escape the ambush,medium
+bil_preci,21,objective_text,,0xBF61F5A0,Escape the restraints,medium
+bil_preci,22,objective_text,,0x4D40D9AB,Sit on the ~o~bench~s~,medium
+bil_preci,23,objective_text,,0x0FCCFA73,Clear a path to the ~o~warehouse~s~,medium
+bil_preci,24,objective_text,,0x57E3BE19,Go to the ~o~armory~s~,medium
+bil_preci,25,objective_text,,0x27EF526B,Go to the ~o~precinct~s~,medium
+bil_preci,26,objective_text,,0xCB042F49,Escape through the ~o~warehouse~s~ with the deputy,medium
+bil_preci,27,objective_text,,0xD81F2B73,Escape over the ~o~railing~s~,medium
+bil_preci,28,objective_text,,0x1A256732,Escape the ~o~precinct~s~,medium
+bil_preci,29,objective_text,,0xBF9D235F,Go to the ~o~cell~s~,medium
+bil_preci,30,objective_text,,0xAC1287E9,Defend the precinct,medium
+bil_preci,31,objective_text,,0x7A4547A6,Go to the ~o~drop location~s~,medium
+bil_preci,32,objective_text,,0x0A000BD7,Go to the ~o~penthouse~s~,medium
+bil_preg,0,objective_text,,0xF043C616,Tell ~o~Mattia~s~ you failed to steal the key fob,low
+bil_preg,1,objective_text,,0x4EFB625E,Wait for Lucia to distract ~o~Dardan~s~,low
+bil_preg,2,objective_text,,0xA10080D3,Follow ~o~Mattia~s~,low
+bil_preg,3,objective_text,,0x85AD08B5,Get in a vehicle,low
+bil_preg,4,objective_text,,0x999130BB,Wait in the elevator,low
+bil_preg,5,objective_text,,0x4B574E8C,Offer or refuse to help ~o~Mattia~s~,low
+bil_preg,6,objective_text,,0x67D42F07,Go back and regroup with ~o~Mattia~s~,low
+bil_preg,7,objective_text,,0x4DFEBF5E,Wait for ~o~Mattia~s~,low
+bil_preg,8,objective_text,,0xEABA8D4C,Get in the helicopter,low
+bil_preg,9,objective_text,,0x5BA8FF3C,Steal the ~o~key fob~s~,low
+bil_preg,10,objective_text,,0xB8FDCF89,Get Mattia to the ~o~hospital~s~,low
+bil_preg,11,objective_text,,0xEE9215B9,Drive out of the penthouse,low
+bil_preg,12,objective_text,,0xC33E9BD7,Use an ~o~elevator~s~ to find a vehicle,low
+bil_preg,13,objective_text,,0x500135E0,Go back to ~o~Mattia~s~,low
+bil_preg,14,objective_text,,0x3FDD93DE,Follow ~o~Lucia~s~,low
+bil_red,0,objective_text,,0xAE01DA5F,Search,low
+bil_red,1,objective_text,,0xC911BB7C,Follow ~o~Jason~s~,low
+bil_red,2,objective_text,,0x1EA7916B,Go to ~o~Big House Storage~s~,low
+bil_red,3,objective_text,,0xDBFEE031,Intimidate the ~o~thief~s~,low
+bil_red,4,objective_text,,0xBF996514,Deal with the ~o~thief~s~,low
+bil_red,5,objective_text,,0xC6E12F35,Catch the ~o~thief~s~,low
+bil_red,6,objective_text,,0xAB9F349A,Follow ~o~Lucia~s~,low
+bil_red,7,objective_text,,0xE5930EB0,Meet ~o~Jason~s~ at Big House Storage,low
+bil_red,8,objective_text,,0x8DAB1AFC,Meet ~o~Lucia~s~ at Big House Storage,low
+bil_red,9,objective_text,,0x77A4E6F5,Search the thief's ~o~bag~s~,low
+bil_red,10,objective_text,,0xE82F2FC8,Defend yourself,low
+bil_wheel,0,objective_text,,0x172A9C4F,Defend yourself,medium
+bil_wheel,1,objective_text,,0xE60E2646,Escape the hospital,medium
+bil_wheel,2,objective_text,,0xB6376B4F,Find ~o~Jason~s~,medium
+bil_wheel,3,objective_text,,0xE791FC38,Go to Jason's ~o~room~s~,medium
+bil_wheel,4,objective_text,,0x91986835,Go to the ~o~second floor~s~,medium
+bil_wheel,5,objective_text,,0x0502C4FE,Crawl to the ~o~gun~s~,medium
+bil_wheel,6,objective_text,,0xD9C21BEB,Defend ~o~Jason~s~,medium
+clb_deal,0,objective_text,,0x69B13876,Take the ~o~money~s~,low
+clb_deal,1,objective_text,,0x24DCE07A,Hand over the product to the ~o~buyer~s~,low
+clb_deal,2,objective_text,,0x9FF5A012,Wait for ~o~Dre'Quan~s~,low
+clb_deal,3,objective_text,,0xDEE23C7F,Drive to the ~o~pick-up location~s~,low
+clb_deal,4,objective_text,,0x451E5074,Get in Dre'Quan's ~o~car~s~,low
+clb_deal,5,objective_text,,0x94BF7839,Follow ~o~Dre'Quan~s~,low
+clb_deal,6,objective_text,,0x848AB4CA,Find a car,low
+clb_deal,7,objective_text,,0x184620B4,Fight the ~e~vagrant~s~,low
+clb_deal,8,objective_text,,0xAE16389E,Park at the ~o~deal location~s~,low
+clb_deal,9,objective_text,,0x2F16FD6D,Get back to Dre's ~o~car~s~,low
+clb_deal,10,objective_text,,0xBC74555A,Park at the ~o~pick-up location~s~,low
+clb_deal,11,objective_text,,0x795DEDE7,Lose the gang members,low
+clb_deal,12,objective_text,,0x95B8A5A6,Speak with the ~o~vagrant~s~,low
+clb_deal,13,objective_text,,0x4852F9BB,Defend yourself,low
+clb_deal,14,objective_text,,0x426245C8,Wait for the deal,low
+clb_deal,15,objective_text,,0x917FAE4B,Regroup with ~o~Dre'Quan~s~,low
+clb_deal,16,objective_text,,0x054DEEBD,Choose which ~o~product~s~ to take,low
+clb_deal,17,objective_text,,0xD8E95B0E,Take Dre'Quan to ~o~Southside~s~,low
+clb_deal,18,objective_text,,0xEF3AC7F5,Take Dre'Quan to ~o~Stockyard~s~,low
+clb_deal,19,objective_text,,0x3CBFBBD4,Take out the ~e~dealers~s~,low
+clb_deal,20,objective_text,,0xCA8313C1,Drive to the ~o~deal location~s~,low
+clb_deal,21,objective_text,,0xE9D2F3D7,~o~Get out~s~ of the car,low
+clb_deal,22,objective_text,,0xFC0CABAB,Wait for Dre'Quan,low
+clb_evi,0,objective_text,,0xB757C06C,Escape from Dante's mansion,low
+clb_evi,1,objective_text,,0xE6A29030,Grab a ~o~dick~s~,low
+clb_evi,2,objective_text,,0x64C61003,Meet up with ~o~Dre'Quan~s~,low
+clb_evi,3,objective_text,,0x1BDE1406,Go to ~o~Starfish Island~s~,low
+clb_evi,4,objective_text,,0x3939F433,Follow ~o~Dre'Quan~s~,low
+clb_evi,5,objective_text,,0x22F1A01B,Hide Body,low
+clb_evi,6,objective_text,,0xEB7E9484,Escape with Dante's ~o~speedboat~s~,low
+clb_evi,7,objective_text,,0xDDADB4F1,Talk,low
+clb_evi,8,objective_text,,0x80D66573,Find the key card,low
+clb_evi,9,objective_text,,0x279515C2,Insert the dick into the ~o~hole~s~,low
+clb_evi,10,objective_text,,0xD53A29CA,Go to the ~o~elevator~s~,low
+clb_evi,11,objective_text,,0x6951C5EB,Wait for ~o~Dre'Quan~s~,low
+clb_evi,12,objective_text,,0x1CCDD1A0,Enter the ~o~mansion~s~,low
+clb_evi,13,objective_text,,0x8F104660,Put the dick back in the ~o~collection~s~,low
+clb_evi,14,objective_text,,0x5C45F6DA,Browse the ~o~files~s~ while the evidence is copying,low
+clb_evi,15,objective_text,,0x63CE66CA,Find something to lure the tiger,low
+clb_evi,16,objective_text,,0x02577ED8,Jump over the ~o~wall~s~,low
+clb_evi,17,objective_text,,0xD7E9F764,Enter the ~o~surveillance room~s~,low
+clb_evi,18,objective_text,,0x64EA7F37,Find the surveillance room,low
+clb_evi,19,objective_text,,0x86BF4B08,Pick up the ~o~body~s~,low
+clb_evi,20,objective_text,,0x3852E3C7,Go back to ~o~Dre'Quan~s~,low
+clb_evi,21,objective_text,,0x87A333C5,Get back to the ~o~elevator~s~,low
+clb_evi,22,objective_text,,0x72EF1BFF,Play Rock Paper Scissors with ~o~Dre'Quan~s~,low
+clb_evi,23,objective_text,,0x2FD67FFE,Use the ~o~elevator~s~,low
+clb_evi,24,objective_text,,0xC89D6BA7,Find the bedroom,low
+clb_evi,25,objective_text,,0x9916EFB7,Hide the body in the ~o~closet~s~,low
+clb_heli,0,objective_text,,0x79139116,Photograph the Dimez,low
+clb_heli,1,objective_text,,0x92D06861,Wait for Jason to rescue Dre'Quan,low
+clb_heli,2,objective_text,,0x61551332,Rescue ~o~Dre'Quan~s~,low
+clb_heli,3,objective_text,,0x6EE8D266,Chase after Dre'Quan's ~o~car~s~,low
+clb_heli,4,objective_text,,0x8FCE59FC,Wait for the Dimez to get into position,low
+clb_heli,5,objective_text,,0x2246CADE,Wait for Dre'Quan to leave,low
+clb_heli,6,objective_text,,0x5BF8F496,Wait for Lucia,low
+clb_heli,7,objective_text,,0xE69EDDE1,Wait for Jason,low
+clb_heli,8,objective_text,,0x299E3B8F,Wait for Lucia to rescue Dre'Quan,low
+clb_heli,9,objective_text,,0xF2C293AB,Take out ~e~Cash City~s~,low
+clb_heli,10,objective_text,,0x54EA5A9F,Land near the ~o~junkyard~s~,low
+clb_heli,11,objective_text,,0x1A9995CA,Chase after Dre'Quan's car,low
+clb_heli,12,objective_text,,0x4A965FD4,Follow ~o~Dre'Quan~s~,low
+clb_heli,13,objective_text,,0x4047A78C,Go to ~o~Dre'Quan~s~,low
+clb_meet,0,objective_text,,0xEDCFEE52,Return to ~o~Dre'Quan~s~ when you're ready,low
+clb_meet,1,objective_text,,0x109C167F,Park at the ~o~apartment~s~,low
+clb_meet,2,objective_text,,0x2B98DD09,Follow ~o~Dre'Quan~s~,low
+clb_meet,3,objective_text,,0x6F687946,Return to the ~o~Jack of Hearts~s~,low
+clb_meet,4,objective_text,,0x7B8415EA,Go to the ~o~apartment~s~,low
+clb_meet,5,objective_text,,0xA0897D99,Go to the back of the ~o~Jack of Hearts~s~,low
+clb_meet,6,objective_text,,0xEE2296BC,Enter the ~o~Jack of Hearts~s~,low
+clb_meet,7,objective_text,,0xA30C63AC,Go to the ~o~Jack of Hearts~s~,low
+clb_party,0,objective_text,,0x9736E456,Take out Cash City,low
+clb_party,1,objective_text,,0xBCF6441E,Escort Sexyy Red to the ~o~dance floor~s~,low
+clb_party,2,objective_text,,0x3F59980A,Check on the ~o~crypto guy~s~,low
+clb_party,3,objective_text,,0x4B5A74FB,Grab,low
+clb_party,4,objective_text,,0x59FA2C85,Follow ~o~Dre'Quan~s~,low
+clb_party,5,objective_text,,0xD6CE057A,Meet up with ~o~Dre'Quan~s~,low
+clb_party,6,objective_text,,0xB0E84938,Investigate the ~o~commotion~s~,low
+clb_party,7,objective_text,,0x0561E105,Check on ~o~Maleek Rivers~s~,low
+clb_party,8,objective_text,,0x4F8415F4,Follow ~o~Jason~s~,low
+clb_party,9,objective_text,,0xAC34DDC6,Invite the ~o~baddies~s~ to Jimmy's booth,low
+clb_party,10,objective_text,,0x642AB5F5,Check on ~o~Jimmy De Santa~s~,low
+clb_party,11,objective_text,,0xB2144E51,Meet up with ~o~Dre'Quan~s~ when ready,low
+clb_party,12,objective_text,,0xE2B41210,Grab ~o~DWNPLY~s~,low
+clb_party,13,objective_text,,0x6B8B8A39,Return to ~o~Sexyy Red~s~,low
+clb_party,14,objective_text,,0xC6854206,Order bottle service at the ~o~bar~s~,low
+clb_party,15,objective_text,,0xCB62DE41,Take a picture of ~o~KD~s~,low
+clb_party,16,objective_text,,0xE4E466E9,Leave Club,low
+clb_party,17,objective_text,,0x53F21EF1,Check on ~o~KD~s~,low
+clb_party,18,objective_text,,0x13473A87,Turn on the ~o~lights~s~,low
+clb_party,19,objective_text,,0xC3F9DE88,Go to the ~o~DJ booth~s~,low
+clb_party,20,objective_text,,0xCCAD432D,Order champagne at the ~o~bar~s~,low
+clb_party,21,objective_text,,0x82BC9FD4,Free up a ~o~table~s~,low
+clb_party,22,objective_text,,0xD1215F97,Open the ~o~car door~s~,low
+clb_promo,0,objective_text,,0x6457082A,Go to ~o~Nola~s~,low
+clb_promo,1,objective_text,,0x9ADB92C8,Accompany ~o~Dre'Quan~s~,low
+clb_promo,2,objective_text,,0x100266FF,Meet the ~o~Crowex dealer~s~,low
+clb_promo,3,objective_text,,0x943A3333,Reconvene with ~o~Dre'Quan~s~,low
+clb_promo,4,objective_text,,0xE66D4B37,Buy one of the ~o~outfits~s~,low
+clb_promo,5,objective_text,,0x620433A8,Follow ~o~Dre'Quan~s~,low
+clb_promo,6,objective_text,,0x12465FC8,Follow ~o~KD~s~,low
+clb_promo,7,objective_text,,0x3BCE6DDB,Park by the ~o~valet~s~,low
+clb_promo,8,objective_text,,0x574B3BF4,Go to ~o~Doigt d'Or~s~,low
+clb_promo,9,objective_text,,0xDBB521B6,Lose the cops,low
+clb_promo,10,objective_text,,0xF8595BD3,Escape the area,low
+clb_promo,11,objective_text,,0x6DA13797,Defend yourself,low
+clb_promo,12,objective_text,,0xFB38AB86,Go to the Cruda ~o~parking lot~s~,low
+clb_promo,13,objective_text,,0x3A57579F,Meet up with ~o~Dre'Quan~s~,low
+clb_scuff,0,objective_text,,0xF7448039,Follow ~o~Roxy~s~,low
+clb_scuff,1,objective_text,,0xD77C627D,Go back to the ~o~house party~s~,low
+clb_scuff,2,objective_text,,0x14B79C23,Get in Bae-Luxe's ~o~car~s~,low
+clb_scuff,3,objective_text,,0x2FDEEAC6,Cut the ~o~power~s~,low
+clb_scuff,4,objective_text,,0x5758ECB7,Order from the ~o~clerk~s~,low
+clb_scuff,5,objective_text,,0xF59790D0,Go to ~o~Peewees~s~,low
+clb_scuff,6,objective_text,,0xB4DF6EA8,Wait for the ~o~others~s~,low
+clb_scuff,7,objective_text,,0xE81214BB,Go ~o~backstage~s~,low
+clb_scuff,8,objective_text,,0xD4B5D51C,Steal Fries,low
+clb_scuff,9,objective_text,,0xB527DD47,Go to ~o~Roxy~s~,low
+clb_scuff,10,objective_text,,0xF7798132,Find ~o~Roxy~s~,low
+clb_scuff,11,objective_text,,0x817CFD2F,Find the Dimez,low
+clb_scuff,12,objective_text,,0x5BB23D17,Follow ~o~Dre'Quan~s~,low
+clb_scuff,13,objective_text,,0x98F80BC9,Go to the ~o~master bedroom~s~,low
+clb_scuff,14,objective_text,,0x9F9A75FF,Go to the ~o~house party~s~,low
+clb_scuff,15,objective_text,,0x67FB3DD3,Follow ~o~Roxy~s~,low
+clb_scuff,16,objective_text,,0xD2F70B9A,Go to the ~o~Dimez~s~ in the parking lot,low
+clb_steal,0,objective_text,,0x5F332A1D,Drive to the ~o~Speedshop~s~,low
+clb_steal,1,objective_text,,0xCD7ECE6A,Steal DWNPLY's ~o~car~s~,low
+clb_steal,2,objective_text,,0x39BE3E57,Return to ~o~Dre'Quan~s~,low
+clb_steal,3,objective_text,,0x9A78006C,Take DWNPLY's ~o~keys~s~,low
+clb_steal,4,objective_text,,0x8536AC40,Approach ~o~DWNPLY~s~,low
+clb_steal,5,objective_text,,0x8FA91E9A,Return to the ~o~parking lot~s~,low
+clb_steal,6,objective_text,,0x93D738F9,Wait for Dre'Quan's distraction,low
+clb_steal,7,objective_text,,0x740B148C,Go to the ~o~Eris store~s~,low
+clb_steal,8,objective_text,,0x8C32F347,Get back in DWNPLY's ~o~car~s~,low
+clb_steal,9,objective_text,,0x0F51735B,Wait for ~o~Dre'Quan~s~,low
+clb_steal,10,objective_text,,0xF77B3D60,Search the parking lot for DWNPLY's car,low
+clb_steal,11,objective_text,,0x644A1F13,Escape with ~o~Dre'Quan~s~,low
+clb_steal,12,objective_text,,0xFCE2AB5E,Greet ~o~DWNPLY~s~,low
+clb_steal,13,objective_text,,0x6A96196B,Hand ~o~DWNPLY~s~ the shoes,low
+clb_steal,14,objective_text,,0xCD03CF40,Follow ~o~Dre'Quan~s~ to the VIP lounge,low
+clb_steal,15,objective_text,,0x7376457F,Find a pair of the DWNPLY sneakers in ~o~the store~s~,low
+clb_steal,16,objective_text,,0xA86F3770,Follow ~o~Dre'Quan~s~ to the store,low
+clb_steal,17,objective_text,,0x0F239BA4,Use Keys,low
+clb_steal,18,objective_text,,0x3419E5A2,Park at the ~o~Speedshop~s~,low
+clb_steal,19,objective_text,,0x74A257EA,Escape with DWNPLY's car,low
+clb_steal,20,objective_text,,0x1F1F93C9,Steal the ~o~DWNPLY sneakers~s~,low
+clb_steal,21,objective_text,,0xF7A877FE,Steal the DWNPLY sneakers,low
+clb_steal,22,objective_text,,0x0B599DDE,Find a pair of the DWNPLY sneakers,low
+clb_tower,0,objective_text,,0xBF7B1C6F,Pick up ~o~Lucia~s~,low
+clb_tower,1,objective_text,,0xE916EA13,Get rid of the vehicle,low
+clb_tower,2,objective_text,,0x38E65875,Escape Venture Apartments,low
+clb_tower,3,objective_text,,0x0462F4DE,Get in a car,low
+clb_tower,4,objective_text,,0x84BCE2F4,Escape the area,low
+clb_tower,5,objective_text,,0x73419AB4,Ask the ~o~San4San~s~ for Raymond,low
+clb_tower,6,objective_text,,0x33E110E0,Park away from ~o~Venture Apartments~s~,low
+clb_tower,7,objective_text,,0xCEFD86B7,Go to ~o~Venture Apartments~s~,low
+clb_tower,8,objective_text,,0x3423854B,Go to the ~o~Jack of Hearts~s~,low
+clb_tower,9,objective_text,,0x927F0760,Escape Venture Apartments with ~o~Jason~s~,low
+clb_tower,10,objective_text,,0xE0780718,Escape Venture Apartments with ~o~Lucia~s~,low
+clb_tower,11,objective_text,,0xD2F5C961,Enter the ~o~apartment~s~,low
+clb_tower,12,objective_text,,0xA08B758F,Pick up ~o~Jason~s~,low
+clb_tower,13,objective_text,,0x3EEA3B9F,Meet with ~o~Boobie~s~,low
+clb_tower,14,objective_text,,0x15F4D5AF,Help ~o~Lucia~s~,low
+clb_tower,15,objective_text,,0x0FB1C388,Pick up ~o~Jason~s~,low
+clb_tower,16,objective_text,,0x537FEFA6,Enter the ~o~elevator~s~,low
+clb_tower,17,objective_text,,0x048B0D9A,Escape Venture Apartments,low
+clb_tower,18,objective_text,,0x95204FA7,Escape Venture Apartments,low
+clb_tower,19,objective_text,,0x08D429D4,Walk to ~o~Venture Apartments~s~,low
+coa_helis,0,objective_text,,0x3FBBA005,Defend the helicopter,low
+coa_helis,1,objective_text,,0x197EC60F,Attach the ~o~winch~s~,low
+coa_helis,2,objective_text,,0x347F0A71,Return to the ~o~cargo~s~,low
+coa_helis,3,objective_text,,0xC2BF3242,Defend the ~o~cargo~s~,low
+coa_helis,4,objective_text,,0xDBC7E25F,Defend yourself,low
+coa_helis,5,objective_text,,0x75CDEE2F,Open the ~o~shutter door~s~,low
+coa_helis,6,objective_text,,0x71B62604,Enter the ~o~tunnel~s~,low
+coa_helis,7,objective_text,,0xF13F345D,Destroy the ~o~controls~s~,low
+coa_helis,8,objective_text,,0x0FC156A4,Protect Kevin from the ~e~RPG operator~s~,low
+coa_helis,9,objective_text,,0x800BBAEF,Defend the cargo,low
+coa_helis,10,objective_text,,0xF6627AC8,Dive off the ~o~bridge~s~,low
+coa_helis,11,objective_text,,0xB1EF2D2E,Grab,low
+coa_helis,12,objective_text,,0xCD74931D,Fly to the ~o~National Coast Guard~s~ base,low
+coa_helis,13,objective_text,,0x9AF2C779,Regroup with the ~o~ORCAs~s~,low
+coa_helis,14,objective_text,,0x27B68118,Use the ~o~controls~s~ to raise the bridge,low
+coa_helis,15,objective_text,,0xE95A5B38,Follow ~o~Vinny~s~,low
+coa_helis,16,objective_text,,0x685DDDD0,Find the seized ~o~cocaine~s~,low
+coa_helis,17,objective_text,,0x6C0E83A5,Enter the ~o~National Coast Guard Offices~s~,low
+coa_helis,18,objective_text,,0xCF4481AB,Exit the ~o~tunnel~s~,low
+coa_helis,19,objective_text,,0x5C9A0F8E,Plant ~o~explosives~s~ on the boat,low
+com_deal_intr,0,objective_text,,0x741EA86F,Investigate,low
+com_deal_intr,1,objective_text,,0x9DD98C26,Plant,low
+com_deal_intr,2,objective_text,,0x3230B84A,Go to the ~o~motel~s~,low
+com_deal_intr,3,objective_text,,0x7E027CFA,Chase Rocky,low
+com_deal_intr,4,objective_text,,0x900456C8,Return to the ~o~lab~s~,low
+com_deal_intr,5,objective_text,,0x44D2B288,Plant the explosives on the ~o~vats~s~,low
+com_deal_intr,6,objective_text,,0xD54724D6,Break into the ~o~lab~s~,low
+com_deal_intr,7,objective_text,,0x1C8A1EEF,Get the key for the lab,low
+com_deal_intr,8,objective_text,,0x26AAA504,Regroup with ~o~Tyrone~s~,low
+com_deal_intr,9,objective_text,,0x3120FD59,Confront ~o~Rocky~s~ with Tyrone,low
+com_deal_intr,10,objective_text,,0x6CC12B1A,Chase ~o~Rocky~s~,low
+com_deal_intr,11,objective_text,,0xAF59D53C,Wait for Tyrone,low
+com_deal_intr,12,objective_text,,0x04136338,Pick up the ~o~key~s~,low
+com_deal_intr,13,objective_text,,0x12F1B174,Find the synthetics lab in the ~o~motel~s~,low
+com_deal_intr,14,objective_text,,0x6C9DE953,Follow Tyrone,low
+com_deal_intr,15,objective_text,,0xCFFC01E9,Return to the ~o~motel~s~,low
+com_deal_intr,16,objective_text,,0x11EF85D4,Get back to ~o~Tyrone~s~,low
+com_deal_intr,17,objective_text,,0xFF2F2DCC,Loot the ~o~clerk~s~,low
+com_deal_intr,18,objective_text,,0x3A2B5BCC,Follow ~o~Tyrone~s~,low
+com_deal_intr,19,objective_text,,0x1965E5D1,Return to Tyrone's ~o~car~s~,low
+com_dlr_miss,0,objective_text,,0xC033F550,Search,medium
+com_dlr_miss,1,objective_text,,0x4CE0554C,Search Charles' ~o~body~s~,medium
+com_dlr_miss,2,objective_text,,0x099FCB5A,Approach ~o~Charles~s~,medium
+com_dlr_miss,3,objective_text,,0x68154308,Go to Charles' ~o~apartment~s~,medium
+com_dlr_miss,4,objective_text,,0x1CF575CF,Search the building for Charles,medium
+com_dlr_miss,5,objective_text,,0x794895C2,Return to the ~o~homeless camp~s~,medium
+com_dlr_miss,6,objective_text,,0xDC3EE2AE,Chase after ~o~Charles~s~,medium
+com_dlr_miss,7,objective_text,,0xBB450EF6,Go to the ~o~camp~s~ in La Perle,medium
+com_dlr_miss,8,objective_text,,0xA4AED5F4,Return to the ~o~apartment complex~s~,medium
+com_dlr_miss,9,objective_text,,0x1EF7F39E,Find out where Charles is,medium
+com_kbos_clean,0,objective_text,,0x9D2A2C1C,Stash the bag in Brian's ~o~lockup~s~,medium
+com_kbos_clean,1,objective_text,,0xDAD11A78,Destroy Donnie's ~o~car~s~,medium
+com_kbos_clean,2,objective_text,,0x52316E3F,Leave Donnie's trailer,medium
+com_kbos_clean,3,objective_text,,0xFD9F846F,Return to Donnie's ~o~car~s~,medium
+com_kbos_clean,4,objective_text,,0x667D10A6,Leave the water to call Brian.,medium
+com_kbos_clean,5,objective_text,,0x71652EAB,Stow the bag in the ~o~trunk~s~ of Donnie's car,medium
+com_kbos_clean,6,objective_text,,0xF8A4BEB1,Defend yourself,medium
+com_kbos_clean,7,objective_text,,0x26AC66A4,Pack Donnie's ~o~belongings~s~,medium
+com_kbos_clean,8,objective_text,,0x421E78CB,Collect Donnie's ~o~bag~s~,medium
+com_kbos_clean,9,objective_text,,0xAEA5A93C,Leave the area,medium
+com_kbos_clean,10,objective_text,,0xCEB5B579,Destroy Donnie's car,medium
+com_kbos_clean,11,objective_text,,0x7F90194E,Leave Key Lento,medium
+com_kbos_clean,12,objective_text,,0x4ECD2B17,Return to Donnie's ~o~trailer~s~,medium
+com_kbos_clean,13,objective_text,,0x83040B8E,Find somewhere discreet to destroy Donnie's car.,medium
+com_kbos_clean,14,objective_text,,0x915D3D91,Find Donnie's bag,medium
+com_kbos_clean,15,objective_text,,0xDA5993AD,Enter Donnie's ~o~trailer~s~,medium
+com_kbos_colat,0,objective_text,,0x8728F63B,Leave when ready,medium
+com_kbos_colat,1,objective_text,,0xC808F27E,Collect the ~o~cash~s~,medium
+com_kbos_colat,2,objective_text,,0xDFBBAE20,Search the ~o~impound~s~ for the Phoenix,medium
+com_kbos_colat,3,objective_text,,0xEC42081D,Return to ~o~Cal~s~,medium
+com_kbos_colat,4,objective_text,,0x5EA18283,Deliver the Phoenix to Brian's ~o~garage~s~,medium
+com_kbos_colat,5,objective_text,,0xE15390EC,~o~Respray~s~ the Phoenix,medium
+com_kbos_colat,6,objective_text,,0xEBA088DD,Lose the cops,medium
+com_kbos_colat,7,objective_text,,0xC04F5AD0,Steal the ~o~Phoenix~s~,medium
+com_kbos_colat,8,objective_text,,0x853A8EEB,Steal the Phoenix from the ~o~impound~s~,medium
+com_kbos_colat,9,objective_text,,0x42E1F2D4,Drive to ~o~Hamlet~s~ with Cal,medium
+com_kbos_colat,10,objective_text,,0x0B90F968,Drive your vehicle carefully to avoid suspicion. The cops can still identify what you look like by your face and clothing.,medium
+com_kbos_colat,11,objective_text,,0xA7821F6A,Buy an outfit at the ~o~gun store~s~,medium
+com_kbos_colat,12,objective_text,,0x8A48F718,Use ~INPUTGROUP_GAME_MENU_RSTICK_ALL~ to navigate to eyewear,medium
+com_kbos_colat,13,objective_text,,0x94003169,Use ~INPUTGROUP_GAME_MENU_RSTICK_ALL~ to navigate to hats,medium
+com_kbos_colat,14,objective_text,,0x203D1176,Leave the area,medium
+com_kbos_colat,15,objective_text,,0xD8D58D5D,Meet back up with ~o~Cal~s~,medium
+com_kbos_colat,16,objective_text,,0xE0DE6909,Get in Cal's ~o~truck~s~,medium
+com_kbos_colat,17,objective_text,,0xE99C7F5C,Wait for ~o~Cal~s~ to get in his truck,medium
+com_kbos_colat,18,objective_text,,0xEADE61D3,~o~Buy~s~ an outfit,medium
+com_kbos_colat,19,objective_text,,0xB365F181,Buy an ~o~outfit~s~,medium
+com_kbos_colat,20,objective_text,,0x06D7858C,Leave the lockup,medium
+com_kbos_colat,21,objective_text,,0x26DC67BB,~o~Repair~s~ the Phoenix,medium
+com_kbos_colat,22,objective_text,,0xCDE607C9,Take the Phoenix to the ~o~Pay 'n' Spray~s~,medium
+com_kbos_colat,23,objective_text,,0xA454C188,Get in the ~o~Phoenix~s~,medium
+com_kbos_colat,24,objective_text,,0xE5C20FF9,Return to the ~o~impound~s~,medium
+com_kbos_colat,25,objective_text,,0x354EF3AF,Drive to the ~o~impound~s~ with Cal,medium
+com_kbos_neighb,0,objective_text,,0x709AB823,Use Wrench,low
+com_kbos_neighb,1,objective_text,,0x63F70711,Return to Mandy's ~o~house~s~,low
+com_kbos_neighb,2,objective_text,,0xFC55432C,Take the tool box to the ~o~kitchen~s~,low
+com_kbos_neighb,3,objective_text,,0xC386364A,Investigate the noise,low
+com_kbos_neighb,4,objective_text,,0x4BB3A71E,Fix the ~o~sink~s~,low
+com_kbos_neighb,5,objective_text,,0xD1E915B9,Use Plunger,low
+com_kbos_neighb,6,objective_text,,0x7ADB9CC7,Pick up the ~o~plunger~s~,low
+com_kbos_neighb,7,objective_text,,0x0FE7099D,Follow ~o~Mandy~s~,low
+com_kbos_plndate,0,launch_variant,COM_KBOS_PLNDATE_PLANE_N_DINNER_DATE,0x3AA96629,Down to Earth,medium
+com_kbos_plndate,1,objective_text,,0x2948306E,Talk,low
+com_kbos_plndate,2,objective_text,,0x2903D878,Fly to the ~o~drop~s~,low
+com_kbos_plndate,3,objective_text,,0xEA727C57,Fly to a ~o~drop~s~,low
+com_kbos_plndate,4,objective_text,,0xB2C5448F,Drop the ~o~narcotics~s~,low
+com_kbos_plndate,5,objective_text,,0xADD26CAF,Return to Brian's ~o~marina~s~,low
+com_kbos_plndate,6,objective_text,,0xF29F98F3,Wait near the ~o~drop~s~,low
+com_kbos_plndate,7,objective_text,,0x106650E2,Fly to ~o~Bobcat Bay~s~,low
+com_kbos_plndate,8,objective_text,,0x65689888,Follow ~o~Brian~s~,low
+com_kbos_plndate,9,objective_text,,0x1C38E932,Wait Until Morning,low
+com_kbos_plndate,10,objective_text,,0x4D9EF90C,Talk,low
+com_kbos_plndate,11,objective_text,,0x2F55711D,Taxi to the ~o~dock~s~,low
+com_kbos_plndate,12,objective_text,,0x2825FD07,Land near the ~o~drop~s~,low
+com_kbos_plndate,13,objective_text,,0x9099214C,Return to ~o~Bobcat Bay~s~,low
+com_kbos_plndate,14,objective_text,,0xA37F71B9,Pick up the ~o~cocaine~s~,low
+com_kbos_plndate,15,objective_text,,0xD0BCA1CF,Get back to your ~o~house~s~,low
+com_kbos_plndate,16,objective_text,,0x0E3299A2,Wait for ~o~Lucia~s~,low
+com_kbos_plndate,17,objective_text,,0xB5A80D90,Go to the ~o~plane~s~,low
+com_kbos_plndate,18,objective_text,,0x67511651,Talk,low
+com_kbos_plndate,19,objective_text,,0xD29D6A2C,Fly alongside the ~o~boat~s~,low
+com_kbos_plndate,20,objective_text,,0x7C82B237,Clean the boat with the ~o~pressure washer~s~,low
+com_kbos_plndate,21,objective_text,,0x2FD0266B,Return to ~o~Brian~s~,low
+com_kbos_plndate,22,objective_text,,0x86097E94,Go Home,low
+com_kbos_plndate,23,objective_text,,0xB54AF29E,Return to ~o~Lucia~s~,low
+com_kbos_plndate,24,objective_text,,0xA60312F1,Enter your ~o~house~s~,low
+com_kbos_plndate,25,objective_text,,0xB15AFA8A,Escape with Lucia,low
+com_kbos_plndate,26,objective_text,,0x1C01829B,Go to ~o~Cal~s~,low
+com_kbos_plndate,27,objective_text,,0x21849331,Hide Bag,low
+com_kbos_plndate,28,objective_text,,0xDA705F11,Support ~o~Lucia~s~,low
+com_kbos_plndate,29,objective_text,,0x79EC535C,Land near the ~o~dock~s~,low
+com_kbos_plndate,30,objective_text,,0xA2F4574E,Search for the boat around ~o~Bobcat Bay~s~,low
+com_kbos_plndate,31,objective_text,,0x968B6F56,Get in the ~o~plane~s~,low
+com_kbos_plndate,32,objective_text,,0x2A027F30,Return to the ~o~plane~s~,low
+com_kbos_plndate,33,objective_text,,0xDEDD73E2,Return to your ~o~house~s~,low
+com_kbos_plndate,34,objective_text,,0x5FF7F7BE,Hide the narcotics in the ~o~shed~s~,low
+com_kbos_plndate,35,objective_text,,0x1670D396,Land near the ~o~boat~s~,low
+com_kbos_plndate,36,objective_text,,0x5F4B1B95,Clean the ~o~boat~s~,low
+com_kbos_radr,0,objective_text,,0x0121502E,Wait Until Morning,medium
+com_kbos_radr,1,objective_text,,0x9A458967,Take out ~e~Arnold~s~,medium
+com_kbos_radr,2,objective_text,,0x318EAF5C,Chase ~o~Arnold~s~,medium
+com_kbos_radr,3,objective_text,,0x8428FB40,Drive to the ~o~liquor store~s~,medium
+com_kbos_radr,4,objective_text,,0xCDB62EFF,Lose the cops,medium
+com_kbos_radr,5,objective_text,,0x441DDFD6,Choose what to do with ~o~Arnold~s~,medium
+com_kbos_radr,6,objective_text,,0x1823AB86,Investigate Arnold's ~o~truck~s~,medium
+com_kbos_radr,7,objective_text,,0xD8047EED,Drive to the ~o~radar station~s~,medium
+com_kbos_radr,8,objective_text,,0x902B9AEE,Find ~o~Arnold~s~,medium
+com_kbos_radr,9,objective_text,,0xD469F8D8,Get in Brian's ~o~truck~s~,medium
+com_kbos_radr,10,objective_text,,0xCB3D4FD0,Follow ~o~Brian~s~,medium
+com_kbos_shop,0,objective_text,,0xBBAE8209,Grab,medium
+com_kbos_shop,1,objective_text,,0x7B3BE444,Leave the lockup,medium
+com_kbos_shop,2,objective_text,,0x074C6A5A,Enter the ~o~lab~s~,medium
+com_kbos_shop,3,objective_text,,0x5142221F,Collect Brian's rent,medium
+com_kbos_shop,4,objective_text,,0xB3696CCF,Drop or stow a bag in your ~b~personal vehicle ~BLIP_STYLE_PERSONAL_VEHICLE~~b~ to collect the acid.,medium
+com_kbos_shop,5,objective_text,,0xD7298CAF,Examine,medium
+com_kbos_shop,6,objective_text,,0xC6B5DAFA,Find Brian's rent,medium
+com_kbos_shop,7,objective_text,,0x41361CE6,Talk to the ~o~clerk~s~,medium
+com_kbos_shop,8,objective_text,,0xDD85057A,Remove the bag of acid from the ~o~trunk~s~,medium
+com_kbos_shop,9,objective_text,,0x4FDD0D1C,Find the acid,medium
+com_kbos_shop,10,objective_text,,0xF27D3921,~o~Call~s~ Brian,medium
+com_kbos_shop,11,objective_text,,0x15646DA8,Use ~INPUT_PHONE~ to open the phone and call Brian.,medium
+com_kbos_shop,12,objective_text,,0xABFAE794,~b~Focus ~INPUT_SPECIAL_ABILITY~~b~ to find important objects.,medium
+com_kbos_shop,13,objective_text,,0x65C5A5D3,Use,medium
+com_kbos_shop,14,objective_text,,0x4F162DFC,Collect the ~o~bag~s~ of acid,medium
+com_kbos_shop,15,objective_text,,0xEF06B389,Collect the ~o~acid~s~,medium
+com_kbos_shop,16,objective_text,,0x50E943F0,Return to the ~o~shop~s~,medium
+com_kbos_shop,17,objective_text,,0x1B8F65C4,Enter the ~o~shop~s~,medium
+csc_dig_data,0,objective_text,,0xC4053713,Talk,low
+csc_dig_data,1,objective_text,,0x88B51D0A,Go to ~o~Abe~s~,low
+csc_dig_data,2,objective_text,,0x4BC264EC,Go to ~o~Sandy~s~,low
+csc_drt_cnvy,0,objective_text,,0x57E5CA6D,Pick up the ~o~bomb~s~,low
+csc_drt_cnvy,1,objective_text,,0x9A331442,Detonate the ~o~bomb~s~,low
+csc_drt_cnvy,2,objective_text,,0xC09A9C23,Step back from the ~o~bomb~s~,low
+csc_drt_cnvy,3,objective_text,,0x9C2DA043,Go to the ~o~crash site~s~,low
+csc_drt_cnvy,4,objective_text,,0x6A20208B,Handle the ~o~security guard~s~,low
+csc_drt_cnvy,5,objective_text,,0x25E7688A,Plant a bomb on the ~o~rear doors~s~,low
+csc_drt_cnvy,6,objective_text,,0x498A1579,Pick up the ~o~bag~s~,low
+csc_drt_cnvy,7,objective_text,,0x329B7B56,Wait for ~o~Billy~s~,low
+csc_drt_cnvy,8,objective_text,,0xE036E106,Follow ~o~Billy~s~,low
+csc_drt_cnvy,9,objective_text,,0x266EDB2A,Get on the ~o~dirt bike~s~,low
+csc_drt_cnvy,10,objective_text,,0x3CF749D5,Regroup with ~o~Billy~s~,low
+csc_drt_cnvy,11,objective_text,,0xB23911A1,Stop the ~o~armored van~s~,low
+csc_drt_cnvy,12,objective_text,,0x17470DB9,Wait with ~o~Billy~s~,low
+csc_drt_final,0,objective_text,,0x7E91F07A,Escape from the ~o~factory~s~,medium
+csc_drt_final,1,objective_text,,0xF5566E2F,Go to ~o~Lucia~s~,medium
+csc_drt_final,2,objective_text,,0xF060B069,Return to ~o~Billy~s~,medium
+csc_drt_final,3,objective_text,,0xF5027A4A,Take out the ~o~staff member~s~,medium
+csc_drt_final,4,objective_text,,0xA00B1E98,Go to the ~o~sugar factory~s~,medium
+csc_drt_final,5,objective_text,,0x732B02B4,Return to the ~o~raceway track~s~,medium
+csc_drt_final,6,objective_text,,0x555416E8,Drive onto the ~o~raceway track~s~,medium
+csc_drt_final,7,objective_text,,0xA64D475D,Follow ~o~Billy~s~,medium
+csc_drt_final,8,objective_text,,0x382C917E,Get in the ~o~car~s~,medium
+csc_drt_final,9,objective_text,,0x2892F147,Get on the ~o~dirt bike~s~,medium
+csc_drt_final,10,objective_text,,0x15E963D8,Lose the ~e~Final Chapter~s~ bikers,medium
+csc_drt_final,11,objective_text,,0x1BEB51CD,Escape from the ~o~building~s~,medium
+csc_drt_final,12,objective_text,,0x57083DA6,Find ~o~Lucia~s~,medium
+csc_drt_final,13,objective_text,,0xB7090DD7,Protect ~o~Billy~s~,medium
+csc_drt_final,14,objective_text,,0xD43695E4,Loot the ~o~safe~s~,medium
+csc_drt_final,15,objective_text,,0xE2A2E796,Go to the ~o~raceway~s~,medium
+csc_eco_moint,0,objective_text,,0x1C0C4872,Talk,low
+csc_eco_moint,1,objective_text,,0x59163E36,Go to ~o~Steve~s~,low
+csc_eco_moint,2,objective_text,,0x4773D423,Stay with the ~o~Christmas tree~s~,low
+csc_eco_moint,3,objective_text,,0x9D056ACF,Climb the tower and retract the ~o~drill~s~,low
+csc_eco_moint,4,objective_text,,0x9492DC8D,Find and turn the ~o~valve~s~,low
+csc_eco_moint,5,objective_text,,0x2C4788B8,Set off the ~o~alarm~s~,low
+csc_eco_moint,6,objective_text,,0x49A128A0,Find an alarm in the ~o~area~s~,low
+csc_eco_moint,7,objective_text,,0xD17A14EA,Talk to the ~o~guard~s~,low
+csc_eco_moint,8,objective_text,,0xE576F332,~b~Focus ~INPUT_SPECIAL_ABILITY~~b~ to find the alarms.,low
+csc_eco_moint,9,objective_text,,0x68D5D96C,Escape the ~o~fracking site~s~,low
+csc_eco_moint,10,objective_text,,0x28912F3C,Return to ~o~Tyler~s~,low
+csc_eco_moint,11,objective_text,,0xA08BF54A,Wait for Tyler and Steve,low
+csc_eco_moint,12,objective_text,,0x12559F2C,Wait for the workers to leave,low
+csc_eco_moint,13,objective_text,,0x6E9A7711,Go to ~o~Tyler~s~,low
+csc_eco_moint,14,objective_text,,0xF5313164,Follow ~o~Tyler~s~,low
+csc_eco_moint,15,objective_text,,0xA9E25128,Enter the ~o~fracking site~s~,low
+csc_eco_moint,16,objective_text,,0x0809615C,Go to the ~o~fracking site~s~,low
+csc_eco_moint,17,objective_text,,0x5CB38D24,Deal with the ~o~guard~s~,low
+csc_eco_moint,18,objective_text,,0x859F5B3E,Get in the ~o~truck~s~,low
+csc_eco_monk,0,objective_text,,0x2A79E376,Pick up the ~o~chimp cage~s~,low
+csc_eco_monk,1,objective_text,,0xF16AF672,Return to ~o~Noah~s~,low
+csc_eco_monk,2,objective_text,,0xA45B5E01,Photograph the ~o~chimps~s~,low
+csc_eco_monk,3,objective_text,,0x719BD81C,Photograph the ~o~monkeys~s~,low
+csc_eco_monk,4,objective_text,,0x1103140E,Subdue the ~e~guard~s~,low
+csc_eco_monk,5,objective_text,,0x57382F28,Subdue the ~o~guard~s~,low
+csc_eco_monk,6,objective_text,,0x36C400F6,Get in the ~o~forklift~s~,low
+csc_eco_monk,7,objective_text,,0xCCB519AD,Protect ~o~Noah~s~,low
+csc_eco_monk,8,objective_text,,0xD9E553AB,Approach the ~o~enclosure~s~,low
+csc_eco_monk,9,objective_text,,0x7F29BFF1,Follow ~o~Noah~s~,low
+csc_eco_monk,10,objective_text,,0x427792D2,Get back in the ~o~boat~s~,low
+csc_mlm_initi,0,objective_text,,0x1605BD77,Get Changed,low
+csc_mlm_initi,1,objective_text,,0x610AED09,Return to ~o~Andy~s~,low
+csc_mlm_initi,2,objective_text,,0x28216A31,Follow the ~o~tender~s~,low
+csc_mlm_initi,3,objective_text,,0x956DB223,Enter the ~o~mansion~s~,low
+csc_mlm_initi,4,objective_text,,0x8FC54427,Wait for ~o~Andy~s~,low
+csc_mlm_initi,5,objective_text,,0x22CF9C38,Subdue the ~o~Cellerica members~s~,low
+csc_mlm_initi,6,objective_text,,0xFE771B8C,Follow ~o~Andy~s~,low
+csc_mlm_initi,7,objective_text,,0xBF5AD2D6,Sit on the ~o~sofa~s~,low
+csc_mlm_initi,8,objective_text,,0x8B12D8A1,Go to Cecilia's ~o~mansion~s~,low
+csc_mlm_initi,9,objective_text,,0x0012A7D9,Drive to Cecilia's ~o~mansion~s~,low
+csc_mlm_initi,10,objective_text,,0xE7BC54F0,Get in the ~o~caddy~s~,low
+csc_mlm_initi,11,objective_text,,0x3DE186D2,Get changed in the ~o~changing room~s~,low
+csc_mom_flip,0,objective_text,,0x2122B078,Talk,medium
+csc_mom_flip,1,objective_text,,0xCE2D3462,Find the source of the noises,medium
+csc_mom_flip,2,objective_text,,0x05347862,Smash up the gang member's ~o~property~s~,medium
+csc_mom_flip,3,objective_text,,0xDFA9E865,Press ~INPUT_ATTACK~ to throw the junk into the ~o~dumpster~s~,medium
+csc_mom_flip,4,objective_text,,0xD3EFA84A,Grab the ~o~mattress~s~,medium
+csc_mom_flip,5,objective_text,,0xD377020A,Get in Mia's ~o~car~s~,medium
+csc_mom_flip,6,objective_text,,0x433E1C8A,Grab,medium
+csc_mom_flip,7,objective_text,,0x0D3D28DB,Save ~o~Mia~s~,medium
+csc_mom_flip,8,objective_text,,0x5C38789D,Get in the ~o~excavator~s~,medium
+csc_mom_flip,9,objective_text,,0xA98D66E1,Drive to the ~o~house~s~,medium
+csc_mom_flip,10,objective_text,,0xA0899AC4,Throw the junk at the ~o~house~s~,medium
+csc_mom_flip,11,objective_text,,0x8225AB6E,Examine,medium
+csc_mom_flip,12,objective_text,,0x761A2554,Drive to Mia's ~o~office~s~,medium
+csc_mom_flip,13,objective_text,,0xFB517F13,Explore the ~o~house~s~,medium
+csc_mom_flip,14,objective_text,,0x90DFB351,Help ~o~Mia~s~,medium
+csc_mom_flip,15,objective_text,,0x12FDB318,Clear the ~o~junk~s~ from the front lawn,medium
+csc_mom_flip,16,objective_text,,0x7C29B9F3,Follow ~o~Mia~s~,medium
+csc_mom_flip,17,objective_text,,0xEF69459D,Wait for ~o~Mia~s~,medium
+csc_mom_msevn,0,objective_text,,0xB6A09A69,Go ~o~outside~s~,medium
+csc_mom_msevn,1,objective_text,,0x12312D12,Take out ~e~Viper~s~,medium
+csc_mom_msevn,2,objective_text,,0x1807FD2C,Find ~o~Viper~s~,medium
+csc_mom_msevn,3,objective_text,,0x518E4523,Get back to ~o~Mia~s~,medium
+csc_mom_msevn,4,objective_text,,0xD01D7E05,Protect ~o~Mia~s~,medium
+csc_mom_msevn,5,objective_text,,0xBC944914,Drive to the ~o~property~s~,medium
+csc_mom_msevn,6,objective_text,,0x8AC96628,Search the ~o~building~s~ for Mia,medium
+csc_mom_msevn,7,objective_text,,0x4EEBE639,Follow the ~o~car~s~,medium
+csc_mom_msevn,8,objective_text,,0x35752E7C,Get in the ~o~car~s~,medium
+csc_mom_msevn,9,objective_text,,0x8C658D80,Follow ~o~Mia~s~,medium
+csc_mom_msevn,10,objective_text,,0x416B52C0,Drive to the next ~o~property~s~,medium
+csc_mom_msevn,11,objective_text,,0xD50AEFA8,Find ~o~Mia~s~,medium
+csc_mom_msevn,12,objective_text,,0x39A077C7,Go to the ~o~house~s~,medium
+csc_mom_msevn,13,objective_text,,0xF60542F4,Find Mia,medium
+csc_srs_bybst,0,objective_text,,0x300C8269,Wait for ~o~Yago~s~,low
+csc_srs_bybst,1,objective_text,,0x9BD91845,Follow ~o~Yago~s~,low
+csc_srs_bybst,2,objective_text,,0xC5DF066B,Park in the ~o~space~s~,low
+csc_srs_bybst,3,objective_text,,0x2A6D2C8A,Leave Yago,low
+csc_srs_bybst,4,objective_text,,0xC3AB3F76,Meet Yago at the ~o~shipyard~s~,low
+csc_srs_bybst,5,objective_text,,0xE0C2BF2B,Go to ~o~Yago~s~,low
+csc_srs_bybst,6,objective_text,,0x2A39B17C,Follow ~o~Manuel~s~ to the deal,low
+csc_srs_bybst,7,objective_text,,0x30553560,Get in the ~o~car~s~,low
+csc_srs_bybst,8,objective_text,,0x0CC88BFD,Get back in the ~o~car~s~,low
+csc_srs_bybst,9,objective_text,,0xF5924B92,Drive to the ~o~deal~s~,low
+csc_srs_bybst,10,objective_text,,0x4288C185,Pick up the ~o~bag~s~,low
+csc_srs_ropes,0,objective_text,,0xEB7BEC50,Follow ~o~Yago~s~,low
+csc_srs_ropes,1,objective_text,,0x2543D12F,Drive to the ~o~race crew~s~,low
+csc_srs_ropes,2,objective_text,,0x05892165,Help Yago with additional ~o~modifications~s~,low
+csc_srs_ropes,3,objective_text,,0x1735243D,Apply the ~o~pro build~s~,low
+csc_srs_ropes,4,objective_text,,0xDD483064,Apply a base ~o~paint coat~s~,low
+csc_srs_ropes,5,objective_text,,0x0C00C3FF,Drive to the ~o~meetup~s~,low
+csc_srs_ropes,6,objective_text,,0xA4AB0DD0,Apply the ~o~nitrous boost~s~ mod,low
+csc_srs_ropes,7,objective_text,,0xE7EAD5BB,Drive to the ~o~mod shop~s~,low
+csc_srs_ropes,8,objective_text,,0x29895487,Get in Yago's ~o~car~s~,low
+csc_stu_fstnt,0,objective_text,,0xFFE1995D,Return to the ~o~AudaCity engineer~s~,low
+csc_stu_fstnt,1,objective_text,,0x9948CB2D,Go to the ~o~next trial~s~,low
+csc_stu_fstnt,2,objective_text,,0x90D19534,Get as much air time as possible,low
+csc_stu_fstnt,3,objective_text,,0x4F0B002F,Complete the ~o~leap of faith~s~,low
+csc_stu_fstnt,4,objective_text,,0xD2AC20C9,Return to the ~o~test area~s~,low
+csc_stu_fstnt,5,objective_text,,0x8C952CC4,Go to the ~o~AudaCity engineer~s~,low
+csc_stu_fstnt,6,objective_text,,0x50E0CC81,Follow the ~o~AudaCity engineer~s~,low
+csc_trh_plane,0,objective_text,,0x7CD8BE42,Reach the ~o~exit~s~,low
+csc_trh_plane,1,objective_text,,0xAB217659,Swim to the surface,low
+csc_trh_plane,2,objective_text,,0xA3FC501E,Recover the ~o~crates~s~,low
+csc_trh_plane,3,objective_text,,0x021C606D,Enter ~o~cargo bay D~s~,low
+csc_trh_plane,4,objective_text,,0x13B34071,Change into the ~o~scuba gear~s~,low
+csc_trh_plane,5,objective_text,,0xD1147A78,Pilot the ~o~boat~s~,low
+csc_trh_plane,6,objective_text,,0x92E66AEE,Open the ~o~door~s~,low
+csc_trh_plane,7,objective_text,,0xA45846A6,Search the ~o~sea floor~s~ for the plane,low
+csc_trh_plane,8,objective_text,,0x4165F48F,Return to the ~o~cargo ship~s~,low
+csc_trh_plane,9,objective_text,,0x3B7EF8D1,Board the ~o~cargo ship~s~,low
+csc_trh_plane,10,objective_text,,0x0CC39689,Get back on the ~o~boat~s~,low
+csc_trh_plane,11,objective_text,,0xBF493C89,Go to ~o~Gambit Bay~s~,low
+csc_trh_plane,12,objective_text,,0xB399854B,Use the metal detector to find the plane.,low
+csc_trh_plane,13,objective_text,,0xD860D14F,Find a way into ~o~cargo bay D~s~,low
+csc_trh_plane,14,objective_text,,0x24BE6379,Go to the ~o~diver~s~,low
+csc_trh_plane,15,objective_text,,0x840F6B2E,Return to the ~o~plane~s~,low
+csc_trh_plane,16,objective_text,,0x250ADD4B,Find the cargo ship,low
+csc_trh_plane,17,objective_text,,0x07BAB3CD,Rescue ~o~Kenton~s~,low
+csc_trh_plane,18,objective_text,,0x897C87AE,Go to ~o~Kenton~s~,low
+css_farmcw,0,objective_text,,0x2F60DA4C,Get out of the crop duster,low
+css_farmcw,1,objective_text,,0x34009E2A,Get in the ~o~crop duster~s~,low
+css_farmcw,2,objective_text,,0x3AF05AA6,Speak to ~o~Kyle~s~,low
+css_farmcw,3,objective_text,,0xC79145B8,Land the crop duster on the ~o~runway~s~,low
+css_farmcw,4,objective_text,,0x1C3B0596,Crop dust over ~o~Kyle~s~,low
+css_miscv,0,objective_text,,0x8366B861,Return to ~o~Lucia~s~,low
+css_miscv,1,objective_text,,0xE4FD6EF4,Return to the ~o~mine~s~,low
+css_miscv,2,objective_text,,0x6C15F291,Go to the ~o~mine~s~,low
+css_miscv,3,objective_text,,0xF428F14A,Help ~o~Jason~s~,low
+css_miscv,4,objective_text,,0x49AABF42,Kill Alvan,low
+css_miscv,5,objective_text,,0xC88E0D18,Find Alvan,low
+css_miscv,6,objective_text,,0xBB108502,Find ~o~Jason~s~,low
+css_miscv,7,objective_text,,0xCFF3595E,Find Lucia,low
+css_miscv,8,objective_text,,0x73F89739,Find Jason,low
+css_miscv,9,objective_text,,0x86AF45B0,Return to ~o~Jason~s~,low
+css_miscv,10,objective_text,,0xF4781BCA,Help ~o~Lucia~s~,low
+css_miscv,11,objective_text,,0x0365AFEA,Find ~o~Lucia~s~,low
+css_miscv,12,objective_text,,0xEBD265D3,Get Back Here,low
+css_mmghh,0,objective_text,,0x4E3F39A6,Return to ~o~Kirk~s~,low
+css_mmghh,1,objective_text,,0xC2CD0DD1,Find ~o~Kirk~s~,low
+css_mmghh,2,objective_text,,0x72E311EC,Find more flies to eat,low
+css_mmghh,3,objective_text,,0x2ECA599E,Find flies to eat,low
+css_mmghh,4,objective_text,,0x7A2651D2,Pick up ~o~Mr. Mangrove~s~,low
+css_mmghh,5,objective_text,,0xD5DB50DF,Search the ~o~area~s~ for Mr. Mangrove,low
+css_mmgmp,0,objective_text,,0xC3E68A68,Return to the ~o~truck~s~,low
+css_mmgmp,1,objective_text,,0x826EB578,Inspect the ~o~tree~s~,low
+css_mmgmp,2,objective_text,,0xCD1D2B38,Grab the ~o~stick~s~,low
+css_mmgmp,3,objective_text,,0xB26DD3E0,Search the ~o~area~s~ for Mr. Mangrove,low
+css_mmgmp,4,objective_text,,0x1BC845D2,Return to ~o~Kirk~s~,low
+css_mmgmp,5,objective_text,,0x83B69690,Investigate the ~o~sound~s~,low
+css_mmgmp,6,objective_text,,0xF26321E8,Chase ~o~Mr. Mangrove~s~,low
+css_mmgmp,7,objective_text,,0x6F8780A9,Return to the ~o~area~s~,low
+css_mmgmp,8,objective_text,,0x2AA760DC,Follow the ~o~drone~s~,low
+css_mmgmp,9,objective_text,,0x55EF8385,Hit the ~o~truck~s~,low
+css_skymr,0,objective_text,,0xACB2C031,Leave,low
+css_skymr,1,objective_text,,0xA8E13A40,Search for a way down with ~o~Dr. Merle~s~,low
+css_skymr,2,objective_text,,0xD7957A2B,Hide nearby,low
+css_skymr,3,objective_text,,0x54679A2D,Wait for Dr. Merle to enter the ~o~van~s~,low
+css_skymr,4,objective_text,,0x3C2AC053,Get in the ~o~van~s~ with Dr. Merle,low
+css_skymr,5,objective_text,,0xB2B7DEBF,Enter the ~o~facility~s~ with Dr. Merle,low
+css_skymr,6,objective_text,,0x0F7F44A4,Follow ~o~Dr. Merle~s~,low
+css_skymr,7,objective_text,,0xCFAC1D01,Enter the facility with ~o~Dr. Merle~s~,low
+css_skymr,8,objective_text,,0x114CF11A,Keep a lookout for ~o~Dr. Merle~s~,low
+css_skymr,9,objective_text,,0x88B43131,Park along the ~o~coast~s~ near the facility,low
+css_skymr,10,objective_text,,0x140B3520,Go to ~o~Catalan Key~s~,low
+css_skymr,11,objective_text,,0xDC2DA755,Follow Dr. Merle's directions,low
+css_skymr,12,objective_text,,0x3B925139,Wait for ~o~Dr. Merle~s~,low
+css_skymr,13,objective_text,,0xD799679B,Find the ~o~tracker~s~,low
+css_skymr,14,objective_text,,0xFB1339A7,Leave the ~o~sewage treatment plant~s~,low
+css_skymr,15,objective_text,,0xCC0357F6,Go to the ~o~sewage treatment plant~s~,low
+css_skymr,16,objective_text,,0x684F11FC,Go to ~o~Gloriana Key~s~,low
+css_skymr,17,objective_text,,0xBF9BB99F,Regroup with ~o~Dr. Merle~s~,low
+cti_pil_rd_sh,0,objective_text,,0xE4E73F7A,Pick up the ~o~bag~s~,medium
+cti_pil_rd_sh,1,objective_text,,0xEFD6DA47,Return to the ~o~dock~s~,medium
+cti_pil_rd_sh,2,objective_text,,0x6B984E35,Examine the ~o~package~s~,medium
+cti_pil_rd_sh,3,objective_text,,0x6E861E35,Deliver the cocaine to Donnie's ~o~trailer~s~,medium
+cti_pil_rd_sh,4,objective_text,,0x9D8C2200,Pick up the ~o~cocaine~s~,medium
+cti_pil_rd_sh,5,objective_text,,0x7469C31E,Search the ~o~area~s~ for the package,medium
+cti_pil_rd_sh,6,objective_text,,0x420C00FE,Drop or stow a stash bag in your ~b~personal vehicle ~BLIP_STYLE_PERSONAL_VEHICLE~~b~ to collect the cocaine.,medium
+cti_pil_rd_sh,7,objective_text,,0x6BEA7690,Return to the ~o~shack~s~,medium
+cti_pil_rd_sh,8,objective_text,,0x777F3884,Search the ~o~shack~s~ for the cocaine,medium
+ft_amuco,0,launch_variant,FT_AMUCO_FIRST_INTERACTION,0x5CB7DB5C,Gear Up,medium
+ft_amuco,1,launch_variant,FT_AMUCO_SECOND_INTERACTION,0xAB5B5242,Gear Up,medium
+ft_kmodshp,0,launch_variant,FT_KMODSHP_FIRST,0xD244CB70,Just a Scratch,medium
+ft_kmodshp,1,launch_variant,FT_KMODSHP_SECOND,0xE48C934A,Just a Scratch,medium
+ft_kmodshp,2,objective_text,,0xB46AAD03,Leave when ready,low
+ft_kmodshp,3,objective_text,,0x2EA2505B,Get in the ~o~Ganado~s~,low
+ft_kmodshp,4,objective_text,,0x0DFDF071,Take the Ganado to the ~o~mod shop~s~,low
+ft_kmodshp,5,objective_text,,0xCED6DF5E,Enter the ~o~mod shop~s~,low
+ft_kmodshp,6,objective_text,,0xCD9BDBF0,Call Joey from your ~b~Contacts~b~ ~BLIP_APP_CONTACTS~ if the Ganado needs to be repaired or delivered.,low
+ft_kmodshp,7,objective_text,,0x3A2584B4,~o~Respray~s~ the Ganado,low
+ft_kmodshp,8,objective_text,,0xF30C03F6,Restore the ~o~engine~s~,low
+ft_up_mmrent,0,launch_variant,FT_UP_MMRENT_MANAGER_CONFRONTED,0x7D0390A1,Behind on Payments,medium
+ft_up_mmrent,1,launch_variant,FT_UP_MMRENT_MANAGER_INITIAL,0xCC9C15C2,Behind on Payments,medium
+ft_up_mmrent,2,launch_variant,FT_UP_MMRENT_MANAGER_LATE_COPS,0x5C0B9CE8,Behind on Payments,medium
+ft_up_mmrent,3,launch_variant,FT_UP_MMRENT_MANAGER_LATE_NO_COPS,0xD87E30F8,Behind on Payments,medium
+ft_up_mmrent,4,objective_text,,0xC210C479,Get in your ~o~vehicle~s~,low
+ft_up_mmrent,5,objective_text,,0xBC6E5E31,Go to your ~o~car~s~,low
+ft_up_mmrent,6,objective_text,,0xAA2A1581,Buy Lucia a ~o~coffee~s~,low
+ft_up_mmrent,7,objective_text,,0x593908E5,Go to the ~o~motel kitchen~s~ with Lucia,low
+int_air,0,objective_text,,0x37376E45,Rescue ~o~Lori~s~,medium
+int_air,1,objective_text,,0xDD2BDA2F,Get to ~o~Lori~s~ with Brian,medium
+int_air,2,objective_text,,0xC9DC0808,Escape with ~o~Brian~s~,medium
+int_air,3,objective_text,,0x2D786E49,Follow ~o~Brian~s~,medium
+int_air,4,objective_text,,0x12339064,Lose the cops,medium
+int_air,5,objective_text,,0xB901EC25,Go to the ~o~Kingfishers camp~s~,medium
+int_air,6,objective_text,,0x2C78829B,Rescue ~o~Lori~s~,medium
+int_air,7,objective_text,,0x4621EEC3,Get into the ~o~helicopter~s~,medium
+int_air,8,objective_text,,0x3DA49924,Destroy the ~e~truck~s~,medium
+int_air,9,objective_text,,0x1248CB4A,Hold off the ~e~Kingfishers~s~,medium
+int_air,10,objective_text,,0x6C112D18,Park near the ~o~trailer~s~,medium
+int_air,11,objective_text,,0x1AB6C733,Get in Brian's ~o~truck~s~,medium
+int_bank,0,objective_text,,0x2300AD41,Enter the ~o~bank~s~,medium
+int_bank,1,objective_text,,0x4E740D92,Return to the ~o~bank~s~,medium
+int_bank,2,objective_text,,0xF35DABD4,Speak to the ~o~manager~s~,medium
+int_bank,3,objective_text,,0x63DA49FF,Follow the ~o~manager~s~,medium
+int_chase,0,objective_text,,0x636ED040,Drive to Cal's ~o~house~s~,low
+int_chase,1,objective_text,,0x7A382013,Get in the ~o~sea plane~s~,low
+int_chase,2,objective_text,,0x051D085D,Collect the ~o~package~s~,low
+int_chase,3,objective_text,,0x7B6898C1,Enter your ~COLOR_PERSONAL~house~s~,low
+int_chase,4,objective_text,,0x9C35D8E7,Land near the ~o~docks~s~,low
+int_chase,5,objective_text,,0x6EF6C8CB,Find a way into the ~o~shack~s~,low
+int_chase,6,objective_text,,0x5B16B539,Wait for ~o~Donnie~s~,low
+int_chase,7,objective_text,,0xFB73E143,Untie ~o~Donnie~s~,low
+int_chase,8,objective_text,,0x7601154B,Follow the ~o~plane~s~,low
+int_chase,9,objective_text,,0x0D5EF5DB,View any optional objectives on the ~b~map ~INPUT_MAP~~b~,low
+int_chase,10,objective_text,,0x19E975CF,Drive to your ~o~house~s~,low
+int_chase,11,objective_text,,0x5F904DED,Search the ~o~camp~s~ for Donnie,low
+int_chase,12,objective_text,,0x71FF72EA,View any optional objectives on the ~b~map~b~ via the Pause menu ~INPUT_FRONTEND_PAUSE~,low
+int_chase,13,objective_text,,0x1BA316DF,Use ~INPUTGROUP_SNIPER_ZOOM_SECONDARY~ to zoom in and out and get a better view.,low
+int_chase,14,objective_text,,0x10D3A6CC,Get in your ~COLOR_PERSONAL~car~s~,low
+int_chase,15,objective_text,,0x4F5B3A9A,Take the plane to Brian's ~o~marina~s~,low
+int_chase,16,objective_text,,0x554A5ACC,Head for the ~o~plane~s~,low
+int_chase,17,objective_text,,0x4B606774,Wait for ~o~Cal~s~,low
+int_chase,18,objective_text,,0xFCCEE724,Escape the ~o~camp~s~,low
+int_chase,19,objective_text,,0x1DB0E77D,Save ~o~Donnie~s~,low
+int_chase,20,objective_text,,0xDB00676C,Search near the ~o~turbine~s~,low
+int_chase,21,objective_text,,0x229F170B,Drive the ~o~boat~s~,low
+int_chase,22,objective_text,,0xEEC3BF8E,Fly back to Brian's ~o~marina~s~,low
+int_chase,23,objective_text,,0x06559FDA,Catch up to the ~o~plane~s~,low
+int_chase,24,objective_text,,0x1507B7B3,Collect the ~o~packages~s~,low
+int_plnsh,0,objective_text,,0xBD5EB43A,Wait Until Afternoon,medium
+int_plnsh,1,objective_text,,0xD003FC4F,Follow ~o~Donnie~s~,medium
+int_plnsh,2,objective_text,,0x17EA4617,Land at the ~o~airstrip~s~,medium
+int_plnsh,3,objective_text,,0xC4F3FC5C,Fly to the ~o~intercept point~s~,medium
+int_plnsh,4,objective_text,,0x34B4A602,Taxi the plane into the ~o~water~s~,medium
+int_plnsh,5,objective_text,,0xC7F96680,Meet ~o~Donnie~s~,medium
+int_plnsh,6,objective_text,,0xD7C580B2,Get in the ~o~plane~s~,medium
+int_plnsh,7,objective_text,,0x53BC62FC,Hold off the ~e~Final Chapter~s~,medium
+int_plnsh,8,objective_text,,0x6199F898,Defend the plane,medium
+int_plnsh,9,objective_text,,0xA2A3B6D0,Taxi the plane into ~o~position~s~,medium
+int_plnsh,10,objective_text,,0xE8CDB33E,Escape with ~o~Donnie~s~,medium
+int_plnsh,11,objective_text,,0x9B9A737A,Return to the ~o~plane~s~,medium
+int_plnsh,12,objective_text,,0xFFC10775,Rescue ~o~Donnie~s~ again,medium
+int_plnsh,13,objective_text,,0x9DA16F19,Find ~o~Donnie~s~,medium
+int_plnsh,14,objective_text,,0x9C06754C,Fly to the next ~o~airstrip~s~,medium
+int_plnsh,15,objective_text,,0x7B07175C,Return to the ~o~airstrip~s~,medium
+int_plnsh,16,objective_text,,0xD92BEB0F,Escort the ~o~plane~s~ to the landing strip,medium
+int_plnsh,17,objective_text,,0x9D2923CA,Return to ~o~Donnie~s~,medium
+int_plnsh,18,objective_text,,0xE79689F0,Untie ~o~Donnie~s~,medium
+int_plnsh,19,objective_text,,0xB99F33C3,Defend yourself,medium
+int_plnsh,20,objective_text,,0xAF470BE0,Catch up to Pilot Pete's ~o~plane~s~,medium
+int_plnsh,21,objective_text,,0x287857CE,Talk to ~o~Brian~s~,medium
+int_priso,0,launch_variant,INT_PRISO_TRIGGER_EARLY,0xE5A812FE,Coming Home,medium
+int_priso,1,launch_variant,INT_PRISO_TRIGGER_LATE,0x7E930962,Coming Home,medium
+int_priso,2,objective_text,,0x1DE52808,~b~Focus ~INPUT_SPECIAL_ABILITY~~b~ to find Princess.,medium
+int_priso,3,objective_text,,0xDA872455,Deal with the remaining ~e~flyboys~s~,medium
+int_priso,4,objective_text,,0x2B4F0009,Meet up with ~o~Lucia~s~ when you're ready,medium
+int_priso,5,objective_text,,0x41F928F8,Lose the cops before picking up Lucia.,medium
+int_priso,6,objective_text,,0x270A2CD3,Play pool with ~o~Mattia~s~,medium
+int_priso,7,objective_text,,0x9E4D7D12,Find Mattia,medium
+int_priso,8,objective_text,,0x69736D1C,Dance with ~o~Lucia~s~,medium
+int_priso,9,objective_text,,0x94E0E128,Check on ~o~Lucia~s~,medium
+int_priso,10,objective_text,,0x8756F0EB,Grab some drinks from the ~o~bar~s~,medium
+int_priso,11,objective_text,,0x00C47DE7,Follow ~o~Lucia~s~,medium
+int_priso,12,objective_text,,0x2F35CDC1,Deal with ~e~D-Man~s~,medium
+int_priso,13,objective_text,,0x9127C08C,Drive to the ~o~bar~s~,medium
+int_priso,14,objective_text,,0xB090E63F,Steal Lucia?,medium
+int_priso,15,objective_text,,0xF835821A,Talk to ~o~Mattia~s~,medium
+int_priso,16,objective_text,,0x6DA8E4BC,Speak to the ~o~prison guard~s~,medium
+int_priso,17,objective_text,,0xA4A77508,Go to ~o~reception~s~,medium
+int_priso,18,objective_text,,0xFBE06181,Drive to the ~o~prison~s~,medium
+int_priso,19,objective_text,,0xB53B68C9,Get in a suitable vehicle,medium
+int_priso,20,objective_text,,0x77CC2E9D,Go Away,medium
+int_priso,21,objective_text,,0x62C4E29B,Pick up a ~o~pool cue~s~,medium
+int_priso,22,objective_text,,0x7E2566F0,Enter the ~o~Rusty Anchor~s~,medium
+int_priso,23,objective_text,,0x49F60B49,Walk with ~o~Lucia~s~ to the bar,medium
+int_priso,24,objective_text,,0x7BD21733,Return to the ~o~Rusty Anchor~s~,medium
+int_priso,25,objective_text,,0xB7C2DF39,Hang out with your ~o~friends~s~,medium
+int_priso,26,objective_text,,0x4C60DBF4,Return to ~o~Lucia~s~,medium
+int_priso,27,objective_text,,0xCCED47A2,Get in your ~o~vehicle~s~,medium
+int_prolo,0,objective_text,,0x3A6EDC7B,Lose the cops,low
+int_prolo,1,objective_text,,0xDF4CC435,Use ~INPUTGROUP_LOOK~ to look around.~n~Hold ~INPUT_SELECT_RADAR_MODE~ and press ~INPUT_NEXT_CAMERA~ to switch to first-person view.,low
+int_prolo,2,objective_text,,0x47A57986,~o~Wait~s~ for the guard,low
+int_prolo,3,objective_text,,0x360D9E3F,Grab the ~o~cash~s~,low
+int_prolo,4,objective_text,,0x5C8BEE06,Return to the ~o~coffee shop~s~,low
+int_prolo,5,objective_text,,0xF1D42E61,Enter the ~o~office~s~,low
+int_prolo,6,objective_text,,0x4C3A825D,Talk to the ~o~prison guard~s~,low
+int_prolo,7,objective_text,,0x6C1B8F0A,Break Free,low
+int_prolo,8,objective_text,,0x10E0176C,Go with the ~o~prison guard~s~,low
+mny_car,0,objective_text,,0x2A301C08,Go to Dealership,low
+mny_car,1,objective_text,,0x923D7E31,Go to the ~o~Y Hotel~s~,low
+mny_car,2,objective_text,,0xC9AC9A0A,Choose a ~o~car~s~ for Lucia,low
+mny_car,3,objective_text,,0x5075003C,Follow ~o~Rob~s~,low
+mny_car,4,objective_text,,0xD8240A68,Speak to the ~o~salesman~s~,low
+mny_car,5,objective_text,,0x3C3A42AD,Rob,low
+mny_car,6,objective_text,,0x2F9122F8,Race to the ~o~Y Hotel~s~,low
+mny_car,7,objective_text,,0xDF2344F7,Choose a ~o~car~s~ for Jason,low
+mny_car,8,objective_text,,0xE15A9751,Chase ~o~Jason~s~,low
+mny_car,9,objective_text,,0x6D9D7962,Return to the ~o~dealership~s~,low
+mny_car,10,objective_text,,0xC686E1A6,Chase ~o~Lucia~s~,low
+mny_escrt,0,objective_text,,0xA5802C45,Get to the ~o~helipad~s~,medium
+mny_escrt,1,objective_text,,0xEEFD5C44,Pick up ~o~Andrés~s~,medium
+mny_escrt,2,objective_text,,0x5D49BC4B,Protect ~o~Andrés~s~,medium
+mny_escrt,3,objective_text,,0x7569D44A,Return to ~o~Andrés~s~,medium
+mny_escrt,4,objective_text,,0xF5A0604F,Find Andrés in the ~o~bathroom~s~,medium
+mny_escrt,5,objective_text,,0xADFDF058,Take a ~o~drink~s~,medium
+mny_escrt,6,objective_text,,0x442F0C5D,Drive to ~o~The Vault~s~,medium
+mny_escrt,7,objective_text,,0xBB410134,Follow ~o~Andrés~s~ into the DJ booth,medium
+mny_escrt,8,objective_text,,0x4D3B5D0F,Give ~o~Andrés~s~ his drink,medium
+mny_escrt,9,objective_text,,0xCABAE119,Follow Andrés' ~o~security~s~,medium
+mny_escrt,10,objective_text,,0x1B6131AC,Defend Andrés,medium
+mny_escrt,11,objective_text,,0x22AB5584,Put ~o~Andrés~s~ in the helicopter,medium
+mny_escrt,12,objective_text,,0xD1438DA2,Talk to the ~o~dealer~s~,medium
+mny_escrt,13,objective_text,,0x0D785599,Follow ~o~Marti~s~,medium
+mny_escrt,14,objective_text,,0xFF6949FB,Talk to ~o~Donatello~s~,medium
+mny_escrt,15,objective_text,,0x107EC9BF,Lose the cops,medium
+mny_escrt,16,objective_text,,0xF660EE0D,Talk to the ~o~group~s~,medium
+mny_escrt,17,objective_text,,0xA6095A39,Follow ~o~Andrés~s~ into the club,medium
+mny_escrt,18,objective_text,,0x15002A49,Follow ~o~Paulo~s~,medium
+mny_escrt,19,objective_text,,0x6D88C2AC,Move ~o~Andrés~s~,medium
+mny_escrt,20,objective_text,,0xA96846C3,Protect Andrés,medium
+mny_escrt,21,objective_text,,0xE0BD82DF,Escort ~o~Andrés~s~,medium
+mny_escrt,22,objective_text,,0xF6BE7AF2,Confirm the order with a ~o~bartender~s~,medium
+mny_escrt,23,objective_text,,0xE47E82CA,Return to Andrés' ~o~table~s~,medium
+mny_escrt,24,objective_text,,0x57CAD699,Take a picture of ~o~Andrés~s~,medium
+mny_escrt,25,objective_text,,0x927F82C7,Get back in Andrés' ~o~car~s~,medium
+mny_escrt,26,objective_text,,0xFC049725,Get out of the car,medium
+mny_escrt,27,objective_text,,0x621FD73E,Break Free,medium
+mny_escrt,28,objective_text,,0x9B0ED778,Escape the club with ~o~Andrés~s~,medium
+mny_escrt,29,objective_text,,0xD832AB5E,Order Andrés a drink from the ~o~bartender~s~,medium
+mny_escrt,30,objective_text,,0xCD557FC1,Talk to Donatello's ~o~security~s~,medium
+mny_escrt,31,objective_text,,0xF84A8BC6,Join Andrés' ~o~group~s~,medium
+mny_escrt,32,objective_text,,0x3D563FF4,Follow ~o~Andrés~s~ to the table,medium
+mny_hotel,0,launch_variant,MNY_HOTEL_AUTOLAUNCH,0x32367ABD,Ocean Beach,medium
+mny_hotel,1,objective_text,,0x497C6627,Check out the ~o~wardrobe~s~,low
+mny_hotel,2,objective_text,,0x1BA7DE26,Go to suite 701,low
+mny_hotel,3,objective_text,,0x648946D6,Go to ~o~bed~s~,low
+mny_hotel,4,objective_text,,0x032A64E9,Join Lucia on the ~o~balcony~s~,low
+mny_hotel,5,objective_text,,0xDFD586BF,Take the ~o~elevator~s~ to the 7th floor,low
+mny_hotel,6,objective_text,,0x83F3D290,Meet with ~o~Valentina~s~,low
+mny_hotel,7,objective_text,,0x7A652F64,Enter your ~o~suite~s~,low
+mny_hotel,8,objective_text,,0x516FE178,Follow ~o~Valentina~s~,low
+mny_hotel,9,objective_text,,0x4AAEED19,Enter the ~o~hotel~s~,low
+mny_hotel,10,objective_text,,0x9B71A913,Drive to the ~o~Y Hotel~s~,low
+mny_hotel,11,objective_text,,0x02A9DF8E,Leave,low
+mny_hotel,12,objective_text,,0x3C716BDE,Get some ~o~champagne~s~,low
+mny_hotel,13,objective_text,,0x592C1DE3,Explore your new suite with ~o~Lucia~s~,low
+mny_kidnp,0,launch_variant,MNY_KIDNP_AUTO-LAUNCH,0x2FAD3B86,Child's Play,medium
+mny_kidnp,1,objective_text,,0xBC477414,Rescue ~o~Rafa~s~,low
+mny_kidnp,2,objective_text,,0x6937A44F,Chase down ~o~Gustavo~s~,low
+mny_kidnp,3,objective_text,,0x9E16C40E,Rescue ~o~Rafa~s~,low
+mny_kidnp,4,objective_text,,0x9C204A15,Go to the ~o~quarry~s~,low
+mny_kidnp,5,objective_text,,0x0EF16C90,Chase down ~o~Gustavo~s~,low
+mny_kidnp,6,objective_text,,0xBAEE38FD,Give Rafa to ~o~Gustavo~s~,low
+mny_kidnp,7,objective_text,,0x710E92D6,Return to ~o~Rafa~s~,low
+mny_kidnp,8,objective_text,,0x03883CF6,Return to ~o~Andrés~s~,low
+mny_kidnp,9,objective_text,,0x7D0AE750,Deal with ~o~Gustavo~s~,low
+mny_kidnp,10,objective_text,,0x408B7715,Protect ~o~Rafa~s~,low
+mny_kidnp,11,objective_text,,0x0EA24F75,Escape with Rafa,low
+mny_kidnp,12,objective_text,,0x687C230A,Drive to the ~o~deal~s~,low
+mny_kidnp,13,objective_text,,0x931D0BB5,Protect ~o~Andrés~s~,low
+mny_kidnp,14,objective_text,,0x4CE2DFED,Pick up ~o~Rafa~s~,low
+mny_kidnp,15,objective_text,,0xF3AA49A7,Protect ~o~Andrés~s~,low
+mny_kidnp,16,objective_text,,0xCA7BA9C9,Get ~o~Rafa~s~,low
+mny_kidnp,17,objective_text,,0xEDCD6D8D,Watch ~o~Rafa~s~,low
+mny_kidnp,18,objective_text,,0x7A8D47DA,Use your binoculars to find Rafa,low
+mny_kidnp,19,objective_text,,0x8363A182,Stop at the ~o~checkpoint~s~,low
+mny_party,0,objective_text,,0x780A9C51,Rescue the ~o~Navarros~s~,low
+mny_party,1,objective_text,,0x80EF1042,Find a way out of the elevator shaft,low
+mny_party,2,objective_text,,0xFDD24E53,Pick up Andrés' ~o~order~s~,low
+mny_party,3,objective_text,,0xAB61C62B,Follow the ~o~convoy~s~ to the Megamundo offices,low
+mny_party,4,objective_text,,0x61F312AA,Grab,low
+mny_party,5,objective_text,,0xBF5AE2A0,Climb to Vent,low
+mny_party,6,objective_text,,0x6953EC83,Rescue ~o~Valentina~s~,low
+mny_party,7,objective_text,,0xAE8158BB,Go to the ~o~stairwell~s~,low
+mny_party,8,objective_text,,0x8FE760A7,Pick up the ~o~radio~s~,low
+mny_party,9,objective_text,,0x6DD02880,Take out Elonzo's ~e~guard~s~,low
+mny_party,10,objective_text,,0x4D6AC288,Follow ~o~Petra~s~,low
+mny_party,11,objective_text,,0x2852F540,Break Free,low
+mny_party,12,objective_text,,0x4DD08D1E,Land on the ~o~helipad~s~,low
+mny_party,13,objective_text,,0xA2305B06,Go to the ~o~roof~s~,low
+mny_party,14,objective_text,,0x85618565,Find Andrés,low
+mny_party,15,objective_text,,0xF03C779F,Get in the ~o~helicopter~s~,low
+mny_party,16,objective_text,,0xC01485F4,Regroup with Jason ~o~upstairs~s~,low
+mny_party,17,objective_text,,0xC05F63D5,Check on ~o~Andrés~s~,low
+mny_party,18,objective_text,,0xFB411D9D,Drive to the ~o~Megamundo offices~s~,low
+mtl_check,0,launch_variant,MTL_CHECK_HIGH_REL,0x030B538D,Play Nurse,medium
+mtl_check,1,launch_variant,MTL_CHECK_LOW_REL,0xEA21629B,Play Nurse,medium
+mtl_cont,0,objective_text,,0xFD5C8405,Go to the ~o~office~s~,low
+mtl_cont,1,objective_text,,0x06F1D61A,Regroup with ~o~Jason~s~,low
+mtl_cont,2,objective_text,,0x970A3AEE,Rob ~o~Delights~s~,low
+mtl_cont,3,objective_text,,0xDBF17E88,Take out the biker,low
+mtl_cont,4,objective_text,,0x467626B6,Dance with ~o~Lucia~s~,low
+mtl_cont,5,objective_text,,0x462FCCE1,Go inside and speak to ~o~Vicki~s~,low
+mtl_cont,6,objective_text,,0xBB3B60F3,Leave ~o~Delights~s~,low
+mtl_cont,7,objective_text,,0x1FD45C87,Regroup with ~o~Lucia~s~,low
+mtl_cont,8,objective_text,,0xD01EEAE2,Go to ~o~Delights~s~,low
+mtl_cont,9,objective_text,,0x742F5D1E,Pick up the ~o~stash bags~s~,low
+mtl_cont,10,objective_text,,0xF8E73950,Go to the ~o~clothes store~s~,low
+mtl_cont,11,objective_text,,0xE5736134,Save ~o~Lucia~s~,low
+mtl_cont,12,objective_text,,0x55272D1F,Speak to ~o~Vicki~s~,low
+mtl_cont,13,objective_text,,0xBF561D3C,Return to ~o~Delights~s~,low
+mtl_cont,14,objective_text,,0xBBD20798,Pick up the ~o~stash bag~s~,low
+mtl_cont,15,objective_text,,0x089139BD,Go to the ~o~motel~s~,low
+mtl_cont,16,objective_text,,0x6AD295F0,Meet ~o~Vicki~s~,low
+mtl_cont,17,objective_text,,0x04A32DC4,Escape the bikers,low
+mtl_cont,18,objective_text,,0xB52ABFF3,Rob the ~o~safe~s~,low
+mtl_cont,19,objective_text,,0xDF7429DC,Go to ~o~Vicki~s~,low
+mtl_cont,20,objective_text,,0x85C07590,Find a way ~o~backstage~s~,low
+mtl_cont,21,objective_text,,0xE1C2F9C2,Find a way backstage,low
+mtl_drive,0,objective_text,,0xD9058405,Go to the ~o~car wash~s~,medium
+mtl_drive,1,objective_text,,0xD6B6CC74,Go to ~o~Delights~s~,medium
+mtl_drive,2,objective_text,,0x9908BC4E,Follow ~o~Frankie~s~,medium
+mtl_drive,3,objective_text,,0xB2DF347C,Return to ~o~Delights~s~,medium
+mtl_drive,4,objective_text,,0x9E1DF43A,Leave Vicki's room,medium
+mtl_drive,5,objective_text,,0xBAC4C450,Check the ~b~Robberies~b~ section of the map to find targets to hit.,medium
+mtl_drive,6,objective_text,,0x1302E8D3,Get in the ~o~car~s~,medium
+mtl_drive,7,objective_text,,0xBFCF28A8,~o~Pull up~s~ next to Dunk's friends,medium
+mtl_drive,8,objective_text,,0x46647CD1,Return to Vicki's ~o~room~s~,medium
+mtl_drive,9,objective_text,,0x755EDC8A,Open the ~o~shutter door~s~,medium
+mtl_drive,10,objective_text,,0x6ECBF488,Find a vehicle,medium
+mtl_drive,11,objective_text,,0x0CC6F552,Go to Dunk's ~o~trailer~s~,medium
+mtl_drive,12,objective_text,,0xFCBB5D18,Park at ~o~Delights~s~,medium
+mtl_drive,13,objective_text,,0x9FDF393A,Find a suitable vehicle,medium
+mtl_drive,14,objective_text,,0xED8925B1,Find Dunk in the ~o~shooting range~s~,medium
+mtl_drive,15,objective_text,,0x90A759E4,Wait for ~o~Dunk~s~,medium
+mtl_drive,16,objective_text,,0x6A681988,Return to ~o~Dunk~s~,medium
+mtl_drive,17,objective_text,,0x24129E51,Go to the ~o~shooting range~s~,medium
+mtl_drive,18,objective_text,,0x47827255,Get in Vicki's ~o~car~s~,medium
+mtl_drive,19,objective_text,,0xBBE4DA7A,Enter Vicki's ~o~room~s~,medium
+mtl_drive,20,objective_text,,0x92A54E05,Leave Delights,medium
+mtl_drive,21,objective_text,,0x8D812E2D,Wait for Vicki,medium
+mtl_drive,22,objective_text,,0x0722AA6A,Steal a vehicle for yourself and take it to Moses Watkins ~1b~,medium
+mtl_drive,23,objective_text,,0xA4B4B242,Wait for ~o~Vicki~s~,medium
+mtl_drive,24,objective_text,,0xDAEF4AAA,Approach ~o~Dunk~s~,medium
+mtl_drive,25,objective_text,,0x801FC68A,Chase down ~o~Dunk~s~,medium
+mtl_drive,26,objective_text,,0x661AAED2,Go to the ~o~boatyard~s~,medium
+mtl_drive,27,objective_text,,0x3A116289,Drive to ~o~town~s~,medium
+mtl_drive,28,objective_text,,0x4E817EF4,Follow ~o~Dunk~s~,medium
+mtl_drive,29,objective_text,,0x6703869D,Wait for Frankie,medium
+mtl_drive,30,objective_text,,0xB43F72B7,Follow ~o~Vicki~s~,medium
+mtl_drive,31,objective_text,,0xB0342A97,Confront ~o~Vicki~s~,medium
+mtl_drive,32,objective_text,,0x4A2CCA8F,Return to ~o~Jason~s~ with the pills,medium
+mtl_drive,33,objective_text,,0x94B05EF2,You can also do ~b~stick ups ~BLIP_STYLE_STORE_LIQUOR~~b~ to get cash from store registers.,medium
+mtl_drive,34,objective_text,,0x00506344,Enter the ~o~car wash~s~,medium
+mtl_drive,35,objective_text,,0xC2408304,Find Dunk at the ~o~car wash~s~,medium
+mtl_drive,36,objective_text,,0xF27A5B36,Go into ~o~town~s~,medium
+mtl_drive,37,objective_text,,0xFBB06746,Take the pills from ~o~Vicki~s~,medium
+mtl_drive,38,objective_text,,0x07240767,Return to ~o~Vicki~s~,medium
+mtl_drive,39,objective_text,,0x41C7EF36,Return to the ~o~motel~s~,medium
+mtl_drive,40,objective_text,,0xCA7CFB18,Get out of the vehicle,medium
+mtl_drive,41,objective_text,,0x57B5F7FA,Go to Frankie's ~o~office~s~,medium
+mtl_mud,0,objective_text,,0xF9282F63,Rent a ~o~vehicle~s~ at Rooster's Rentals,medium
+mtl_mud,1,objective_text,,0x602E7F05,Park up at the entrance,medium
+mtl_mud,2,objective_text,,0x3BC96B4A,Buy a new outfit at the ~o~merch stall~s~,medium
+mtl_mud,3,objective_text,,0x9BEB5DD6,Go to the ~o~race organizer~s~,medium
+mtl_mud,4,objective_text,,0x24E2C9E6,Leave the ~o~store~s~,medium
+mtl_pain,0,objective_text,,0x0910286F,Wait for ~o~Dunk~s~,low
+mtl_pain,1,objective_text,,0x2DF0C620,Wait for Declan,low
+mtl_pain,2,objective_text,,0x051FF47F,Wait for entry,low
+mtl_pain,3,objective_text,,0x9B98D228,Leave the area,low
+mtl_pain,4,objective_text,,0xF5DFA03D,Go to the ~o~meeting spot~s~,low
+mtl_pain,5,objective_text,,0x57AF3464,Pick up ~o~Dr. Bill~s~,low
+mtl_pain,6,objective_text,,0x96FB803B,Go to ~o~Dr. Bill~s~,low
+mtl_pain,7,objective_text,,0xFF3AD666,Go back to Dunk's ~o~trailer~s~,low
+mtl_pain,8,objective_text,,0xF51C9A31,Escape the compound,low
+mtl_pain,9,objective_text,,0x7F3E3C76,Go to the ~o~docks~s~,low
+mtl_pain,10,objective_text,,0xD1E90A8A,Go back and regroup with ~o~Dunk~s~,low
+mtl_pain,11,objective_text,,0x712890AD,Take Dunk to his ~o~trailer~s~,low
+mtl_pain,12,objective_text,,0x0704CEB3,Get ~o~Dr. Bill~s~ out of the trunk,low
+mtl_pain,13,objective_text,,0xD4B19AD5,Drive to the ~o~office~s~,low
+mtl_pain,14,objective_text,,0xD0B2BD0B,Return to the ~o~radio station~s~,low
+mtl_pain,15,objective_text,,0x97B5D33F,Put Dr. Bill in the trunk of the ~o~car~s~,low
+mtl_pain,16,objective_text,,0xBDABA3C9,Get a more suitable vehicle,low
+mtl_pain,17,objective_text,,0xC6B5D1D7,Wait for the deal,low
+mtl_pain,18,objective_text,,0x0B8A23E3,Lose the Kolts,low
+mtl_pain,19,objective_text,,0xE722B5B7,Find Dunk,low
+mtl_pain,20,objective_text,,0x8EB8DDF6,Defend yourself,low
+mtl_pain,21,objective_text,,0x11D9BD93,Follow ~o~Dunk~s~,low
+rob_bank,0,objective_text,,0x1DE1C43A,Park ~o~outside the bank~s~,low
+rob_bank,1,objective_text,,0x1711186A,Go to your ~o~apartment~s~,low
+rob_bank,2,objective_text,,0x22711816,Enter the ~o~bank~s~,low
+rob_bank,3,objective_text,,0xEEA29A22,Go to the ~o~Fleeca Bank~s~,low
+rob_bank,4,objective_text,,0x1B0C6C8B,Leave the area,low
+rob_bank,5,objective_text,,0xC17F2CB8,Leave the ~o~planning room~s~,low
+rob_bank,6,objective_text,,0xAEA4FA89,Pick up the ~o~dye pack jammer~s~,low
+rob_bank,7,objective_text,,0x218F3AB5,Talk to ~o~Andrea~s~,low
+rob_bank,8,objective_text,,0xBE9D6D7F,Answer the ~o~door~s~,low
+rob_bank,9,objective_text,,0xAFFE531C,Leave the bank,low
+rob_bank,10,objective_text,,0x28981354,Rob the ~o~bank~s~,low
+rob_bank,11,objective_text,,0x212B1938,Go to the next ~o~Fleeca Bank~s~,low
+rob_bank,12,objective_text,,0x4CBC4D76,Choose a ~o~pair of masks~s~,low
+rob_bank,13,objective_text,,0xCAE62586,Talk to ~o~Karim~s~,low
+rob_bank,14,objective_text,,0xF4E495AC,Talk,low
+rob_boat,0,launch_variant,ROB_BOAT_J,0x8C6FADD2,Crosstown Traffic,medium
+rob_boat,1,launch_variant,ROB_BOAT_J_JASON,0x8D56C37D,Crosstown Traffic,medium
+rob_boat,2,launch_variant,ROB_BOAT_L,0xA10E570F,Crosstown Traffic,medium
+rob_boat,3,launch_variant,ROB_BOAT_L_LUCIA,0xD30CF4AE,Crosstown Traffic,medium
+rob_boat,4,objective_text,,0x442B7176,Defend the boat,low
+rob_boat,5,objective_text,,0xBC40A574,Escape using the ~o~elevator~s~,low
+rob_boat,6,objective_text,,0xB8607F32,Defend yourself,low
+rob_boat,7,objective_text,,0xB8750A07,Hijack the ~o~boat~s~,low
+rob_boat,8,objective_text,,0x2FA3047C,Confront the ~o~Guardia Brother~s~,low
+rob_boat,9,objective_text,,0xDE56970A,Get on the ~o~metro~s~,low
+rob_boat,10,objective_text,,0x9DDD7847,Follow the ~o~boat~s~,low
+rob_boat,11,objective_text,,0x0A1F1095,Get in the ~o~boat~s~,low
+rob_boat,12,objective_text,,0x137BFC80,Open the metro ~o~door~s~,low
+rob_boat,13,objective_text,,0xFA6E2EF9,Push the emergency stop ~o~button~s~,low
+rob_boat,14,objective_text,,0x41D53E9F,Subdue the ~e~Guardia Brother~s~,low
+rob_boat,15,objective_text,,0x66A8D3DB,Go to the next ~o~station~s~,low
+rob_death,0,objective_text,,0xEE290D5A,Defend the boat,low
+rob_death,1,objective_text,,0x8180B849,Get in the ~o~boat~s~,low
+rob_death,2,objective_text,,0xE4A10C14,Go to Raul's ~o~houseboat~s~,low
+rob_death,3,objective_text,,0x15617728,Go to the ~o~marina~s~,low
+rob_death,4,objective_text,,0x94D3F99C,Wait for ~o~Lucia~s~,low
+rob_death,5,objective_text,,0x28D8E3CD,Wait for ~o~Jason~s~,low
+rob_death,6,objective_text,,0x25B672A2,Escape with ~o~Lucia~s~,low
+rob_death,7,objective_text,,0xD54CBEEA,Escape with ~o~Jason~s~,low
+rob_drive,0,objective_text,,0xE2024621,Drive,low
+rob_drive,1,objective_text,,0x15998143,Wait for ~o~Jason~s~ and ~o~Raul~s~,low
+rob_drive,2,objective_text,,0x44F4BD2C,Regroup with ~o~Raul~s~,low
+rob_drive,3,objective_text,,0x047F4619,Get in the ~o~van~s~,low
+rob_drive,4,objective_text,,0xBD1F633F,Go to the ~o~meetup~s~,low
+rob_drive,5,objective_text,,0x4A166CAE,Use,low
+rob_drive,6,objective_text,,0x72F7C8D0,Wait for ~o~Jason~s~,low
+rob_drive,7,objective_text,,0x02E268A7,Wait for ~o~Raul~s~,low
+rob_drive,8,objective_text,,0x3D23ADA6,Regroup with ~o~Jason~s~,low
+rob_drive,9,objective_text,,0x77E7C996,Regroup with ~o~Jason~s~ and ~o~Raul~s~,low
+rob_drive,10,objective_text,,0xA8AC848E,Drive Raul to the ~o~drop-off~s~,low
+rob_drive,11,objective_text,,0x90DA57BF,Torch the ~o~car~s~,low
+rob_drive,12,objective_text,,0x167A3794,Go to the ~o~parking lot~s~,low
+rob_drive,13,objective_text,,0x62891480,Drive to ~o~Rialto Islands~s~,low
+rob_veh,0,objective_text,,0x1F113E31,~b~Focus ~INPUT_SPECIAL_ABILITY~~b~ to find important objects.,low
+rob_veh,1,objective_text,,0x16EBA677,Drive to the ~o~lockup~s~,low
+rob_veh,2,objective_text,,0x829CB872,Open the van's ~o~rear doors~s~,low
+rob_veh,3,objective_text,,0x82A8E477,Join ~o~Brian~s~ on the balcony,low
+rob_veh,4,objective_text,,0x9B8B8671,Sit at the ~o~table~s~,low
+rob_veh,5,objective_text,,0x9AA6DE73,Follow the ~o~server~s~ to the table,low
+rob_veh,6,objective_text,,0xEC229ED3,Meet ~o~Brian~s~ at the bar,low
+rob_veh,7,objective_text,,0x12414888,Go to the ~o~restaurant~s~,low
+rob_veh,8,objective_text,,0xD6B47ABF,Meet ~o~Lucia~s~ at the restaurant,low
+rob_veh,9,objective_text,,0x7E8AF2E5,Wait for Lucia,low
+rob_veh,10,objective_text,,0x27F5CF4F,Break the car out of the container,low
+rob_veh,11,objective_text,,0xD1F90103,Open the ~o~Scoop containers~s~,low
+rob_veh,12,objective_text,,0xB697515E,Go to the ~o~dockyard~s~,low
+rob_veh,13,objective_text,,0x7E934F4C,Go to the ~o~dockyard~s~,low
+rob_veh,14,objective_text,,0x44B7CBB8,You can use the ~b~Scooter Bros~b~ app ~BLIP_APP_VEHICLE_MANAGEMENT~ to repair and deliver your vehicles to you.,low
+rob_veh,15,objective_text,,0x59758D8D,Get Dressed,low
+rob_veh,16,objective_text,,0x6F8EBBA0,Steal the ~o~car~s~ from the container,low
+rob_veh,17,objective_text,,0xABCDD5DC,Go to the ~o~compound~s~,low
+rob_veh,18,objective_text,,0x2E7BE9E7,Search the ~o~dockyard~s~ for the Scoop containers,low
+rob_veh,19,objective_text,,0xF9866FF7,Go to the ~o~van~s~,low
+up_mlspm,0,launch_variant,UP_MLSPM_CONFRONT,0x9D45AFC5,Overnight Charges,medium

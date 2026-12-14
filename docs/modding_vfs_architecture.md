@@ -70,7 +70,7 @@ The four-archive scan finds **351 XML streams** with **147 distinct root tags**.
 | :--- | :-: | :--- |
 | `BINK_FILE` | 474 | Bink video registrations |
 | `PERMANENT_ITYP_FILE` | 248 | Permanent `CMapTypes` archetype registries (presumably `MapTypesStore`) |
-| `RPF_FILE` | 65 | Archive mounts (3 in `common.rpf`, 60 in `story000_bvh4.rpf`, 1 in `core_licenses_data.rpf`, 1 in `core_restofworld001.rpf`; see [world_and_mounts.md](world_and_mounts.md)) |
+| `RPF_FILE` | 65 | Archive registrations (3 in `common.rpf`, 60 in `story000_bvh4.rpf`, 1 in `core_licenses_data.rpf`, 1 in `core_restofworld001.rpf`; see [world_and_mounts.md](world_and_mounts.md)). The 60 `story000_bvh4` files are not shipped on Xbox ([bvh_raytracing_packs.md](bvh_raytracing_packs.md)) |
 | `GAME_SHAPE_LAYER_FILE` | 65 | Shape layer data |
 | `TIMECYCLEMOD_FILE` | 50 | Timecycle modifiers |
 | `PROP_CONTAINER_FILE` | 25 | Prop container definitions |
@@ -114,7 +114,7 @@ The `RPF_FILE` per-archive split comes from `doc_verify_rpf9.py zlib-scan` (§6)
 
 **Hypothesis:** this whole section is a design reading of the strings above. None of it has been exercised in the running game.
 1. **Mount-layer overrides.** The exe has the mount templates `%s_common:/` and `%s_platform:/` and the root `extra:/`. An add-on pack laid out like `pack/<name>/<name>.rpf` could be mounted through them without changing the base archives.
-2. **Metadata registration.** The exe has `common:/data/levels/%s/dlclist.xml`, `platform:/data/gameconfig` and `common:/data/ModelTagMappings.meta`. Pack content XMLs register files through `CDataFileMgr__ContentChangeSetDef` (`PERMANENT_ITYP_FILE`, `DYNAMIC_MAP_SCENE_FILE`, `RPF_FILE`, …). `americas` is the only level name in the XML filenames ([world_and_mounts.md](world_and_mounts.md)).
+2. **Metadata registration.** The exe has `common:/data/levels/%s/dlclist.xml`, `platform:/data/gameconfig` and `common:/data/ModelTagMappings.meta`. *(T068: no `dlclist.xml` exists in any of the 954 + 28,509 intact zlib streams of `common.rpf` and `data.rpf`; treat the path as unused or legacy (**Hypothesis**), not as an available hook. Pack discovery and ranked mod-pack routes: [pack_discovery_and_mod_packs.md](pack_discovery_and_mod_packs.md).)* Pack content XMLs register files through `CDataFileMgr__ContentChangeSetDef` (`PERMANENT_ITYP_FILE`, `DYNAMIC_MAP_SCENE_FILE`, `RPF_FILE`, …). `americas` is the only level name in the XML filenames ([world_and_mounts.md](world_and_mounts.md)).
 3. **Sidecar synchronization.** Replacing textures or world geometry would also need the pack-scoped TTDB sidecars (`pack/<name>/data/ttdb/*.ttpf`; see [ttpf_rds5_etpf.md](ttpf_rds5_etpf.md)) and, for raytraced geometry, the matching `*_bvh4` pack.
 
 ---

@@ -17,6 +17,7 @@ Observed across `pack/core_bvh4/core_bvh4.rpf` (8.30 GB), `pack/shared_minigame0
   - `@ 0x1000`: `CDataFileMgr__ContentChangeSetDef` `story000_terrain_bvh` (14,426 B with BOM) mounting 59 terrain BVH archives under `$(target)/levels/americas/map/terrain/.../*_bvh.rpf`.
   - `@ 0x12A0`: `CDataFileMgr__ContentDef` (2 includes) and `@ 0x13C0`: `SSetupData` (`deviceName story000_bvh`).
   - Verify: `python -B tools/pack_manifests.py scan pack/story000_bvh4/story000_bvh4.rpf` → `manifests found: 4`. All pack manifests: [pack_manifests.md](pack_manifests.md).
+  - It holds **no BLAS data**: 4 entries, all manifests, and 0 nested archives (T068). The 60 BVH archives it registers are not shipped on Xbox; see [bvh_raytracing_packs.md](bvh_raytracing_packs.md).
 - **`core_bvh4.rpf`** and **`shared_minigame000_bvh4.rpf`** contain hardware raytracing Bottom-Level Acceleration Structure (BLAS) resources (`rage::rtBvh4Resource`):
   - First 16 MB of `core_bvh4.rpf`: **690** BVH4 resources (691 BLASes, 3,608,802 primitives, 2,050,134 internal nodes).
   - First 16 MB of `shared_minigame000_bvh4.rpf`: **124** BVH4 resources (124 BLASes, 3,929,334 primitives, 2,182,059 internal nodes).

@@ -23,7 +23,7 @@ import re
 import struct
 import sys
 from collections import Counter
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
@@ -50,11 +50,22 @@ def default_archives(game_dir: str) -> List[str]:
     return out
 
 
-def scan_windows(path: str, windows: List[Tuple[int, int]]) -> List[Tuple[int, bytes]]:
+def scan_windows(path: str, windows: List[Tuple[int, int]],
+                 keep: Optional[Callable[[bytes], bool]] = None) -> List[Tuple[int, bytes]]:
     """Intact zlib streams (offset, inflated bytes) in the given [a, b) windows, in file order,
-    with consecutive 64 KiB pieces stitched onto the stream they continue."""
+    with consecutive 64 KiB pieces stitched onto the stream they continue.
+
+    Stitching is done while scanning, and only documents whose first piece passes `keep`
+    (default: any) are held, so memory stays bounded on a whole-archive (--full) scan."""
     size = os.path.getsize(path)
     found: List[Tuple[int, bytes]] = []
+    cur: Optional[List] = None  # [offset, pieces, wanted] of the document being assembled
+    open_doc = False
+
+    def close() -> None:
+        if cur is not None and cur[2]:
+            found.append((cur[0], b"".join(cur[1])))
+
     with open(path, "rb") as f, open(path, "rb") as g:
         for a, b in windows:
             base = a
@@ -78,17 +89,17 @@ def scan_windows(path: str, windows: List[Tuple[int, int]]) -> List[Tuple[int, b
                     if r is None or not r.eof:
                         continue
                     skip_until = off + r.in_len
-                    found.append((off, r.out))
+                    out = r.out
+                    if open_doc and cur is not None and xml_root(out) is None:
+                        if cur[2]:
+                            cur[1].append(out)
+                    else:
+                        close()
+                        cur = [off, [out], keep is None or keep(out)]
+                    open_doc = len(out) % PIECE == 0
                 base += WIN_READ
-    stitched: List[Tuple[int, bytes]] = []
-    open_doc = False
-    for off, out in found:
-        if open_doc and xml_root(out) is None:
-            stitched[-1] = (stitched[-1][0], stitched[-1][1] + out)
-        else:
-            stitched.append((off, out))
-        open_doc = len(out) % PIECE == 0
-    return stitched
+    close()
+    return found
 
 
 def _items(block: str) -> List[str]:
@@ -140,7 +151,7 @@ def scan_archive(path: str, head_mb: int, tail_mb: int, full: bool,
     else:
         windows = [(0, head_mb * 1024 * 1024), (size - tail_mb * 1024 * 1024, size)]
     docs = []
-    for off, out in scan_windows(path, windows):
+    for off, out in scan_windows(path, windows, keep=lambda out: xml_root(out) in ROOTS):
         root = xml_root(out)
         if root in ROOTS:
             docs.append((off, root, out.decode("utf-8", "replace").lstrip("\ufeff"), len(out)))
